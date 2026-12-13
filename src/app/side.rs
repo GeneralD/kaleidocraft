@@ -27,6 +27,13 @@ fn badge(painter: &egui::Painter, corner: egui::Rect, fill: Color32, text: &str)
     painter.text(corner.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), Color32::WHITE);
 }
 
+/// The wide pill that starts the camera and stops it: one button, the main one of the panel.
+fn camera_button(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
+    let mark = icons::filled(icon).size(16.0).color(pal().on_accent);
+    let pill = egui::Button::new((mark, theme::semibold(RichText::new(label).size(14.0).color(pal().on_accent)))).min_size(Vec2::new(ui.available_width(), 38.0));
+    named(filled(ui, pal().accent, pal().accent, 19.0, pill), label)
+}
+
 impl App {
     /// A camera is running, or a screenshot shows the picture as if one were.
     pub(super) fn camera_on(&self) -> bool {
@@ -74,23 +81,18 @@ impl App {
         }
     }
 
-    /// The way to start the camera (the main action while it is off), or its state and the way
-    /// to stop it.
+    /// The way to start the camera, or the way to stop it and how it is doing.
     fn camera_row(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if self.camera_on() {
-            ui.horizontal(|ui| {
-                if icon_button(ui, icons::filled(icons::STOP), "Stop camera").clicked() {
-                    self.stop_camera();
-                }
-                ui.add(egui::Label::new(RichText::new(&self.cam_status).size(12.0).color(if self.cam_trouble { pal().bad } else { pal().muted })).wrap());
-            });
+            if camera_button(ui, icons::STOP, "Stop camera").clicked() {
+                self.stop_camera();
+            }
+            ui.add(egui::Label::new(RichText::new(&self.cam_status).size(12.0).color(if self.cam_trouble { pal().bad } else { pal().muted })).wrap());
         } else {
             let again = self.cam_error.is_some() || self.cam_denied;
             let label = if again { "Try again" } else { "Start camera" };
-            let play = icons::filled(icons::PLAY).size(16.0).color(pal().on_accent);
-            let start = egui::Button::new((play, theme::semibold(RichText::new(label).size(14.0).color(pal().on_accent)))).min_size(Vec2::new(ui.available_width(), 38.0));
-            if named(filled(ui, pal().accent, pal().accent, 19.0, start), label).clicked() {
+            if camera_button(ui, icons::PLAY, label).clicked() {
                 self.start_camera(&ctx);
             }
             if let Some(error) = &self.cam_error {
