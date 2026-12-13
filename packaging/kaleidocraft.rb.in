@@ -1,0 +1,40 @@
+cask "kaleidocraft" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/GeneralD/kaleidocraft/releases/download/v#{version}/KaleidoCraft-#{version}-macos-arm64.zip"
+  name "KaleidoCraft"
+  desc "Camera app with GPU filters, face touch-ups and background replacement"
+  homepage "https://github.com/GeneralD/kaleidocraft"
+
+  depends_on arch: :arm64
+  depends_on macos: :monterey
+
+  app "KaleidoCraft.app"
+
+  # The app is ad-hoc signed and not notarized, so macOS refuses it while it carries the download
+  # quarantine. Homebrew leaves a symlink to the installed app in the staged path; the trailing
+  # slash makes xattr follow it and clear the whole bundle. Cask steps run in a sandbox that only
+  # permits writes to writable_paths.
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args:           ["-dr", "com.apple.quarantine", "{{staged_path}}/KaleidoCraft.app/"],
+        must_succeed:   false,
+        writable_paths: ["KaleidoCraft.app"],
+        writable_base:  :appdir
+  end
+
+  uninstall quit: "io.github.generald.kaleidocraft"
+
+  zap trash: "~/Library/Application Support/kaleidocraft"
+
+  caveats <<~EOS
+    The app is not signed with an Apple Developer ID, so macOS may ask for camera
+    access again after an upgrade. If the camera stays unavailable, reset the old
+    permission and open the app again:
+      tccutil reset Camera io.github.generald.kaleidocraft
+
+    Video recording needs ffmpeg:
+      brew install ffmpeg
+  EOS
+end
