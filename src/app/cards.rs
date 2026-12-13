@@ -2,6 +2,7 @@
 //! with a handwritten name.
 
 use super::controls::{ICON_BUTTON, focus_ring};
+use super::culling::{follow, heart_pressed};
 use super::gallery::CARD_GAP;
 use crate::icons;
 use crate::theme::{self, pal};
@@ -187,6 +188,7 @@ pub(super) fn card(ui: &mut egui::Ui, id: egui::Id, c: Card) -> Option<Picked> {
     // Instant-photo margins: a thin white border, and a wide strip at the bottom for the name.
     let size = if c.picture.is_some() { shown + Vec2::new(14.0, 47.0) } else { Vec2::new(122.0, 54.0) };
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    follow(ui, rect, id);
     let resp = ui.interact(rect, id, egui::Sense::click());
     paper(ui, rect, resp.hovered(), c.on);
     let name_at = match c.picture {
@@ -228,7 +230,7 @@ pub(super) fn card(ui: &mut egui::Ui, id: egui::Id, c: Card) -> Option<Picked> {
     let tip = if c.favorite.is_some() { format!("{name}\nClick to use") } else { name.to_string() };
     resp.on_hover_text(tip);
     if let Some(liked) = c.favorite
-        && heart_button(ui, id, heart_at, liked, c.picture.is_some(), name).clicked()
+        && heart_pressed(ui, id, &heart_button(ui, id, heart_at, liked, c.picture.is_some(), name))
     {
         picked = Some(Picked::Heart);
     }

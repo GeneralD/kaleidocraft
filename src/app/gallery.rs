@@ -327,9 +327,8 @@ impl App {
             return;
         }
         let heart = heart_button(ui, id, img_rect.right_bottom() - Vec2::splat(14.0), self.is_favorite(&f.id), true, &f.name);
-        if heart.clicked() {
+        if heart_pressed(ui, id, &heart) {
             self.toggle_favorite(&f.id);
-            heart_pressed(ui, id, &heart);
         }
     }
 }
