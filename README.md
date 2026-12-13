@@ -38,8 +38,9 @@ macOS may ask for camera access again after an upgrade.
   the filter to the whole result.
 - **Photos and videos**: photos go to `~/Pictures/KaleidoCraft Photo/`; videos are
   encoded with `ffmpeg` (H.264, no sound).
-- **Virtual camera**: feeds the filtered picture to OBS Virtual Camera, so Zoom,
-  Meet, Teams and others can use it.
+- **Virtual camera**: whenever the camera is running, the filtered picture also
+  goes to OBS Virtual Camera, so Zoom, Meet, Teams and others can use it. There
+  is no switch to turn on.
 - **Menu bar mode**: hide the Dock icon and keep the app in the menu bar.
 - **Private by design**: no network connections. Face and person detection run
   on the device with Apple's Vision framework.
@@ -60,7 +61,9 @@ camera.
 - Optional: [ffmpeg](https://ffmpeg.org/) for video recording
   (`brew install ffmpeg`).
 - Optional: [OBS Studio](https://obsproject.com/) for the virtual camera. Start
-  its virtual camera once so the device exists. This path is experimental.
+  its virtual camera once so the device exists, then stop it: do not run it at
+  the same time as KaleidoCraft, as the two pictures mix and quitting KaleidoCraft
+  stops what OBS sends. This path is experimental.
 
 ## Build and run
 

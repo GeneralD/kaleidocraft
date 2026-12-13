@@ -30,6 +30,11 @@ impl App {
         self.cam_denied = false;
         self.stand_in = None;
         self.cam = Some(camera::start(self.settings.camera_index, self.cam_tx.clone(), self.cam_shared.clone(), ctx.clone()));
+        // The virtual camera has no switch: it is on whenever the camera is. It is not opened
+        // before that, because closing a connection to it also stops what OBS itself sends.
+        if self.vcam.as_ref().is_none_or(|v| v.state().is_closed()) {
+            self.connect_virtual_camera(ctx);
+        }
     }
 
     pub(super) fn stop_camera(&mut self) {
@@ -189,12 +194,11 @@ impl App {
         }
     }
 
-    pub(super) fn set_virtual_camera(&mut self, on: bool, ctx: &egui::Context) {
+    /// Open the virtual camera, in place of a connection that did not work out.
+    pub(super) fn connect_virtual_camera(&mut self, ctx: &egui::Context) {
         self.vcam = None;
-        if on {
-            let ctx = ctx.clone();
-            self.vcam = Some(vcam::VirtualCamera::start(move || ctx.request_repaint()));
-        }
+        let ctx = ctx.clone();
+        self.vcam = Some(vcam::VirtualCamera::start(move || ctx.request_repaint()));
     }
 
     pub(super) fn toggle_recording(&mut self) {

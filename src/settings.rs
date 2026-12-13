@@ -25,8 +25,6 @@ pub struct Settings {
     /// Face looks the person saved, oldest first.
     pub saved_looks: Vec<SavedLook>,
     pub favorite_backgrounds: Vec<Background>,
-    /// Send the picture to the virtual camera as soon as the app opens.
-    pub virtual_camera: bool,
     /// Hide the Dock icon; closing the window keeps the app in the menu bar.
     pub menu_bar_only: bool,
     /// Card pictures are drawn once and a photo does not flash.
@@ -48,7 +46,6 @@ impl Default for Settings {
             favorite_looks: vec![],
             saved_looks: vec![],
             favorite_backgrounds: vec![],
-            virtual_camera: false,
             menu_bar_only: false,
             reduce_motion: false,
         }

@@ -52,9 +52,6 @@ impl App {
         if self.settings.auto_start_camera {
             self.start_camera(ctx);
         }
-        if self.settings.virtual_camera {
-            self.set_virtual_camera(true, ctx);
-        }
     }
 
     /// Menu-bar mode: closing the window only hides it, and the menu-bar item shows or quits.

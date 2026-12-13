@@ -169,7 +169,7 @@ impl App {
     pub(super) fn drive_shot(&mut self, ctx: &egui::Context) {
         ctx.request_repaint();
         if self.frames == 2 && std::env::var_os("KALEIDOCRAFT_VCAM").is_some() {
-            self.set_virtual_camera(true, ctx);
+            self.connect_virtual_camera(ctx);
         }
         if self.frames == 5 && std::env::var_os("KALEIDOCRAFT_DEBUG_FILTERS").is_some() {
             self.check_filters();

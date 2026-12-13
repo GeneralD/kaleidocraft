@@ -275,7 +275,6 @@ impl App {
     fn reset(&mut self, ctx: &egui::Context) {
         Settings::erase_saved();
         self.stop_camera();
-        self.vcam = None;
         self.settings = Settings::default();
         // What is applied once and then stays has to be applied again.
         theme::apply(ctx, &self.settings.theme);

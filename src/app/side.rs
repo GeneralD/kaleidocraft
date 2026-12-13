@@ -34,6 +34,28 @@ fn camera_button(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
     named(filled(ui, pal().accent, pal().accent, 19.0, pill), label)
 }
 
+/// How loudly the line about the virtual camera speaks.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tone {
+    Quiet,
+    Good,
+    Bad,
+}
+
+/// What the line under the capture buttons says about the virtual camera. `sending` says whether
+/// the camera is giving it pictures.
+fn virtual_camera_line(state: Option<&vcam::State>, sending: bool) -> (String, Tone) {
+    match state {
+        None => ("Virtual camera: on while the camera is running.".into(), Tone::Quiet),
+        Some(vcam::State::Starting) => ("Virtual camera: connecting…".into(), Tone::Quiet),
+        Some(vcam::State::Live) if sending => (format!("● Live — choose “{}” in your meeting app", vcam::DEVICE_NAME), Tone::Good),
+        Some(vcam::State::Live) => ("Virtual camera ready. Start the camera to send a picture.".into(), Tone::Quiet),
+        // Doing without OBS is a choice, not a fault.
+        Some(vcam::State::Missing) => ("Virtual camera: install OBS Studio to use it in meeting apps.".into(), Tone::Quiet),
+        Some(vcam::State::Failed(why)) => (format!("Virtual camera: {why}"), Tone::Bad),
+    }
+}
+
 impl App {
     /// A camera is running, or a screenshot shows the picture as if one were.
     pub(super) fn camera_on(&self) -> bool {
@@ -222,28 +244,30 @@ impl App {
         });
     }
 
-    /// The virtual camera switch and what it is doing.
+    /// What the virtual camera is doing. It has no switch: it is on whenever the camera is.
     fn virtual_camera_row(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let mut on = self.vcam.is_some();
-        let hint = "Send the picture (not mirrored) to “OBS Virtual Camera”, which meeting apps can pick. OBS does not need to be open.";
-        let switch = theme::field(ui, |ui| ui.add(egui::Checkbox::new(&mut on, (icons::regular(icons::BROADCAST).size(18.0), "Virtual camera"))));
-        switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Virtual camera"));
-        if switch.on_hover_text(hint).changed() {
-            self.settings.virtual_camera = on;
-            self.save_settings();
-            self.set_virtual_camera(on, &ctx);
+        if !cfg!(target_os = "macos") {
+            return;
         }
-        let (text, colour) = match self.vcam.as_ref().map(|v| v.state()) {
-            None => return,
-            Some(vcam::State::Starting) => ("Connecting...".to_string(), pal().muted),
-            Some(vcam::State::Live) if self.cam.is_some() => (format!("● Live — choose “{}” in your meeting app", vcam::DEVICE_NAME), pal().good),
-            Some(vcam::State::Live) => ("Connected. Start the camera to send a picture.".to_string(), pal().muted),
-            Some(vcam::State::Failed(why)) => (why, pal().bad),
+        let state = self.vcam.as_ref().map(vcam::VirtualCamera::state);
+        let (text, tone) = virtual_camera_line(state.as_ref(), self.cam.is_some());
+        let colour = match tone {
+            Tone::Quiet => pal().muted,
+            Tone::Good => pal().good,
+            Tone::Bad => pal().bad,
         };
-        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(colour)).wrap());
-        if colour == pal().bad && ui.button("Try again").clicked() {
-            self.set_virtual_camera(true, &ctx);
+        let hint = if state == Some(vcam::State::Missing) {
+            "Install OBS Studio 30 or newer, press “Start Virtual Camera” in it once, allow the extension in System Settings, then stop it again."
+        } else {
+            "The picture (not mirrored) also goes to “OBS Virtual Camera”, which meeting apps can pick. OBS does not need to be open; keep its own virtual camera stopped."
+        };
+        ui.horizontal(|ui| {
+            ui.label(icons::regular(icons::BROADCAST).size(16.0).color(colour));
+            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(colour)).wrap()).on_hover_text(hint);
+        });
+        if state.is_some_and(|s| s.is_closed()) && ui.button("Try again").clicked() {
+            let ctx = ui.ctx().clone();
+            self.connect_virtual_camera(&ctx);
         }
     }
 
@@ -262,5 +286,27 @@ impl App {
             ui.add_space(8.0);
             self.chosen_rows(ui);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mac_without_obs_is_told_quietly() {
+        let line = |state, sending| virtual_camera_line(state, sending);
+        let (text, tone) = line(Some(&vcam::State::Missing), true);
+        assert!(text.contains("install OBS") && tone == Tone::Quiet, "{text}");
+        let (text, tone) = line(Some(&vcam::State::Failed("boom".into())), true);
+        assert!(text.ends_with("boom") && tone == Tone::Bad, "{text}");
+    }
+
+    #[test]
+    fn it_is_live_only_while_the_camera_sends() {
+        assert_eq!(virtual_camera_line(Some(&vcam::State::Live), true).1, Tone::Good);
+        assert_eq!(virtual_camera_line(Some(&vcam::State::Live), false).1, Tone::Quiet);
+        assert_eq!(virtual_camera_line(Some(&vcam::State::Starting), true).1, Tone::Quiet);
+        assert_eq!(virtual_camera_line(None, false).1, Tone::Quiet);
     }
 }

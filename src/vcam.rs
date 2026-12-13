@@ -15,7 +15,16 @@ pub const DEVICE_NAME: &str = "OBS Virtual Camera";
 pub enum State {
     Starting,
     Live,
+    /// This Mac has no OBS virtual camera.
+    Missing,
     Failed(String),
+}
+
+impl State {
+    /// Nothing is open and nothing is on its way, so opening it again could help.
+    pub fn is_closed(&self) -> bool {
+        matches!(self, State::Missing | State::Failed(_))
+    }
 }
 
 struct Picture {
@@ -103,7 +112,8 @@ fn run(shared: &Shared, changed: &dyn Fn()) {
     #[cfg(target_os = "macos")]
     match mac::Sink::open() {
         Err(e) => set(State::Failed(e)),
-        Ok(mut sink) => {
+        Ok(None) => set(State::Missing),
+        Ok(Some(mut sink)) => {
             set(State::Live);
             while let Some(picture) = next_picture(shared) {
                 if let Err(e) = sink.send(&picture) {
@@ -384,10 +394,13 @@ mod mac {
     }
 
     impl Sink {
-        pub fn open() -> Result<Sink, String> {
-            let device = device_with_uid(OBS_DEVICE_UID).ok_or_else(|| {
-                format!("{DEVICE_NAME} was not found. Install OBS 30 or newer, press “Start Virtual Camera” in it once and allow the extension in System Settings.")
-            })?;
+        /// The sink stream of OBS's virtual camera; `None` when this Mac has no such camera.
+        pub fn open() -> Result<Option<Sink>, String> {
+            Sink::open_device(OBS_DEVICE_UID)
+        }
+
+        fn open_device(uid: &str) -> Result<Option<Sink>, String> {
+            let Some(device) = device_with_uid(uid) else { return Ok(None) };
             // The extension adds its source stream first and its sink stream second.
             let stream = *object_list(device, STREAMS).get(1).ok_or_else(|| format!("{DEVICE_NAME} has no input stream."))?;
             let pool = buffer_pool()?;
@@ -397,7 +410,7 @@ mod mac {
             let queue = Owned::new(queue, "camera queue")?;
             // SAFETY: ids come from the lists above.
             checked(unsafe { CMIODeviceStartStream(device, stream) }, "start the virtual camera")?;
-            Ok(Sink { device, stream, queue, pool })
+            Ok(Some(Sink { device, stream, queue, pool }))
         }
 
         pub(super) fn send(&mut self, picture: &Picture) -> Result<(), String> {
@@ -460,12 +473,23 @@ mod mac {
         fn an_unknown_device_is_not_found() {
             assert_eq!(device_with_uid("00000000-0000-0000-0000-000000000000"), None);
         }
+
+        #[test]
+        fn a_mac_without_the_camera_is_not_a_failure() {
+            assert!(matches!(Sink::open_device("00000000-0000-0000-0000-000000000000"), Ok(None)));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_connection_that_did_not_work_out_is_opened_again() {
+        assert!(State::Missing.is_closed() && State::Failed("x".into()).is_closed());
+        assert!(!State::Starting.is_closed() && !State::Live.is_closed());
+    }
 
     /// A wide output cuts the top and bottom of a tall picture and swaps red and blue.
     #[test]
