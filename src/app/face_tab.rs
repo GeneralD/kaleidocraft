@@ -285,7 +285,7 @@ impl App {
             Some(e) => (e.clone(), true),
             None => status_text(&self.settings.effects, self.studio.status(), self.camera_on()),
         };
-        // Nothing to say while a face is found: no line at all.
+        // Nothing to say: no line at all.
         if text.is_empty() {
             return;
         }
@@ -331,7 +331,8 @@ fn status_text(fx: &Effects, seen: Option<Result<(usize, bool), String>>, camera
         _ if !camera_on => ("Shown on a sample picture. Start the camera to see yourself.".into(), false),
         None => ("Looking for you…".into(), false),
         Some(Err(e)) => (e, true),
-        Some(Ok((0, _))) if fx.touches_face() => ("No face found yet.".into(), false),
+        // Whether a face is in view can change from one picture to the next, and a line that came
+        // and went with it would move the list under it each time.
         Some(Ok(_)) if fx.touches_face() => (String::new(), false),
         Some(Ok(_)) => ("Following your outline.".into(), false),
     }
@@ -373,9 +374,10 @@ mod tests {
     }
 
     #[test]
-    fn the_status_says_when_no_face_is_there() {
+    fn no_line_comes_and_goes_with_the_face() {
         let fx = ready_made(&Background::Keep).next().map(|(_, f)| f).unwrap_or_default();
-        assert_eq!(status_text(&fx, Some(Ok((0, false))), true).0, "No face found yet.");
+        assert_eq!(status_text(&fx, Some(Ok((0, false))), true), status_text(&fx, Some(Ok((1, false))), true));
+        assert_eq!(status_text(&fx, Some(Ok((0, false))), true).0, "");
         assert_eq!(status_text(&Effects::default(), None, true).0, "Face and background are left as they are.");
         assert!(status_text(&fx, Some(Err("boom".into())), true).1);
     }
