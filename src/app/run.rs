@@ -1,13 +1,11 @@
 //! One turn of the window: camera work, then drawing.
 
-use super::controls::{focus_ring, icon_button};
 use super::gallery::{search_id, window_drag};
-use super::{Action, App, Page, Tab};
+use super::{App, Page, Tab};
 use crate::gpu;
-use crate::icons;
 use crate::menu_bar;
-use crate::theme::{self, pal};
-use eframe::egui::{self, RichText, Stroke};
+use crate::theme::pal;
+use eframe::egui::{self, Stroke};
 use std::time::Duration;
 
 /// True when Cmd/Ctrl + `key` went down in this frame; a held key does not count again. The press
@@ -21,7 +19,7 @@ fn pressed_with_command(ctx: &egui::Context, key: egui::Key) -> bool {
 }
 
 /// Width of the right-hand panel: wider on a wider window, so the preview grows with it.
-fn side_width(window: f32) -> f32 {
+pub(super) fn side_width(window: f32) -> f32 {
     (window * 0.34).clamp(300.0, 520.0)
 }
 
@@ -137,73 +135,6 @@ impl App {
             }
         });
     }
-
-    fn show_toast(&mut self, ctx: &egui::Context) {
-        let Some((toast, at)) = &self.toast else { return };
-        // A message with something to do about it stays a little longer.
-        let stays = Duration::from_secs(if toast.action.is_some() { 8 } else { 4 });
-        if !toast.sticky && at.elapsed() > stays {
-            self.toast = None;
-            return;
-        }
-        let (text, action, sticky) = (toast.text.clone(), toast.action.clone(), toast.sticky);
-        let has_button = action.is_some() || sticky;
-        // Over the gallery, so it never hides the buttons that take a picture.
-        let window = ctx.content_rect().width();
-        let side = if self.page == Page::Main { side_width(window) } else { 0.0 };
-        // What the text may take: the buttons beside it are set aside first, or they overlap.
-        let buttons = if action.is_some() { 180.0 } else { 0.0 } + if sticky { 40.0 } else { 0.0 };
-        let room = (window - side - 64.0).min(520.0) - buttons;
-        let mut close = false;
-        let mut chosen = None;
-        egui::Area::new(egui::Id::unique("toast")).anchor(egui::Align2::CENTER_BOTTOM, [-side / 2.0, -16.0]).order(egui::Order::Foreground).show(ctx, |ui| {
-            let edge = if sticky { pal().bad } else { pal().accent };
-            egui::Frame::new().fill(pal().card).stroke(Stroke::new(1.0, edge)).corner_radius(16.0).shadow(theme::shadow()).inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_max_width(room);
-                        // Level with the words on the buttons beside it.
-                        if has_button {
-                            ui.add_space((ui.spacing().interact_size.y - ui.text_style_height(&egui::TextStyle::Body)).max(0.0) / 2.0);
-                        }
-                        ui.add(egui::Label::new(RichText::new(text).color(pal().text)).wrap());
-                    });
-                    if let Some(action) = action {
-                        let label = match action {
-                            Action::Show(_) => "Show in Finder",
-                            Action::Copy(_) => "Copy install command",
-                            Action::Wear(_) => "Undo",
-                        };
-                        let button = ui.button(RichText::new(label).color(pal().accent));
-                        focus_ring(ui, &button, 10.0);
-                        if button.clicked() {
-                            chosen = Some(action);
-                        }
-                    }
-                    if sticky {
-                        close = icon_button(ui, icons::regular(icons::X), "Close this message").clicked();
-                    }
-                });
-            });
-        });
-        match chosen {
-            Some(Action::Show(path)) => self.show_file(&path),
-            Some(Action::Copy(command)) => {
-                ctx.copy_text(command.to_string());
-                self.say(format!("Copied: {command}"));
-            }
-            Some(Action::Wear(face)) => {
-                // Cleared first: putting settings back may offer an Undo of its own.
-                self.toast = None;
-                self.wear(face);
-            }
-            None => {}
-        }
-        if close {
-            self.toast = None;
-        }
-        ctx.request_repaint_after(Duration::from_millis(500));
-    }
 }
 
 impl eframe::App for App {
@@ -257,7 +188,7 @@ impl eframe::App for App {
         self.draw_thumbs(&ctx);
         self.draw_look_thumbs(&ctx);
         self.show_question(&ctx);
-        self.show_toast(&ctx);
+        self.show_toasts(&ctx);
     }
 }
 

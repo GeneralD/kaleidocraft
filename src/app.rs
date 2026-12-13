@@ -15,15 +15,17 @@ mod shot;
 mod stand_in;
 mod side;
 mod thumbs;
+mod toasts;
 
 use crate::settings::Settings;
 use crate::{camera, effects, filters, gpu, recorder, theme, vcam};
 use eframe::egui;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
+use toasts::{Action, Messages, Toast};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -37,38 +39,6 @@ enum Page {
     Onboarding,
     Main,
     Settings,
-}
-
-/// A short message over the bottom of the window, sometimes with one thing to do about it.
-pub(crate) struct Toast {
-    text: String,
-    action: Option<Action>,
-    /// An error: it stays until it is closed.
-    sticky: bool,
-}
-
-#[derive(Clone)]
-pub(crate) enum Action {
-    /// Show this file in the file manager.
-    Show(PathBuf),
-    /// Put this command on the clipboard.
-    Copy(&'static str),
-    /// Put these face settings back.
-    Wear(effects::Effects),
-}
-
-impl Toast {
-    fn info(text: impl Into<String>) -> Toast {
-        Toast { text: text.into(), action: None, sticky: false }
-    }
-
-    fn error(text: impl Into<String>) -> Toast {
-        Toast { text: text.into(), action: None, sticky: true }
-    }
-
-    fn with(self, action: Action) -> Toast {
-        Toast { action: Some(action), ..self }
-    }
 }
 
 pub struct App {
@@ -88,7 +58,7 @@ pub struct App {
     /// Messages from worker threads.
     tx: Sender<Toast>,
     rx: Receiver<Toast>,
-    toast: Option<(Toast, Instant)>,
+    messages: Messages,
     // camera
     cam_tx: Sender<camera::CamMsg>,
     cam_rx: Receiver<camera::CamMsg>,
@@ -172,7 +142,7 @@ impl App {
             face_section: Default::default(),
             tx,
             rx,
-            toast: None,
+            messages: Messages::default(),
             cam_tx,
             cam_rx,
             cam: None,
@@ -218,7 +188,7 @@ impl App {
     }
 
     fn show(&mut self, toast: Toast) {
-        self.toast = Some((toast, Instant::now()));
+        self.messages.push(toast);
     }
 
     fn say(&mut self, text: impl Into<String>) {
@@ -244,7 +214,7 @@ impl App {
 
     /// Point at a file in the file manager.
     fn show_file(&mut self, file: &Path) {
-        let shown = if cfg!(target_os = "macos") { std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().map(|_| ()) } else { open::that(file.parent().unwrap_or(file)) };
+        let shown = if cfg!(target_os = "macos") { std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().and_then(succeeded) } else { open::that(file.parent().unwrap_or(file)) };
         if let Err(e) = shown {
             self.say_error(format!("Can't show {}: {e}", file.display()));
         }
@@ -309,6 +279,11 @@ impl App {
     }
 }
 
+/// `open` ends with a failure when it cannot show the file (one moved away, say): that is said too.
+fn succeeded(status: std::process::ExitStatus) -> std::io::Result<()> {
+    status.success().then_some(()).ok_or_else(|| std::io::Error::other(format!("the file manager gave up ({status})")))
+}
+
 /// Give `id` the digit `key` (or none); returns the id of the filter the digit was taken from.
 fn moved_hotkey(hotkeys: &mut Vec<(String, u8)>, id: &str, key: Option<u8>) -> Option<String> {
     let from = hotkeys.iter().find(|(l, k)| l != id && Some(*k) == key).map(|(l, _)| l.clone());
@@ -319,7 +294,18 @@ fn moved_hotkey(hotkeys: &mut Vec<(String, u8)>, id: &str, key: Option<u8>) -> O
 
 #[cfg(test)]
 mod tests {
-    use super::moved_hotkey;
+    use super::{moved_hotkey, succeeded};
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_ends_badly_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+        // The exit code sits in the second byte of the wait status.
+        assert!(succeeded(ExitStatus::from_raw(0)).is_ok());
+        assert!(succeeded(ExitStatus::from_raw(1 << 8)).is_err());
+        Ok(())
+    }
 
     #[test]
     fn taking_a_digit_from_another_filter_says_which() {
