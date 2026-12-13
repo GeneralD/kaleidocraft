@@ -115,7 +115,7 @@ impl App {
             // One piece of text: two would be spread to the two ends of the field.
             let hint = icons::titled(ui, icons::regular(icons::MAGNIFYING_GLASS).color(pal().muted), RichText::new("Search filters").color(pal().muted));
             let search = egui::TextEdit::singleline(&mut self.search_text).id(search_id()).hint_text(hint).desired_width(260.0).margin(egui::Margin::symmetric(10, 6));
-            if theme::field(ui, |ui| ui.add(search)).on_hover_text("Cmd/Ctrl + F").changed() {
+            if theme::field(ui, |ui| ui.add(search)).accessible_name("Search filters").on_hover_text("Cmd/Ctrl + F").changed() {
                 self.tab = Tab::Filters;
                 self.to_top = Some(Tab::Filters);
             }

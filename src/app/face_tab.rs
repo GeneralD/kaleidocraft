@@ -175,7 +175,7 @@ impl App {
         heading(ui, Some(icons::regular(icons::FLOPPY_DISK)), "SAVE AS A LOOK", None);
         ui.horizontal(|ui| {
             let name = egui::TextEdit::singleline(&mut self.look_name).hint_text("Name (optional)").desired_width(200.0);
-            let entered = crate::theme::field(ui, |ui| ui.add(name)).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let entered = crate::theme::field(ui, |ui| ui.add(name)).accessible_name("Saved look name").lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let can = self.settings.effects.touches_face();
             let button = named(ui.add_enabled(can, egui::Button::new((icons::regular(icons::FLOPPY_DISK), "Save"))), "Save");
             if button.on_hover_text("Save the current face settings").on_disabled_hover_text("Turn on a face setting first").clicked() || (entered && can) {
