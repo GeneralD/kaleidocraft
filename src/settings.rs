@@ -29,6 +29,8 @@ pub struct Settings {
     pub virtual_camera: bool,
     /// Hide the Dock icon; closing the window keeps the app in the menu bar.
     pub menu_bar_only: bool,
+    /// Card pictures are drawn once and a photo does not flash.
+    pub reduce_motion: bool,
 }
 
 impl Default for Settings {
@@ -48,6 +50,7 @@ impl Default for Settings {
             favorite_backgrounds: vec![],
             virtual_camera: false,
             menu_bar_only: false,
+            reduce_motion: false,
         }
     }
 }

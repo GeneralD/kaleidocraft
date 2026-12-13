@@ -1,4 +1,4 @@
-// Hologram - Flickering blue projection
+// Hologram - Flashing: flickering blue projection
 vec3 effect(vec2 uv) {
     float wob = sin(uv.y * 30.0 + time * 5.0) * 0.002 + step(0.97, noise(vec2(time * 8.0, uv.y * 12.0))) * 0.02;
     vec2 at = uv + vec2(wob, 0.0);

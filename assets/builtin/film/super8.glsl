@@ -1,4 +1,4 @@
-// Super 8 - Warm home movie
+// Super 8 - Flashing: warm, flickering home movie
 vec3 effect(vec2 uv) {
     float t = floor(time * 18.0);
     vec3 c = cam(uv + vec2(hash(vec2(t, 1.0)) - 0.5, hash(vec2(t, 5.0)) - 0.5) * 0.004);

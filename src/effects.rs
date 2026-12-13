@@ -18,7 +18,7 @@ const LOOK_WIDTH: usize = 640;
 /// Width of the make-up maps: fine enough for an eyeliner.
 const MAP_WIDTH: usize = 960;
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Debug, Default)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Hash, Debug, Default)]
 #[serde(from = "Stored")]
 pub enum Background {
     #[default]

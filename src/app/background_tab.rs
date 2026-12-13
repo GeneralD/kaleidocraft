@@ -1,21 +1,34 @@
 //! The Background tab: favorites first, then keep the room, blur it, or show a built-in scene.
 
-use super::cards::{Card, Picked, card, gap};
-use super::{App, stand_in};
-use super::gallery::{chip, heading};
+use super::cards::{Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
+use super::gallery::{chip, heading, list};
+use super::{App, Tab, stand_in};
 use crate::effects::{self, Background};
+use crate::icons;
 use eframe::egui;
 
-/// (folder under `assets/backgrounds/`, label)
-pub(super) const SCENE_KINDS: [(&str, &str); 4] = [("nature", "🌿 Nature"), ("city", "🏙 City"), ("room", "🛋 Room"), ("fantasy", "🚀 Fantasy")];
+/// (folder under `assets/backgrounds/`, icon, label)
+pub(super) const SCENE_KINDS: [(&str, &str, &str); 4] = [("nature", icons::TREE, "Nature"), ("city", icons::BUILDINGS, "City"), ("room", icons::COUCH, "Room"), ("fantasy", icons::ROCKET, "Fantasy")];
 
 /// Small pictures decoded per frame, so that opening the tab does not stall.
 const NEW_PER_FRAME: usize = 3;
+/// The size of those pictures: enough for the widest card on a sharp screen.
+const PIXELS: [usize; 2] = [414, 228];
 
 /// "tropical-island" → "Tropical Island".
 fn title(id: &str) -> String {
     let capital = |word: &str| word.chars().take(1).flat_map(char::to_uppercase).chain(word.chars().skip(1)).collect::<String>();
     id.split('-').map(capital).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `choice` is listed under the chosen kind: everything when none is chosen, else only the
+/// scenes of that kind.
+fn of_kind(choice: &Background, kind: Option<&str>) -> bool {
+    match (kind, choice) {
+        (None, _) => true,
+        (Some(kind), Background::Scene(id)) => effects::SCENES.iter().any(|(k, scene, _)| *k == kind && *scene == id.as_str()),
+        (Some(_), Background::Keep | Background::Blur | Background::Own(_)) => false,
+    }
 }
 
 pub(super) fn background_name(choice: &Background) -> String {
@@ -36,9 +49,9 @@ impl App {
         }
         let (w, h, portrait) = stand_in::large();
         let loaded = image::RgbImage::from_raw(*w as u32, *h as u32, portrait.clone()).map(|full| {
-            let small = image::DynamicImage::ImageRgb8(full).resize_to_fill(276, 152, image::imageops::FilterType::Triangle).to_rgb8();
-            let shown = if blur { image::imageops::blur(&small, 5.0) } else { small };
-            ctx.load_texture(key, egui::ColorImage::from_rgb([276, 152], shown.as_raw()), egui::TextureOptions::LINEAR)
+            let small = image::DynamicImage::ImageRgb8(full).resize_to_fill(PIXELS[0] as u32, PIXELS[1] as u32, image::imageops::FilterType::Triangle).to_rgb8();
+            let shown = if blur { image::imageops::blur(&small, 7.5) } else { small };
+            ctx.load_texture(key, egui::ColorImage::from_rgb(PIXELS, shown.as_raw()), egui::TextureOptions::LINEAR)
         });
         self.background_thumbs.insert(key.to_string(), loaded.clone());
         loaded.ok_or("Can't open")
@@ -62,8 +75,8 @@ impl App {
         let loaded = match effects::background_picture(choice) {
             Ok(p) => p.and_then(|p| image::RgbImage::from_raw(p.width as u32, p.height as u32, p.rgb)).map(|full| {
                 // Cut to the card's shape, then shrink.
-                let small = image::DynamicImage::ImageRgb8(full).resize_to_fill(276, 152, image::imageops::FilterType::Triangle).to_rgb8();
-                ctx.load_texture(id.clone(), egui::ColorImage::from_rgb([276, 152], small.as_raw()), egui::TextureOptions::LINEAR)
+                let small = image::DynamicImage::ImageRgb8(full).resize_to_fill(PIXELS[0] as u32, PIXELS[1] as u32, image::imageops::FilterType::Triangle).to_rgb8();
+                ctx.load_texture(id.clone(), egui::ColorImage::from_rgb(PIXELS, small.as_raw()), egui::TextureOptions::LINEAR)
             }),
             Err(e) => {
                 eprintln!("background: {e}");
@@ -74,9 +87,15 @@ impl App {
         loaded.ok_or("Can't open")
     }
 
-    fn background_cards(&mut self, ui: &mut egui::Ui, choices: &[Background], budget: &mut usize) {
+    /// `add`: begin the grid with the card that asks for a picture of the person's own.
+    /// `section` tells apart the two cards of a background that is listed twice.
+    fn background_cards(&mut self, ui: &mut egui::Ui, section: &'static str, choices: &[Background], add: bool, budget: &mut usize) {
+        let picture_size = Some(picture_area(grid(ui).1, SCENE_SHAPE));
         ui.horizontal_wrapped(|ui| {
             gap(ui);
+            if add {
+                self.add_picture_card(ui, picture_size);
+            }
             let ctx = ui.ctx().clone();
             for choice in choices {
                 let thumb = self.background_thumb(&ctx, choice, budget);
@@ -87,10 +106,10 @@ impl App {
                     on: self.settings.effects.background == *choice,
                     favorite: (*choice != Background::Keep).then_some(liked),
                     picture: Some(thumb.as_ref().map_err(|word| *word)),
-                    picture_size: Some(super::look_thumbs::PICTURE),
+                    picture_size,
                     ..Card::default()
                 };
-                match card(ui, c) {
+                match card(ui, egui::Id::unique(("background", section, choice)), c) {
                     Some(Picked::Use) => {
                         // A click on the background already in use takes it off again.
                         let off = self.settings.effects.background == *choice;
@@ -115,26 +134,25 @@ impl App {
 
     fn scene_kinds_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            if chip(ui, "All", self.scene_kind.is_none(), 12.0) {
+            if chip(ui, None, "All", self.scene_kind.is_none(), 12.0) {
                 self.scene_kind = None;
+                self.to_top = Some(Tab::Background);
             }
-            for (key, label) in SCENE_KINDS {
-                if chip(ui, label, self.scene_kind == Some(key), 12.0) {
+            for (key, icon, label) in SCENE_KINDS {
+                if chip(ui, Some(icon), label, self.scene_kind == Some(key), 12.0) {
                     self.scene_kind = Some(key);
+                    self.to_top = Some(Tab::Background);
                 }
             }
         });
     }
 
     /// The "+" card: asks for a picture of the person's own and uses it as the background.
-    fn add_picture_card(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            gap(ui);
-            let add = Card { name: "Add picture", picture: Some(Err("＋")), picture_size: Some(super::look_thumbs::PICTURE), ..Card::default() };
-            if let Some(Picked::Use) = card(ui, add) {
-                self.add_own_picture();
-            }
-        });
+    fn add_picture_card(&mut self, ui: &mut egui::Ui, picture_size: Option<[f32; 2]>) {
+        let add = Card { name: "Add picture", picture: Some(Err(icons::PLUS)), picture_size, ..Card::default() };
+        if let Some(Picked::Use) = card(ui, egui::Id::unique("add-picture"), add) {
+            self.add_own_picture();
+        }
     }
 
     fn add_own_picture(&mut self) {
@@ -144,31 +162,45 @@ impl App {
                 self.settings.effects.background = Background::Own(name);
                 self.unsaved = true;
             }
-            Err(e) => self.say(e),
+            Err(e) => self.say_error(e),
         }
     }
 
     pub(super) fn background_tab(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().id_salt("background").auto_shrink([false, false]).show(ui, |ui| {
+        self.scene_kinds_row(ui);
+        ui.add_space(8.0);
+        list(Tab::Background, &mut self.to_top).show(ui, |ui| {
             self.effects_status(ui);
-            ui.add_space(6.0);
             let mut budget = NEW_PER_FRAME;
-            if !self.settings.favorite_backgrounds.is_empty() {
-                heading(ui, "♥");
-                let favorites = self.settings.favorite_backgrounds.clone();
-                self.background_cards(ui, &favorites, &mut budget);
-                ui.add_space(10.0);
+            let kind = self.scene_kind;
+            let favorites: Vec<Background> = self.settings.favorite_backgrounds.iter().filter(|b| of_kind(b, kind)).cloned().collect();
+            if !favorites.is_empty() {
+                heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites.len()));
+                self.background_cards(ui, "favorites", &favorites, false, &mut budget);
+                ui.add_space(12.0);
             }
-            self.scene_kinds_row(ui);
-            ui.add_space(6.0);
-            self.add_picture_card(ui);
             // Keeping or blurring the room belongs to no kind of scene; the person's own pictures come next.
-            let room = [Background::Keep, Background::Blur].into_iter().filter(|_| self.scene_kind.is_none());
-            let own = effects::own_pictures().into_iter().map(Background::Own).filter(|_| self.scene_kind.is_none());
-            let scenes = effects::SCENES.iter().filter(|(kind, _, _)| self.scene_kind.is_none_or(|k| k == *kind));
-            let shown: Vec<Background> = room.chain(own).chain(scenes.map(|(_, id, _)| Background::Scene((*id).to_string()))).collect();
-            self.background_cards(ui, &shown, &mut budget);
+            let room = [Background::Keep, Background::Blur].into_iter();
+            let own = effects::own_pictures().into_iter().map(Background::Own);
+            let scenes = effects::SCENES.iter().map(|(_, id, _)| Background::Scene((*id).to_string()));
+            let shown: Vec<Background> = room.chain(own).chain(scenes).filter(|b| of_kind(b, kind)).collect();
+            let title = SCENE_KINDS.iter().find(|k| Some(k.0) == kind).map_or("ALL BACKGROUNDS".to_string(), |k| k.2.to_uppercase());
+            heading(ui, None, &title, Some(shown.iter().filter(|b| **b != Background::Keep).count()));
+            self.background_cards(ui, "all", &shown, true, &mut budget);
             ui.add_space(12.0);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kind_lists_its_own_scenes_only() {
+        let (kind, id, _) = effects::SCENES[0];
+        let scene = Background::Scene(id.to_string());
+        assert!(of_kind(&scene, None) && of_kind(&scene, Some(kind)) && of_kind(&Background::Blur, None));
+        assert!(!of_kind(&scene, Some("another")) && !of_kind(&Background::Blur, Some(kind)));
     }
 }

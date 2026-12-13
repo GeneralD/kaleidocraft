@@ -1,8 +1,12 @@
 //! The window: its state and what the buttons do. Drawing is in the modules below.
 
+mod ask;
 mod background_tab;
+mod brand;
 mod capture;
 mod cards;
+mod controls;
+mod culling;
 mod face_tab;
 mod gallery;
 mod look_thumbs;
@@ -12,6 +16,7 @@ mod shot;
 mod stand_in;
 mod side;
 mod thumbs;
+mod toasts;
 
 use crate::settings::Settings;
 use crate::{camera, effects, filters, gpu, recorder, theme, vcam};
@@ -21,8 +26,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
+use toasts::{Action, Messages, Toast};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Hash, Debug)]
 enum Tab {
     Filters,
     Background,
@@ -37,32 +43,48 @@ enum Page {
 }
 
 pub struct App {
+    logo: egui::TextureHandle,
     settings: Settings,
     page: Page,
     tab: Tab,
     /// Category chosen on the Filters tab ("recent" for those used lately); `None` shows all.
     category: Option<&'static str>,
     search_text: String,
+    /// The order "Recent" was opened with, while it is on screen.
+    recent_shown: Option<Vec<String>>,
+    /// What this tab lists has just changed: show it from the top.
+    to_top: Option<Tab>,
+    /// The part of the Face tab on screen.
+    face_section: face_tab::FaceSection,
     /// Messages from worker threads.
-    tx: Sender<String>,
-    rx: Receiver<String>,
-    toast: Option<(String, Instant)>,
+    tx: Sender<Toast>,
+    rx: Receiver<Toast>,
+    messages: Messages,
     // camera
     cam_tx: Sender<camera::CamMsg>,
     cam_rx: Receiver<camera::CamMsg>,
     cam: Option<camera::CameraHandle>,
     cam_status: String,
+    /// The status is bad news: a running camera that sends no pictures.
+    cam_trouble: bool,
     cam_denied: bool,
+    /// Why the camera did not start, until it is tried again.
+    cam_error: Option<String>,
+    /// When the last photo was taken, for the flash over the preview.
+    flash_at: Option<Instant>,
     cam_tex: Option<egui::TextureHandle>,
     cam_shared: Arc<camera::Shared>,
     camera_names: Vec<String>,
     // filters
     filters: Vec<Arc<filters::Filter>>,
     filter_idx: usize,
-    /// Card pictures by index into `filters`, with when they were drawn.
-    thumbs: HashMap<usize, (thumbs::Thumb, Instant)>,
+    /// Card pictures by index into `filters`, with when they were drawn and whether from a copy
+    /// that showed the face and background in full.
+    thumbs: HashMap<usize, (thumbs::Thumb, Instant, bool)>,
     /// Cards on screen in this frame.
     wanted: Vec<usize>,
+    /// Those of them whose picture may move.
+    moving: Vec<usize>,
     gpu: Option<gpu::Gpu>,
     gpu_error: Option<String>,
     /// Name typed for the next saved look.
@@ -78,8 +100,10 @@ pub struct App {
     background_thumbs: HashMap<String, Option<egui::TextureHandle>>,
     /// The saved look whose delete cross was clicked once.
     delete_asked: Option<usize>,
-    /// "Reset app state" was clicked once.
-    reset_asked: bool,
+    /// When that was: the question goes away again after a few seconds.
+    delete_asked_at: Instant,
+    /// The question on screen, if any.
+    asking: Option<ask::Ask>,
     /// Settings changed; they are written when the mouse button is up.
     unsaved: bool,
     // picture
@@ -87,8 +111,8 @@ pub struct App {
     effects_error: Option<String>,
     /// Newest finished full-size picture (photos are taken from it).
     full: Option<camera::Frame>,
-    /// A small copy of the newest picture BEFORE the filter, which the cards are drawn from.
-    card_source: Option<(usize, usize, Vec<u8>, Instant)>,
+    /// A small copy of a new picture BEFORE the filter, which the filter cards are drawn from.
+    card_source: thumbs::CardSource,
     recorder: Option<recorder::Recorder>,
     /// Feeds the picture to the virtual camera other apps can pick.
     vcam: Option<vcam::VirtualCamera>,
@@ -103,6 +127,7 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<String>) -> Self {
         theme::install_fonts(&cc.egui_ctx);
+        let logo = brand::logo(&cc.egui_ctx);
         let settings = Settings::load();
         theme::apply(&cc.egui_ctx, &settings.theme);
         let list = filters::load_all();
@@ -110,19 +135,26 @@ impl App {
         let (tx, rx) = channel();
         let (cam_tx, cam_rx) = channel();
         let mut app = App {
+            logo,
             settings,
             page: if show_onboarding { Page::Onboarding } else { Page::Main },
             tab: Tab::Filters,
             category: None,
             search_text: String::new(),
+            recent_shown: None,
+            to_top: None,
+            face_section: Default::default(),
             tx,
             rx,
-            toast: None,
+            messages: Messages::default(),
             cam_tx,
             cam_rx,
             cam: None,
             cam_status: "Camera not started".into(),
             cam_denied: false,
+            cam_error: None,
+            cam_trouble: false,
+            flash_at: None,
             cam_tex: None,
             cam_shared: Arc::new(camera::Shared::new()),
             camera_names: vec![],
@@ -130,6 +162,7 @@ impl App {
             filter_idx: 0,
             thumbs: HashMap::new(),
             wanted: vec![],
+            moving: vec![],
             gpu: None,
             gpu_error: None,
             look_name: String::new(),
@@ -139,12 +172,13 @@ impl App {
             stand_in: None,
             stand_in_at: None,
             delete_asked: None,
-            reset_asked: false,
+            delete_asked_at: Instant::now(),
+            asking: None,
             unsaved: false,
             studio: effects::Studio::default(),
             effects_error: None,
             full: None,
-            card_source: None,
+            card_source: Default::default(),
             recorder: None,
             vcam: None,
             preview_dirty: false,
@@ -158,8 +192,16 @@ impl App {
         app
     }
 
+    fn show(&mut self, toast: Toast) {
+        self.messages.push(toast);
+    }
+
     fn say(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), Instant::now()));
+        self.show(Toast::info(text));
+    }
+
+    fn say_error(&mut self, text: impl Into<String>) {
+        self.show(Toast::error(text));
     }
 
     fn save_settings(&self) {
@@ -171,7 +213,15 @@ impl App {
     /// Show a folder in the file manager, creating it first.
     fn reveal(&mut self, folder: &Path) {
         if let Err(e) = std::fs::create_dir_all(folder).and_then(|()| open::that(folder)) {
-            self.say(format!("Can't open {}: {e}", folder.display()));
+            self.say_error(format!("Can't open {}: {e}", folder.display()));
+        }
+    }
+
+    /// Point at a file in the file manager.
+    fn show_file(&mut self, file: &Path) {
+        let shown = if cfg!(target_os = "macos") { std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().and_then(succeeded) } else { open::that(file.parent().unwrap_or(file)) };
+        if let Err(e) = shown {
+            self.say_error(format!("Can't show {}: {e}", file.display()));
         }
     }
 
@@ -179,7 +229,7 @@ impl App {
         let Some(f) = self.filters.get(i) else { return };
         if let Some(why) = &f.unsupported {
             let msg = format!("\"{}\" cannot run yet: {why}", f.name);
-            self.say(msg);
+            self.say_error(msg);
             return;
         }
         self.filter_idx = i;
@@ -214,21 +264,65 @@ impl App {
     }
 
     fn set_hotkey(&mut self, id: &str, key: Option<u8>) {
-        self.settings.hotkeys.retain(|(l, k)| l != id && Some(*k) != key);
-        if let Some(k) = key {
-            self.settings.hotkeys.push((id.to_string(), k));
+        let from = moved_hotkey(&mut self.settings.hotkeys, id, key);
+        if let (Some(from), Some(k)) = (from, key) {
+            let name = self.filters.iter().find(|f| f.id == from).map_or(from.clone(), |f| f.name.clone());
+            self.say(format!("Cmd/Ctrl + {k} moved from {name}"));
         }
         self.save_settings();
     }
 
-    fn reset(&mut self) {
+    fn reset(&mut self, ctx: &egui::Context) {
         Settings::erase_saved();
         self.stop_camera();
         self.vcam = None;
         self.settings = Settings::default();
+        // What is applied once and then stays has to be applied again.
+        theme::apply(ctx, &self.settings.theme);
+        self.apply_menu_bar_mode(ctx);
         self.tab = Tab::Filters;
         self.category = None;
         self.filter_idx = 0;
         self.say("App state was reset");
+    }
+}
+
+/// `open` ends with a failure when it cannot show the file (one moved away, say): that is said too.
+fn succeeded(status: std::process::ExitStatus) -> std::io::Result<()> {
+    status.success().then_some(()).ok_or_else(|| std::io::Error::other(format!("the file manager gave up ({status})")))
+}
+
+/// Give `id` the digit `key` (or none); returns the id of the filter the digit was taken from.
+fn moved_hotkey(hotkeys: &mut Vec<(String, u8)>, id: &str, key: Option<u8>) -> Option<String> {
+    let from = hotkeys.iter().find(|(l, k)| l != id && Some(*k) == key).map(|(l, _)| l.clone());
+    hotkeys.retain(|(l, k)| l != id && Some(*k) != key);
+    hotkeys.extend(key.map(|k| (id.to_string(), k)));
+    from
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{moved_hotkey, succeeded};
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_ends_badly_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+        // The exit code sits in the second byte of the wait status.
+        assert!(succeeded(ExitStatus::from_raw(0)).is_ok());
+        assert!(succeeded(ExitStatus::from_raw(1 << 8)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn taking_a_digit_from_another_filter_says_which() {
+        let mut keys = vec![("vhs".to_string(), 3), ("mono".to_string(), 1)];
+        assert_eq!(moved_hotkey(&mut keys, "sepia", Some(3)).as_deref(), Some("vhs"));
+        assert_eq!(keys, [("mono".to_string(), 1), ("sepia".to_string(), 3)]);
+        // Choosing the digit it already has, or none, takes nothing from anybody.
+        assert_eq!(moved_hotkey(&mut keys, "sepia", Some(3)), None);
+        assert_eq!(moved_hotkey(&mut keys, "sepia", None), None);
+        assert_eq!(keys, [("mono".to_string(), 1)]);
     }
 }

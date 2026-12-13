@@ -1,12 +1,30 @@
 //! One turn of the window: camera work, then drawing.
 
-use super::gallery::window_drag;
+use super::gallery::{search_id, window_drag};
 use super::{App, Page, Tab};
 use crate::gpu;
 use crate::menu_bar;
 use crate::theme::pal;
-use eframe::egui::{self, RichText, Stroke};
+use eframe::egui::{self, Stroke};
 use std::time::Duration;
+
+/// True when Cmd/Ctrl + `key` went down in this frame; a held key does not count again. The press
+/// is taken, so that no widget acts on it too.
+fn pressed_with_command(ctx: &egui::Context, key: egui::Key) -> bool {
+    ctx.input_mut(|i| {
+        let fresh = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, modifiers, .. } if *k == key && modifiers.command));
+        i.consume_key(egui::Modifiers::COMMAND, key);
+        fresh
+    })
+}
+
+/// The frame on which what starts with the app is started: the window is up by then.
+pub(super) const CAPTURE_AT_FRAME: u32 = 30;
+
+/// Width of the right-hand panel: wider on a wider window, so the preview grows with it.
+pub(super) fn side_width(window: f32) -> f32 {
+    (window * 0.34).clamp(300.0, 520.0)
+}
 
 impl App {
     /// Bring the window forward once it exists, and only then ask for the camera (the system
@@ -23,13 +41,19 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
-        if self.frames == 30 {
-            if self.settings.auto_start_camera {
-                self.start_camera(ctx);
-            }
-            if self.settings.virtual_camera {
-                self.set_virtual_camera(true, ctx);
-            }
+        // Not while the welcome page is up: "Get started" asks for the camera then.
+        if self.frames == CAPTURE_AT_FRAME && self.page != Page::Onboarding {
+            self.begin_capture(ctx);
+        }
+    }
+
+    /// Start what Settings asks to start with the app.
+    pub(super) fn begin_capture(&mut self, ctx: &egui::Context) {
+        if self.settings.auto_start_camera {
+            self.start_camera(ctx);
+        }
+        if self.settings.virtual_camera {
+            self.set_virtual_camera(true, ctx);
         }
     }
 
@@ -64,6 +88,16 @@ impl App {
 
     fn hotkeys(&mut self, ctx: &egui::Context) {
         use egui::Key::*;
+        if pressed_with_command(ctx, F) {
+            ctx.memory_mut(|m| m.request_focus(search_id()));
+        }
+        let ready = self.full.is_some() && self.camera_on();
+        if pressed_with_command(ctx, Enter) && ready {
+            self.take_photo();
+        }
+        if pressed_with_command(ctx, R) && (ready || self.recorder.is_some()) {
+            self.toggle_recording();
+        }
         for (digit, key) in (1u8..).zip([Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9]) {
             if !ctx.input(|i| i.modifiers.command && i.key_pressed(key)) {
                 continue;
@@ -89,7 +123,8 @@ impl App {
             mesh.add_triangle(0, 2, 3);
             ui.painter().add(egui::Shape::mesh(mesh));
         });
-        egui::Panel::right("side").exact_size(340.0).resizable(false).frame(egui::Frame::new().fill(pal().panel).stroke(Stroke::new(1.0, pal().line))).show(ui, |ui| {
+        let side = side_width(ui.available_width());
+        egui::Panel::right("side").exact_size(side).resizable(false).frame(egui::Frame::new().fill(pal().panel).stroke(Stroke::new(1.0, pal().line))).show(ui, |ui| {
             ui.set_width(ui.available_width());
             egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 0)).show(ui, |ui| self.side_panel(ui));
         });
@@ -102,21 +137,6 @@ impl App {
                 Tab::Filters => self.filters_tab(ui),
             }
         });
-    }
-
-    fn show_toast(&mut self, ctx: &egui::Context) {
-        let Some((text, at)) = &self.toast else { return };
-        if at.elapsed() > Duration::from_secs(4) {
-            self.toast = None;
-            return;
-        }
-        let text = text.clone();
-        egui::Area::new(egui::Id::unique("toast")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0]).show(ctx, |ui| {
-            egui::Frame::new().fill(pal().card).stroke(Stroke::new(1.0, pal().accent)).corner_radius(18.0).inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
-                ui.label(RichText::new(text).color(pal().text));
-            });
-        });
-        ctx.request_repaint_after(Duration::from_millis(500));
     }
 }
 
@@ -147,6 +167,9 @@ impl eframe::App for App {
         } else {
             self.startup(&ctx);
         }
+        if self.page != Page::Main || self.tab != Tab::Filters {
+            self.recent_shown = None;
+        }
         if self.page == Page::Main {
             self.hotkeys(&ctx);
         } else if cfg!(target_os = "macos") {
@@ -167,6 +190,28 @@ impl eframe::App for App {
         }
         self.draw_thumbs(&ctx);
         self.draw_look_thumbs(&ctx);
-        self.show_toast(&ctx);
+        self.show_question(&ctx);
+        self.show_toasts(&ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_shortcut_counts_once() {
+        let ctx = egui::Context::default();
+        let down = egui::Event::Key { key: egui::Key::R, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        // The second frame is the key repeating: egui marks it so itself.
+        let counted: Vec<bool> = (0..2)
+            .map(|_| {
+                let mut pressed = false;
+                let input = egui::RawInput { events: vec![down.clone()], ..Default::default() };
+                ctx.run_ui(input, |ui| pressed = pressed_with_command(ui.ctx(), egui::Key::R)).textures_delta.clear();
+                pressed
+            })
+            .collect();
+        assert_eq!(counted, [true, false]);
     }
 }

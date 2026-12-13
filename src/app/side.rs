@@ -1,61 +1,110 @@
 //! The right-hand panel: the live picture and what to do with it.
 
 use super::background_tab::background_name;
+use super::controls::{ICON_BUTTON, filled, icon_button, named};
 use super::{App, Tab};
 use crate::effects::Background;
-use crate::effects::looks::face_name;
 use crate::effects::Effects;
-use crate::theme::pal;
+use crate::effects::looks::face_name;
+use crate::icons;
+use crate::theme::{self, pal};
 use crate::vcam;
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use std::time::Duration;
 
+/// Width of the "what this row is" column.
+const LABEL_WIDTH: f32 = 112.0;
+/// The corners of the preview and of the picture in it.
+const PREVIEW_CORNER: f32 = 16.0;
+/// How long the preview stays whitened after a photo.
+const FLASH: Duration = Duration::from_millis(250);
+/// The red of "recording": white text on it is easy to read.
+const RECORDING: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
+
+/// A dark pill with white text in a corner of the preview.
+fn badge(painter: &egui::Painter, corner: egui::Rect, fill: Color32, text: &str) {
+    painter.rect_filled(corner, corner.height() / 2.0, fill);
+    painter.text(corner.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), Color32::WHITE);
+}
+
 impl App {
+    /// A camera is running, or a screenshot shows the picture as if one were.
+    pub(super) fn camera_on(&self) -> bool {
+        self.cam.is_some() || self.shot.as_ref().is_some_and(|shot| shot.running())
+    }
+
     fn preview(&self, ui: &mut egui::Ui) {
-        let w = ui.available_width();
-        let h = w * 0.75;
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 16.0, pal().preview_bg);
-        painter.rect_stroke(rect, 16.0, Stroke::new(1.5, pal().accent.gamma_multiply(0.55)), egui::StrokeKind::Inside);
-        let Some(tex) = &self.cam_tex else {
-            painter.text(rect.center() - Vec2::new(0.0, 10.0), egui::Align2::CENTER_CENTER, "📷", egui::FontId::proportional(40.0), Color32::from_gray(150));
-            painter.text(rect.center() + Vec2::new(0.0, 28.0), egui::Align2::CENTER_CENTER, &self.cam_status, egui::FontId::proportional(13.0), Color32::from_gray(190));
-            return;
-        };
-        let (u0, u1) = if self.settings.mirror_preview { (1.0, 0.0) } else { (0.0, 1.0) };
-        let ratio = tex.resolution_vec2().x / tex.resolution_vec2().y;
-        let (iw, ih) = if ratio > w / h { (w, w / ratio) } else { (h * ratio, h) };
-        let r = egui::Rect::from_center_size(rect.center(), Vec2::new(iw, ih));
-        painter.image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(u0, 0.0), egui::pos2(u1, 1.0)), Color32::WHITE);
+        let width = ui.available_width();
+        // The frame takes the picture's shape, so there are no black bars.
+        let shape = self.cam_tex.as_ref().map_or(16.0 / 9.0, |tex| tex.aspect_ratio()).clamp(1.0, 2.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, width / shape), egui::Sense::hover());
+        ui.painter().rect_filled(rect, PREVIEW_CORNER, pal().preview_bg);
+        match &self.cam_tex {
+            None => {
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, &self.cam_status, egui::FontId::proportional(14.0), Color32::from_gray(190));
+            }
+            Some(tex) => {
+                let (u0, u1) = if self.settings.mirror_preview { (1.0, 0.0) } else { (0.0, 1.0) };
+                let uv = egui::Rect::from_min_max(egui::pos2(u0, 0.0), egui::pos2(u1, 1.0));
+                // As large as fits in the frame, keeping the picture's shape.
+                let size = tex.resolution_vec2();
+                let picture = egui::Rect::from_center_size(rect.center(), size * (rect.size() / size).min_elem());
+                egui::Image::new(egui::load::SizedTexture::new(tex.id(), picture.size())).uv(uv).corner_radius(PREVIEW_CORNER).paint_at(ui, picture);
+            }
+        }
+        let painter = ui.painter();
+        painter.rect_stroke(rect, PREVIEW_CORNER, Stroke::new(1.5, pal().accent.gamma_multiply(0.55)), egui::StrokeKind::Inside);
         // So that nobody takes the sample portrait for their camera.
-        if self.full.is_none() {
-            let badge = egui::Rect::from_min_size(r.min + Vec2::splat(8.0), Vec2::new(64.0, 20.0));
-            painter.rect_filled(badge, 10.0, Color32::from_black_alpha(160));
-            painter.text(badge.center(), egui::Align2::CENTER_CENTER, "SAMPLE", egui::FontId::proportional(11.0), Color32::WHITE);
+        if self.full.is_none() && self.cam_tex.is_some() {
+            badge(painter, egui::Rect::from_min_size(rect.min + Vec2::splat(10.0), Vec2::new(68.0, 22.0)), Color32::from_black_alpha(170), "SAMPLE");
+        }
+        if let Some(recorder) = &self.recorder {
+            let seconds = recorder.started.elapsed().as_secs();
+            let corner = egui::Rect::from_min_size(rect.right_top() + Vec2::new(-90.0, 10.0), Vec2::new(80.0, 22.0));
+            badge(painter, corner, RECORDING, &format!("● {:02}:{:02}", seconds / 60, seconds % 60));
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
+        if let Some(since) = self.flash_at.map(|at| at.elapsed())
+            && since < FLASH
+            && !self.settings.reduce_motion
+        {
+            let fading = 1.0 - since.as_secs_f32() / FLASH.as_secs_f32();
+            ui.painter().rect_filled(rect, PREVIEW_CORNER, Color32::from_white_alpha((220.0 * fading) as u8));
+            ui.ctx().request_repaint();
         }
     }
 
+    /// The way to start the camera (the main action while it is off), or its state and the way
+    /// to stop it.
     fn camera_row(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        ui.horizontal(|ui| {
-            if self.cam.is_some() {
-                if ui.button("■").on_hover_text("Stop camera").clicked() {
+        if self.camera_on() {
+            ui.horizontal(|ui| {
+                if icon_button(ui, icons::filled(icons::STOP), "Stop camera").clicked() {
                     self.stop_camera();
                 }
-            } else if ui.button("▶ 📷").on_hover_text("Start camera").clicked() {
+                ui.add(egui::Label::new(RichText::new(&self.cam_status).size(12.0).color(if self.cam_trouble { pal().bad } else { pal().muted })).wrap());
+            });
+        } else {
+            let again = self.cam_error.is_some() || self.cam_denied;
+            let label = if again { "Try again" } else { "Start camera" };
+            let play = icons::filled(icons::PLAY).size(16.0).color(pal().on_accent);
+            let start = egui::Button::new((play, theme::semibold(RichText::new(label).size(14.0).color(pal().on_accent)))).min_size(Vec2::new(ui.available_width(), 38.0));
+            if named(filled(ui, pal().accent, pal().accent, 19.0, start), label).clicked() {
                 self.start_camera(&ctx);
             }
-            ui.label(RichText::new(&self.cam_status).size(11.0).color(pal().muted));
-        });
+            if let Some(error) = &self.cam_error {
+                ui.add(egui::Label::new(RichText::new(format!("The camera did not start: {error}")).size(12.0).color(pal().bad)).wrap());
+            }
+        }
         if !self.cam_denied {
             return;
         }
-        ui.label(RichText::new("Allow this app in System Settings → Privacy & Security → Camera, then press Start camera again.").size(11.0).color(pal().bad));
-        if ui.small_button("Open camera settings").clicked() {
+        ui.add(egui::Label::new(RichText::new("Allow this app in System Settings → Privacy & Security → Camera, then try again.").size(12.0).color(pal().bad)).wrap());
+        if ui.button("Open camera settings").clicked() {
             let page = if cfg!(target_os = "macos") { "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera" } else { "ms-settings:privacy-webcam" };
             if let Err(e) = open::that(page) {
-                self.say(format!("Can't open the camera settings: {e}"));
+                self.say_error(format!("Can't open the camera settings: {e}"));
             }
         }
     }
@@ -64,15 +113,26 @@ impl App {
     fn layer_row(&mut self, ui: &mut egui::Ui, icon: &str, label: &str, chosen: &str, on: bool, tab: Tab) -> bool {
         let mut clear = false;
         ui.horizontal(|ui| {
-            ui.allocate_ui_with_layout(Vec2::new(26.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.set_min_width(26.0);
-                ui.label(RichText::new(icon).size(16.0).color(pal().muted)).on_hover_text(label);
+            ui.allocate_ui_with_layout(Vec2::new(LABEL_WIDTH, ICON_BUTTON), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_width(LABEL_WIDTH);
+                ui.label(icons::regular(icon).size(18.0).color(pal().muted));
+                ui.label(RichText::new(label).size(12.0).color(pal().muted));
             });
-            let name = RichText::new(chosen).strong().color(if on { pal().accent } else { pal().muted });
-            if ui.add(egui::Label::new(name).sense(egui::Sense::click())).on_hover_text("Change").clicked() {
-                self.tab = tab;
-            }
-            clear = on && ui.small_button("×").on_hover_text("Take it off").clicked();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if on {
+                    clear = icon_button(ui, icons::regular(icons::X), &format!("Take off the {}", label.to_lowercase())).clicked();
+                } else {
+                    ui.add_space(ICON_BUTTON + ui.spacing().item_spacing.x);
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let name = RichText::new(chosen).color(if on { pal().accent } else { pal().muted });
+                    let name = if on { theme::semibold(name) } else { name };
+                    let value = egui::Button::new(name).frame_when_inactive(false).wrap_mode(egui::TextWrapMode::Truncate);
+                    if ui.add(value).on_hover_text(format!("{chosen}\nChange the {}", label.to_lowercase())).clicked() {
+                        self.tab = tab;
+                    }
+                });
+            });
         });
         clear
     }
@@ -88,29 +148,32 @@ impl App {
     /// The three layers, in the order they are applied: background and face first, then the
     /// filter over the whole picture.
     fn chosen_rows(&mut self, ui: &mut egui::Ui) {
-        let Some(f) = self.filters.get(self.filter_idx).cloned() else { return };
+        let Some(f) = self.filters.get(self.filter_idx).cloned() else {
+            return;
+        };
         let fx = self.settings.effects.clone();
-        if self.layer_row(ui, "🎛️", "Filter", &f.name, self.filter_idx != 0, Tab::Filters) {
+        if self.layer_row(ui, icons::SLIDERS_HORIZONTAL, "Filter", &f.name, self.filter_idx != 0, Tab::Filters) {
             self.filter_idx = 0;
         }
         if self.filter_idx != 0 {
             self.filter_extras(ui, &f.id);
         }
-        if self.layer_row(ui, "🏝️", "Background", &background_name(&fx.background), fx.background != Background::Keep, Tab::Background) {
+        if self.layer_row(ui, icons::MOUNTAINS, "Background", &background_name(&fx.background), fx.background != Background::Keep, Tab::Background) {
             self.settings.effects.background = Background::Keep;
             self.unsaved = true;
         }
-        if self.layer_row(ui, "💄", "Face", &self.face_label(&fx), fx.touches_face(), Tab::Face) {
-            self.settings.effects = Effects { background: self.settings.effects.background.clone(), ..Effects::default() };
-            self.unsaved = true;
+        if self.layer_row(ui, icons::SMILEY, "Face", &self.face_label(&fx), fx.touches_face(), Tab::Face) {
+            self.wear(Effects::default());
         }
     }
 
     /// The favorite heart and the hotkey of the filter in use, under its row.
     fn filter_extras(&mut self, ui: &mut egui::Ui, id: &str) {
         ui.horizontal(|ui| {
+            ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
             let favorite = self.is_favorite(id);
-            if ui.small_button(if favorite { "♥" } else { "♡" }).on_hover_text("Favorite filter").clicked() {
+            let heart = if favorite { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
+            if icon_button(ui, heart, "Favorite filter").clicked() {
                 self.toggle_favorite(id);
             }
             if !favorite {
@@ -118,14 +181,14 @@ impl App {
             }
             let current = self.hotkey_of(id);
             let mut pick = current;
-            egui::ComboBox::from_id_salt("hotkey")
-                .selected_text(current.map_or_else(|| "No hotkey".to_string(), |k| format!("Cmd/Ctrl + {k}")))
-                .show_ui(ui, |ui| {
+            theme::field(ui, |ui| {
+                egui::ComboBox::from_id_salt("hotkey").selected_text(current.map_or_else(|| "No hotkey".to_string(), |k| format!("Cmd/Ctrl + {k}"))).show_ui(ui, |ui| {
                     ui.selectable_value(&mut pick, None, "No hotkey");
                     for k in 1..=9u8 {
                         ui.selectable_value(&mut pick, Some(k), format!("Cmd/Ctrl + {k}"));
                     }
                 });
+            });
             if pick != current {
                 self.set_hotkey(id, pick);
             }
@@ -133,23 +196,27 @@ impl App {
     }
 
     fn capture_buttons(&mut self, ui: &mut egui::Ui) {
+        let ready = self.full.is_some() && self.camera_on();
+        let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
         ui.horizontal(|ui| {
-            let photo = egui::Button::new(RichText::new("📷 Photo").size(14.0).color(pal().on_accent)).fill(pal().accent).corner_radius(16.0).min_size(Vec2::new(104.0, 34.0));
-            if ui.add(photo).on_hover_text("Take photo").clicked() {
-                self.take_photo();
-            }
-            let recording = self.recorder.as_ref().map(|r| r.started.elapsed().as_secs());
-            let (label, fill) = match recording {
-                Some(sec) => (format!("■ Stop {:02}:{:02}", sec / 60, sec % 60), Color32::from_rgb(220, 60, 70)),
-                None => ("🎥 Video".to_string(), pal().card),
-            };
-            let video = egui::Button::new(RichText::new(label).size(14.0)).fill(fill).corner_radius(16.0).min_size(Vec2::new(122.0, 34.0));
-            if ui.add(video).on_hover_text("Take video: record to an .mp4 (needs ffmpeg, no sound)").clicked() {
-                self.toggle_recording();
-            }
-            if recording.is_some() {
-                ui.ctx().request_repaint_after(Duration::from_millis(500));
-            }
+            ui.add_enabled_ui(ready, |ui| {
+                let (fill, ink) = if ready { (pal().accent, pal().on_accent) } else { (pal().card, pal().muted) };
+                let camera = icons::regular(icons::CAMERA).size(18.0).color(ink);
+                let photo = egui::Button::new((camera, theme::semibold(RichText::new("Photo").size(14.0).color(ink)))).min_size(Vec2::new(half, 38.0));
+                if named(filled(ui, fill, pal().line, 19.0, photo), "Photo").on_hover_text("Take photo (Cmd/Ctrl + Return)").on_disabled_hover_text("Start the camera first").clicked() {
+                    self.take_photo();
+                }
+            });
+            let recording = self.recorder.is_some();
+            ui.add_enabled_ui(ready || recording, |ui| {
+                let (icon, label, fill, ink) =
+                    if recording { (icons::filled(icons::STOP), "Stop", RECORDING, Color32::WHITE) } else { (icons::regular(icons::VIDEO_CAMERA), "Video", pal().card, pal().text) };
+                let video = egui::Button::new((icon.size(18.0).color(ink), RichText::new(label).size(14.0).color(ink))).min_size(Vec2::new(half, 38.0));
+                let response = named(filled(ui, fill, pal().line, 19.0, video), label);
+                if response.on_hover_text("Record to an .mp4 (needs ffmpeg, no sound) — Cmd/Ctrl + R").on_disabled_hover_text("Start the camera first").clicked() {
+                    self.toggle_recording();
+                }
+            });
         });
     }
 
@@ -158,7 +225,9 @@ impl App {
         let ctx = ui.ctx().clone();
         let mut on = self.vcam.is_some();
         let hint = "Send the picture (not mirrored) to “OBS Virtual Camera”, which meeting apps can pick. OBS does not need to be open.";
-        if ui.checkbox(&mut on, "🎥 Virtual camera").on_hover_text(hint).changed() {
+        let switch = theme::field(ui, |ui| ui.add(egui::Checkbox::new(&mut on, (icons::regular(icons::BROADCAST).size(18.0), "Virtual camera"))));
+        switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Virtual camera"));
+        if switch.on_hover_text(hint).changed() {
             self.settings.virtual_camera = on;
             self.save_settings();
             self.set_virtual_camera(on, &ctx);
@@ -170,27 +239,26 @@ impl App {
             Some(vcam::State::Live) => ("Connected. Start the camera to send a picture.".to_string(), pal().muted),
             Some(vcam::State::Failed(why)) => (why, pal().bad),
         };
-        ui.label(RichText::new(text).size(11.0).color(colour));
-        if colour == pal().bad && ui.small_button("Try again").clicked() {
+        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(colour)).wrap());
+        if colour == pal().bad && ui.button("Try again").clicked() {
             self.set_virtual_camera(true, &ctx);
         }
     }
 
+    /// The picture and the layers scroll; the buttons that take a picture stay at the bottom.
     pub(super) fn side_panel(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().id_salt("side").auto_shrink([false, false]).show(ui, |ui| self.side_contents(ui));
-    }
-
-    fn side_contents(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(12.0);
-        self.preview(ui);
-        ui.add_space(6.0);
-        self.camera_row(ui);
-        ui.add_space(6.0);
-        self.chosen_rows(ui);
-        ui.add_space(8.0);
-        self.capture_buttons(ui);
-        ui.add_space(4.0);
-        self.virtual_camera_row(ui);
-        ui.add_space(12.0);
+        egui::Panel::bottom("capture").resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 12))).show(ui, |ui| {
+            self.capture_buttons(ui);
+            ui.add_space(8.0);
+            self.virtual_camera_row(ui);
+        });
+        egui::ScrollArea::vertical().id_salt("side").auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(12.0);
+            self.preview(ui);
+            ui.add_space(8.0);
+            self.camera_row(ui);
+            ui.add_space(8.0);
+            self.chosen_rows(ui);
+        });
     }
 }

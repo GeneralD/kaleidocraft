@@ -3,14 +3,17 @@
 //!
 //! What it shows can be chosen with environment variables: `KALEIDOCRAFT_TAB`
 //! (face/background), `KALEIDOCRAFT_CATEGORY` (or `recent`; a kind of scene on the Background
-//! tab), `KALEIDOCRAFT_FILTER=id[,id]`,
+//! tab; `adjust` or `mine` on the Face tab), `KALEIDOCRAFT_FILTER=id[,id]`,
 //! `KALEIDOCRAFT_EFFECTS=<look>,subtle|smooth,blur|<scene id>` (a look is its name in lower
 //! case with `-` for spaces), `KALEIDOCRAFT_MY_LOOKS=a,b*` (show saved looks, `*` = favorite),
 //! `KALEIDOCRAFT_FAVORITES=<filter id, look name or scene id>`,
 //! `KALEIDOCRAFT_SOURCE=<picture>`, `KALEIDOCRAFT_SAVE_FRAME=<png>` (also save the finished
-//! camera picture), `KALEIDOCRAFT_VCAM=1` and `KALEIDOCRAFT_DEBUG_FILTERS=1` (check every filter).
+//! camera picture), `KALEIDOCRAFT_VCAM=1`, `KALEIDOCRAFT_DEBUG_FILTERS=1` (check every filter)
+//! and `KALEIDOCRAFT_IDLE=1` (show the window as before a camera is started; with it,
+//! `KALEIDOCRAFT_CAMERA_ERROR=<text>` shows a failed start).
 
 use super::background_tab::SCENE_KINDS;
+use super::face_tab::FaceSection;
 use super::{App, Tab, stand_in};
 use crate::effects::looks::{SavedLook, TOUCH_UPS, ready_made};
 use crate::effects::{self, Background, Effects};
@@ -26,6 +29,14 @@ pub(super) struct Shot {
     path: String,
     source: (usize, usize, Vec<u8>),
     ready_at: Option<u32>,
+    /// Show the window as it is before a camera is started.
+    idle: bool,
+}
+
+impl Shot {
+    pub(super) fn running(&self) -> bool {
+        !self.idle
+    }
 }
 
 /// A small drawn picture (sky, sun top left, hills, colour bars) for checking the filters.
@@ -88,7 +99,12 @@ fn effects_from(list: &str) -> Effects {
 impl App {
     pub(super) fn prepare_shot(&mut self, path: String) {
         let var = |name: &str| std::env::var(name).unwrap_or_default();
-        self.shot = Some(Shot { path, source: source_picture(), ready_at: None });
+        let idle = std::env::var_os("KALEIDOCRAFT_IDLE").is_some();
+        self.shot = Some(Shot { path, source: source_picture(), ready_at: None, idle });
+        self.cam_error = std::env::var("KALEIDOCRAFT_CAMERA_ERROR").ok().filter(|_| idle);
+        if !idle {
+            self.cam_status = "Camera started!".into();
+        }
         // Screenshots start from a clean slate, not from what the person last chose.
         self.settings.effects = effects_from(&var("KALEIDOCRAFT_EFFECTS"));
         let favorites = var("KALEIDOCRAFT_FAVORITES");
@@ -109,6 +125,11 @@ impl App {
         };
         let category = var("KALEIDOCRAFT_CATEGORY");
         self.scene_kind = SCENE_KINDS.iter().map(|k| k.0).find(|k| *k == category);
+        self.face_section = match category.as_str() {
+            "adjust" => FaceSection::Adjust,
+            "mine" => FaceSection::Mine,
+            _ => FaceSection::Looks,
+        };
         self.category = filters::CATEGORIES.iter().map(|c| c.0).chain(["recent"]).find(|c| *c == category);
         for id in var("KALEIDOCRAFT_FILTER").split(',') {
             if let Some(i) = self.filters.iter().position(|f| f.id == id) {
@@ -155,9 +176,12 @@ impl App {
         }
         let detected = self.settings.effects.is_off() || self.studio.status().is_some();
         let Some(shot) = self.shot.as_mut() else { return };
-        let (width, height, rgb) = shot.source.clone();
-        if let Ok(mut slot) = self.cam_shared.raw.lock() {
-            *slot = Some(camera::Frame { width, height, rgb });
+        // Before a camera is started there is no picture to feed: the window shows its sample.
+        if !shot.idle {
+            let (width, height, rgb) = shot.source.clone();
+            if let Ok(mut slot) = self.cam_shared.raw.lock() {
+                *slot = Some(camera::Frame { width, height, rgb });
+            }
         }
         if shot.ready_at.is_none() && self.frames >= FRAMES && (detected || self.frames >= LONGEST_WAIT) {
             shot.ready_at = Some(self.frames);

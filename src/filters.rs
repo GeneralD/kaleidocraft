@@ -4,12 +4,20 @@
 //! Running a filter happens on the graphics card, see `gpu.rs`.
 
 use crate::gpu::{Gpu, Params};
+use crate::icons;
 
 include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
 
 /// (key, label) in the order shown.
-pub const CATEGORIES: [(&str, &str); 6] =
-    [("color", "🎨 Color"), ("film", "🎞️ Film"), ("glitch", "⚡ Glitch"), ("art", "🖌 Art"), ("warp", "🌀 Warp"), ("mood", "🌙 Mood")];
+/// (folder and key, icon, label)
+pub const CATEGORIES: [(&str, &str, &str); 6] = [
+    ("color", icons::PALETTE, "Color"),
+    ("film", icons::FILM_STRIP, "Film"),
+    ("glitch", icons::LIGHTNING, "Glitch"),
+    ("art", icons::PAINT_BRUSH, "Art"),
+    ("warp", icons::SPIRAL, "Warp"),
+    ("mood", icons::MOON, "Mood"),
+];
 
 const PRELUDE: &str = include_str!("../assets/filters/prelude.glsl");
 
@@ -33,6 +41,12 @@ impl Filter {
 
     pub fn can_run(&self) -> bool {
         self.shader.is_some()
+    }
+
+    /// A filter that changes the brightness of a large part of the picture more than three times
+    /// in a second (WCAG 2.3.1) says so at the start of its description.
+    pub fn flashes(&self) -> bool {
+        self.description.starts_with("Flashing")
     }
 
     /// Run over a packed RGB picture; the "None" entry leaves it alone.
@@ -106,6 +120,13 @@ mod tests {
             assert!(!f.name.is_empty() && !f.description.is_empty(), "{}", f.id);
             assert!(CATEGORIES.iter().any(|c| c.0 == f.category), "{}", f.id);
         }
+    }
+
+    #[test]
+    fn the_filters_that_flash_say_so_on_their_first_line() {
+        let mut flashing: Vec<String> = builtins().filter(Filter::flashes).map(|f| f.id).collect();
+        flashing.sort();
+        assert_eq!(flashing, ["bad-signal", "hologram", "old-film", "strobe-negative", "super8"]);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-// Silent Movie - Flicker, dust and scratches
+// Silent Movie - Flashing: flicker, dust and scratches
 vec3 effect(vec2 uv) {
     float t = floor(time * 14.0);
     vec2 at = uv + vec2(0.0, (hash(vec2(t, 2.0)) - 0.5) * 0.008);
