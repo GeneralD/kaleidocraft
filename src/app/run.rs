@@ -18,6 +18,9 @@ fn pressed_with_command(ctx: &egui::Context, key: egui::Key) -> bool {
     })
 }
 
+/// The frame on which what starts with the app is started: the window is up by then.
+pub(super) const CAPTURE_AT_FRAME: u32 = 30;
+
 /// Width of the right-hand panel: wider on a wider window, so the preview grows with it.
 pub(super) fn side_width(window: f32) -> f32 {
     (window * 0.34).clamp(300.0, 520.0)
@@ -39,7 +42,7 @@ impl App {
             }
         }
         // Not while the welcome page is up: "Get started" asks for the camera then.
-        if self.frames == 30 && self.page != Page::Onboarding {
+        if self.frames == CAPTURE_AT_FRAME && self.page != Page::Onboarding {
             self.begin_capture(ctx);
         }
     }

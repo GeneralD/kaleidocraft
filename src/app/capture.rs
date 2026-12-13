@@ -6,6 +6,7 @@ use crate::{camera, filters, recorder, vcam};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn unix_seconds() -> u64 {
@@ -22,14 +23,6 @@ fn unused_path(folder: &Path, stem: &str, ext: &str) -> PathBuf {
 /// How often the sample portrait is redrawn while no camera runs.
 const STAND_IN_EVERY: Duration = Duration::from_millis(100);
 
-/// Every n-th pixel, about 192 wide, for the filter cards.
-fn card_copy(frame: &camera::Frame) -> (usize, usize, Vec<u8>, Instant) {
-    let step = (frame.width / 192).max(1);
-    let (w, h) = (frame.width / step, frame.height / step);
-    let small = (0..h).flat_map(|y| (0..w).flat_map(move |x| frame.rgb[(y * step * frame.width + x * step) * 3..][..3].iter().copied())).collect();
-    (w, h, small, Instant::now())
-}
-
 impl App {
     pub(super) fn start_camera(&mut self, ctx: &egui::Context) {
         self.stop_camera();
@@ -42,17 +35,18 @@ impl App {
     pub(super) fn stop_camera(&mut self) {
         self.finish_recording();
         self.cam = None;
+        // The old camera thread may still be opening, or waiting for its last picture: the next one
+        // gets its own channel and slot, so that nothing the old one sends is taken for its own.
+        (self.cam_tx, self.cam_rx) = channel();
+        self.cam_shared = Arc::new(camera::Shared::new());
         self.cam_tex = None;
         self.full = None;
-        self.card_source = None;
+        self.card_source = Default::default();
         self.thumbs.clear();
         self.studio = Default::default();
         self.preview_dirty = false;
         if let Some(v) = &self.vcam {
             v.blank();
-        }
-        if let Ok(mut s) = self.cam_shared.raw.lock() {
-            *s = None;
         }
         self.cam_status = "Camera not started".into();
     }
@@ -145,12 +139,10 @@ impl App {
     /// preview and the photo slot.
     fn process_frame(&mut self, mut frame: camera::Frame) {
         self.apply_effects(&mut frame);
-        // Pictures that hold still are drawn once more when the camera's own picture arrives.
-        if self.card_source.is_none() && self.settings.reduce_motion {
+        // Pictures that hold still are drawn once more when the camera's own picture arrives, and
+        // again when the face or the background is changed.
+        if self.card_source.offer(&frame, &self.settings.effects) && self.settings.reduce_motion {
             self.thumbs.clear();
-        }
-        if self.card_source.as_ref().is_none_or(|c| c.3.elapsed().as_millis() > 250) {
-            self.card_source = Some(card_copy(&frame));
         }
         self.apply_filter(&mut frame);
         if let Some(rec) = &self.recorder {

@@ -107,8 +107,8 @@ pub struct App {
     effects_error: Option<String>,
     /// Newest finished full-size picture (photos are taken from it).
     full: Option<camera::Frame>,
-    /// A small copy of the newest picture BEFORE the filter, which the cards are drawn from.
-    card_source: Option<(usize, usize, Vec<u8>, Instant)>,
+    /// A small copy of a new picture BEFORE the filter, which the filter cards are drawn from.
+    card_source: thumbs::CardSource,
     recorder: Option<recorder::Recorder>,
     /// Feeds the picture to the virtual camera other apps can pick.
     vcam: Option<vcam::VirtualCamera>,
@@ -173,7 +173,7 @@ impl App {
             studio: effects::Studio::default(),
             effects_error: None,
             full: None,
-            card_source: None,
+            card_source: Default::default(),
             recorder: None,
             vcam: None,
             preview_dirty: false,

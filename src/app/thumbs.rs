@@ -1,6 +1,8 @@
 //! Card pictures, drawn only for the cards that are on screen.
 
 use super::{App, stand_in};
+use crate::camera;
+use crate::effects::Effects;
 use eframe::egui;
 use std::time::Instant;
 
@@ -9,10 +11,44 @@ const NEW_PER_FRAME: usize = 12;
 /// Live cards redrawn per frame.
 const REDRAWN_PER_FRAME: usize = 8;
 pub(super) const REDRAW_AFTER_MS: u128 = 400;
+/// How long a copy of the camera's picture is drawn from before a newer one is taken.
+const SOURCE_KEPT_MS: u128 = 250;
 
 pub(super) enum Thumb {
     Ready(egui::TextureHandle),
     Failed(String),
+}
+
+/// The camera's picture before the filter, small, which the filter cards are drawn from.
+#[derive(Default)]
+pub(super) struct CardSource {
+    /// Width, height, pixels, and when they were copied.
+    picture: Option<(usize, usize, Vec<u8>, Instant)>,
+    /// The face and background settings the copy was taken under.
+    effects: Effects,
+}
+
+impl CardSource {
+    /// Copy `frame` when the copy held is old or shows other effects. True when there was none to
+    /// go on with: pictures that hold still are then drawn again.
+    pub(super) fn offer(&mut self, frame: &camera::Frame, effects: &Effects) -> bool {
+        let outdated = self.picture.is_none() || self.effects != *effects;
+        let old = self.picture.as_ref().is_some_and(|p| p.3.elapsed().as_millis() > SOURCE_KEPT_MS);
+        if !outdated && !old {
+            return false;
+        }
+        self.picture = Some(small_copy(frame));
+        self.effects = effects.clone();
+        outdated
+    }
+}
+
+/// Every n-th pixel, about 192 wide.
+fn small_copy(frame: &camera::Frame) -> (usize, usize, Vec<u8>, Instant) {
+    let step = (frame.width / 192).max(1);
+    let (w, h) = (frame.width / step, frame.height / step);
+    let small = (0..h).flat_map(|y| (0..w).flat_map(move |x| frame.rgb[(y * step * frame.width + x * step) * 3..][..3].iter().copied())).collect();
+    (w, h, small, Instant::now())
 }
 
 impl App {
@@ -38,7 +74,7 @@ impl App {
             return;
         }
         let Some(mut gpu) = self.gpu.take() else { return };
-        let (w, h, rgb) = match &self.card_source {
+        let (w, h, rgb) = match &self.card_source.picture {
             Some((w, h, rgb, _)) => (*w, *h, rgb.clone()),
             None => stand_in::small().clone(),
         };
@@ -62,5 +98,31 @@ impl App {
         }
         self.gpu = Some(gpu);
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effects::Background;
+    use std::time::Duration;
+
+    #[test]
+    fn the_card_source_is_retaken_when_the_effects_change_or_it_grows_old() -> Result<(), Box<dyn std::error::Error>> {
+        let frame = camera::Frame { width: 4, height: 4, rgb: vec![0; 48] };
+        let mut source = CardSource::default();
+        let plain = Effects::default();
+        assert!(source.offer(&frame, &plain));
+        assert!(!source.offer(&frame, &plain));
+        let blurred = Effects { background: Background::Blur, ..plain.clone() };
+        assert!(source.offer(&frame, &blurred));
+        assert!(!source.offer(&frame, &blurred));
+        // A moment later the same effects still get a newer picture, with nothing to draw anew.
+        let taken = source.picture.as_mut().ok_or("a picture")?;
+        taken.3 = taken.3.checked_sub(Duration::from_millis(300)).ok_or("a clock old enough")?;
+        let newer = camera::Frame { width: 4, height: 4, rgb: vec![200; 48] };
+        assert!(!source.offer(&newer, &blurred));
+        assert_eq!(source.picture.as_ref().and_then(|p| p.2.first()), Some(&200));
+        Ok(())
     }
 }

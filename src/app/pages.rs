@@ -4,6 +4,7 @@ use super::ask::Ask;
 use super::brand::wordmark;
 use super::controls::{filled, icon_button, named};
 use super::gallery::heading;
+use super::run::CAPTURE_AT_FRAME;
 use super::{App, Page};
 use crate::camera;
 use crate::icons;
@@ -42,8 +43,11 @@ impl App {
                 self.settings.show_onboarding = false;
                 self.save_settings();
                 self.page = Page::Main;
-                let ctx = ui.ctx().clone();
-                self.begin_capture(&ctx);
+                // A quicker click leaves it to startup, or the camera would be opened twice.
+                if self.frames >= CAPTURE_AT_FRAME {
+                    let ctx = ui.ctx().clone();
+                    self.begin_capture(&ctx);
+                }
             }
         });
     }
