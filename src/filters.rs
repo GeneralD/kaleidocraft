@@ -43,7 +43,8 @@ impl Filter {
         self.shader.is_some()
     }
 
-    /// A filter that flickers says so at the start of its description.
+    /// A filter that changes the brightness of a large part of the picture more than three times
+    /// in a second (WCAG 2.3.1) says so at the start of its description.
     pub fn flashes(&self) -> bool {
         self.description.starts_with("Flashing")
     }
@@ -125,7 +126,7 @@ mod tests {
     fn the_filters_that_flash_say_so_on_their_first_line() {
         let mut flashing: Vec<String> = builtins().filter(Filter::flashes).map(|f| f.id).collect();
         flashing.sort();
-        assert_eq!(flashing, ["old-film", "strobe-negative"]);
+        assert_eq!(flashing, ["bad-signal", "hologram", "old-film", "strobe-negative", "super8"]);
     }
 
     #[test]
