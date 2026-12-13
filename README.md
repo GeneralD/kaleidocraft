@@ -1,6 +1,6 @@
 # KaleidoCraft
 
-![macOS](https://img.shields.io/badge/macOS-12%2B-000000?logo=apple) ![Rust](https://img.shields.io/badge/Rust-1.96%2B-DEA584?logo=rust) ![UI](https://img.shields.io/badge/UI-egui-blue) ![GPU](https://img.shields.io/badge/filters-GLSL-5586A4) ![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
+![macOS](https://img.shields.io/badge/macOS-12%2B-000000?logo=apple) ![Rust](https://img.shields.io/badge/Rust-1.96%2B-DEA584?logo=rust) ![UI](https://img.shields.io/badge/UI-egui-blue) ![GPU](https://img.shields.io/badge/filters-GLSL-5586A4) ![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue) ![Homebrew](https://img.shields.io/badge/brew-generald%2Ftap-FBB040?logo=homebrew&logoColor=white)
 
 <p align="center"><img src="assets/icon/icon.png" alt="KaleidoCraft app icon: a chameleon" width="160"></p>
 
@@ -9,6 +9,18 @@ filter over your camera picture, all on your own Mac. Take photos and videos wit
 it, or send the picture to video-call apps through OBS Virtual Camera.
 
 ![KaleidoCraft — a face look and a cherry-blossom background applied to the camera picture](docs/assets/hero.png)
+
+## Install
+
+```bash
+brew install --cask generald/tap/kaleidocraft
+```
+
+This installs a prebuilt app for Apple Silicon Macs. The app is not signed with
+an Apple Developer ID or notarized, so the cask removes the download quarantine
+to let macOS open it. If you would rather not run a prebuilt file that way,
+[build it yourself](#build-and-run). Each build has a different signature, so
+macOS may ask for camera access again after an upgrade.
 
 ## Features
 
@@ -43,13 +55,15 @@ camera.
 
 - macOS 12 Monterey or later (person segmentation needs it). Tested on Apple
   Silicon; Intel Macs are untested.
-- Rust 1.96 or later and the Xcode Command Line Tools (for `codesign`).
 - Optional: [ffmpeg](https://ffmpeg.org/) for video recording
   (`brew install ffmpeg`).
 - Optional: [OBS Studio](https://obsproject.com/) for the virtual camera. Start
   its virtual camera once so the device exists. This path is experimental.
 
 ## Build and run
+
+Building needs Rust 1.96 or later and the Xcode Command Line Tools (for
+`codesign`).
 
 ```bash
 ./make_app.sh               # builds dist/KaleidoCraft.app
