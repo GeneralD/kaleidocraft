@@ -21,7 +21,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         run: |
@@ -52,7 +52,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: ditto -c -k --keepParent dist/KaleidoCraft.app "KaleidoCraft-${VERSION}-macos-arm64.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: app
           path: KaleidoCraft-*-macos-arm64.zip
@@ -68,9 +68,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.package.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: app
 
