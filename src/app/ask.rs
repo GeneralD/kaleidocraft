@@ -91,7 +91,7 @@ impl App {
         self.asking = None;
         match ask {
             Ask::Clear if yes => self.forget_picks(),
-            Ask::Reset if yes => self.reset(),
+            Ask::Reset if yes => self.reset(ctx),
             Ask::Clear | Ask::Reset => {}
         }
     }
