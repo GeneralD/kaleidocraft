@@ -11,42 +11,23 @@ pub(super) const ICON_BUTTON: f32 = 28.0;
 pub(super) fn focus_ring(ui: &egui::Ui, response: &Response, radius: f32) {
     if response.has_focus() {
         let ring = response.rect.expand(2.0);
-        ui.painter().rect_stroke(
-            ring,
-            radius + 2.0,
-            Stroke::new(2.0, pal().text),
-            egui::StrokeKind::Outside,
-        );
+        ui.painter().rect_stroke(ring, radius + 2.0, Stroke::new(2.0, pal().text), egui::StrokeKind::Outside);
     }
 }
 
 /// Add a button filled with `fill` and edged with `edge` that still lightens under the pointer
 /// and darkens while pressed.
-pub(super) fn filled(
-    ui: &mut egui::Ui,
-    fill: Color32,
-    edge: Color32,
-    radius: f32,
-    button: egui::Button<'_>,
-) -> Response {
+pub(super) fn filled(ui: &mut egui::Ui, fill: Color32, edge: Color32, radius: f32, button: egui::Button<'_>) -> Response {
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
-        let towards = if pal().dark {
-            Color32::WHITE
-        } else {
-            Color32::BLACK
-        };
+        let towards = if pal().dark { Color32::WHITE } else { Color32::BLACK };
         widgets.inactive.weak_bg_fill = fill;
         widgets.hovered.weak_bg_fill = fill.lerp_to_gamma(towards, 0.12);
         widgets.active.weak_bg_fill = fill.lerp_to_gamma(towards, 0.24);
         widgets.inactive.bg_stroke = Stroke::new(1.0, edge);
         widgets.hovered.bg_stroke = Stroke::new(1.0, pal().accent);
         widgets.active.bg_stroke = Stroke::new(1.0, pal().accent);
-        for state in [
-            &mut widgets.inactive,
-            &mut widgets.hovered,
-            &mut widgets.active,
-        ] {
+        for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
             state.expansion = 0.0;
         }
         let response = ui.add(button.corner_radius(radius));
@@ -57,11 +38,7 @@ pub(super) fn filled(
 }
 
 /// A button showing only a symbol; `name` is its tooltip and what a screen reader says.
-pub(super) fn icon_button(
-    ui: &mut egui::Ui,
-    symbol: impl Into<egui::WidgetText>,
-    name: &str,
-) -> Response {
+pub(super) fn icon_button(ui: &mut egui::Ui, symbol: impl Into<egui::WidgetText>, name: &str) -> Response {
     let button = egui::Button::new(symbol.into()).min_size(egui::Vec2::splat(ICON_BUTTON));
     let response = ui.add(button);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));

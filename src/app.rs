@@ -18,7 +18,7 @@ use crate::settings::Settings;
 use crate::{camera, effects, filters, gpu, recorder, theme, vcam};
 use eframe::egui;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
@@ -37,6 +37,36 @@ enum Page {
     Settings,
 }
 
+/// A short message over the bottom of the window, sometimes with one thing to do about it.
+pub(crate) struct Toast {
+    text: String,
+    action: Option<Action>,
+    /// An error: it stays until it is closed.
+    sticky: bool,
+}
+
+#[derive(Clone)]
+pub(crate) enum Action {
+    /// Show this file in the file manager.
+    Show(PathBuf),
+    /// Put this command on the clipboard.
+    Copy(&'static str),
+}
+
+impl Toast {
+    fn info(text: impl Into<String>) -> Toast {
+        Toast { text: text.into(), action: None, sticky: false }
+    }
+
+    fn error(text: impl Into<String>) -> Toast {
+        Toast { text: text.into(), action: None, sticky: true }
+    }
+
+    fn with(self, action: Action) -> Toast {
+        Toast { action: Some(action), ..self }
+    }
+}
+
 pub struct App {
     settings: Settings,
     page: Page,
@@ -45,15 +75,21 @@ pub struct App {
     category: Option<&'static str>,
     search_text: String,
     /// Messages from worker threads.
-    tx: Sender<String>,
-    rx: Receiver<String>,
-    toast: Option<(String, Instant)>,
+    tx: Sender<Toast>,
+    rx: Receiver<Toast>,
+    toast: Option<(Toast, Instant)>,
     // camera
     cam_tx: Sender<camera::CamMsg>,
     cam_rx: Receiver<camera::CamMsg>,
     cam: Option<camera::CameraHandle>,
     cam_status: String,
+    /// The status is bad news: a running camera that sends no pictures.
+    cam_trouble: bool,
     cam_denied: bool,
+    /// Why the camera did not start, until it is tried again.
+    cam_error: Option<String>,
+    /// When the last photo was taken, for the flash over the preview.
+    flash_at: Option<Instant>,
     cam_tex: Option<egui::TextureHandle>,
     cam_shared: Arc<camera::Shared>,
     camera_names: Vec<String>,
@@ -126,6 +162,9 @@ impl App {
             cam: None,
             cam_status: "Camera not started".into(),
             cam_denied: false,
+            cam_error: None,
+            cam_trouble: false,
+            flash_at: None,
             cam_tex: None,
             cam_shared: Arc::new(camera::Shared::new()),
             camera_names: vec![],
@@ -162,8 +201,16 @@ impl App {
         app
     }
 
+    fn show(&mut self, toast: Toast) {
+        self.toast = Some((toast, Instant::now()));
+    }
+
     fn say(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), Instant::now()));
+        self.show(Toast::info(text));
+    }
+
+    fn say_error(&mut self, text: impl Into<String>) {
+        self.show(Toast::error(text));
     }
 
     fn save_settings(&self) {
@@ -175,7 +222,19 @@ impl App {
     /// Show a folder in the file manager, creating it first.
     fn reveal(&mut self, folder: &Path) {
         if let Err(e) = std::fs::create_dir_all(folder).and_then(|()| open::that(folder)) {
-            self.say(format!("Can't open {}: {e}", folder.display()));
+            self.say_error(format!("Can't open {}: {e}", folder.display()));
+        }
+    }
+
+    /// Point at a file in the file manager.
+    fn show_file(&mut self, file: &Path) {
+        let shown = if cfg!(target_os = "macos") {
+            std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().map(|_| ())
+        } else {
+            open::that(file.parent().unwrap_or(file))
+        };
+        if let Err(e) = shown {
+            self.say_error(format!("Can't show {}: {e}", file.display()));
         }
     }
 
@@ -183,7 +242,7 @@ impl App {
         let Some(f) = self.filters.get(i) else { return };
         if let Some(why) = &f.unsupported {
             let msg = format!("\"{}\" cannot run yet: {why}", f.name);
-            self.say(msg);
+            self.say_error(msg);
             return;
         }
         self.filter_idx = i;

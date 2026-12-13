@@ -15,7 +15,11 @@ pub struct Frame {
 
 pub enum CamMsg {
     Status(String),
+    /// Pictures stopped coming; the thread keeps trying to get them back.
+    Trouble(String),
     Denied,
+    /// The camera could not be opened; the thread has ended.
+    Failed(String),
 }
 
 /// What the camera thread hands to the window: only the newest raw picture is kept, so the
@@ -109,13 +113,13 @@ pub fn start(index: usize, tx: Sender<CamMsg>, shared: Arc<Shared>, repaint: egu
         let mut cam = match Camera::new(chosen, fmt) {
             Ok(c) => c,
             Err(e) => {
-                let _ = tx.send(CamMsg::Status(format!("Camera not started: {e}")));
+                let _ = tx.send(CamMsg::Failed(e.to_string()));
                 repaint.request_repaint();
                 return;
             }
         };
         if let Err(e) = cam.open_stream() {
-            let _ = tx.send(CamMsg::Status(format!("Camera not started: {e}")));
+            let _ = tx.send(CamMsg::Failed(e.to_string()));
             repaint.request_repaint();
             return;
         }
@@ -136,14 +140,13 @@ pub fn start(index: usize, tx: Sender<CamMsg>, shared: Arc<Shared>, repaint: egu
                     missed += 1;
                     std::thread::sleep(Duration::from_millis(30));
                     if missed == MISSED_BEFORE_RECONNECT {
-                        let _ = tx.send(CamMsg::Status(format!("The camera stopped sending pictures ({e}). Reconnecting...")));
+                        let _ = tx.send(CamMsg::Trouble(format!("The camera stopped sending pictures ({e}). Reconnecting...")));
                         repaint.request_repaint();
                         let _ = cam.stop_stream();
-                        let status = match cam.open_stream() {
-                            Ok(()) => "Camera started!".to_string(),
-                            Err(e) => format!("Camera not started: {e}"),
-                        };
-                        let _ = tx.send(CamMsg::Status(status));
+                        let _ = tx.send(match cam.open_stream() {
+                            Ok(()) => CamMsg::Status("Camera started!".to_string()),
+                            Err(e) => CamMsg::Trouble(format!("Can't reach the camera ({e}). Trying again...")),
+                        });
                         repaint.request_repaint();
                         missed = 0;
                     }

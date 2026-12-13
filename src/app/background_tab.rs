@@ -144,7 +144,7 @@ impl App {
                 self.settings.effects.background = Background::Own(name);
                 self.unsaved = true;
             }
-            Err(e) => self.say(e),
+            Err(e) => self.say_error(e),
         }
     }
 

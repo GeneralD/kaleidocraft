@@ -8,7 +8,9 @@
 //! case with `-` for spaces), `KALEIDOCRAFT_MY_LOOKS=a,b*` (show saved looks, `*` = favorite),
 //! `KALEIDOCRAFT_FAVORITES=<filter id, look name or scene id>`,
 //! `KALEIDOCRAFT_SOURCE=<picture>`, `KALEIDOCRAFT_SAVE_FRAME=<png>` (also save the finished
-//! camera picture), `KALEIDOCRAFT_VCAM=1` and `KALEIDOCRAFT_DEBUG_FILTERS=1` (check every filter).
+//! camera picture), `KALEIDOCRAFT_VCAM=1`, `KALEIDOCRAFT_DEBUG_FILTERS=1` (check every filter)
+//! and `KALEIDOCRAFT_IDLE=1` (show the window as before a camera is started; with it,
+//! `KALEIDOCRAFT_CAMERA_ERROR=<text>` shows a failed start).
 
 use super::background_tab::SCENE_KINDS;
 use super::{App, Tab, stand_in};
@@ -26,6 +28,14 @@ pub(super) struct Shot {
     path: String,
     source: (usize, usize, Vec<u8>),
     ready_at: Option<u32>,
+    /// Show the window as it is before a camera is started.
+    idle: bool,
+}
+
+impl Shot {
+    pub(super) fn running(&self) -> bool {
+        !self.idle
+    }
 }
 
 /// A small drawn picture (sky, sun top left, hills, colour bars) for checking the filters.
@@ -88,7 +98,12 @@ fn effects_from(list: &str) -> Effects {
 impl App {
     pub(super) fn prepare_shot(&mut self, path: String) {
         let var = |name: &str| std::env::var(name).unwrap_or_default();
-        self.shot = Some(Shot { path, source: source_picture(), ready_at: None });
+        let idle = std::env::var_os("KALEIDOCRAFT_IDLE").is_some();
+        self.shot = Some(Shot { path, source: source_picture(), ready_at: None, idle });
+        self.cam_error = std::env::var("KALEIDOCRAFT_CAMERA_ERROR").ok().filter(|_| idle);
+        if !idle {
+            self.cam_status = "Camera started!".into();
+        }
         // Screenshots start from a clean slate, not from what the person last chose.
         self.settings.effects = effects_from(&var("KALEIDOCRAFT_EFFECTS"));
         let favorites = var("KALEIDOCRAFT_FAVORITES");

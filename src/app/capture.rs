@@ -1,14 +1,22 @@
 //! What happens to camera pictures: effects, filter, then recording, virtual camera and preview.
 
-use super::{App, stand_in};
+use super::{Action, App, Toast, stand_in};
 use crate::effects::Background;
 use crate::{camera, filters, recorder, vcam};
 use eframe::egui;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn unix_seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// `folder/stem.ext`, or `stem-2.ext` and so on while that name is taken: a second photo in the
+/// same second must not replace the first.
+fn unused_path(folder: &Path, stem: &str, ext: &str) -> PathBuf {
+    let first = folder.join(format!("{stem}.{ext}"));
+    std::iter::once(first.clone()).chain((2..1000).map(|n| folder.join(format!("{stem}-{n}.{ext}")))).find(|path| !path.exists()).unwrap_or(first)
 }
 
 /// How often the sample portrait is redrawn while no camera runs.
@@ -25,6 +33,8 @@ fn card_copy(frame: &camera::Frame) -> (usize, usize, Vec<u8>, Instant) {
 impl App {
     pub(super) fn start_camera(&mut self, ctx: &egui::Context) {
         self.stop_camera();
+        self.cam_error = None;
+        self.cam_denied = false;
         self.stand_in = None;
         self.cam = Some(camera::start(self.settings.camera_index, self.cam_tx.clone(), self.cam_shared.clone(), ctx.clone()));
     }
@@ -53,8 +63,8 @@ impl App {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let message = match rec.finish() {
-                Ok(p) => format!("Video saved: {}", p.display()),
-                Err(e) => e,
+                Ok(path) => Toast::info("Video saved").with(Action::Show(path)),
+                Err(e) => Toast::error(e),
             };
             if tx.send(message).is_err() {
                 eprintln!("recording finished after the window closed");
@@ -64,18 +74,28 @@ impl App {
 
     pub(super) fn pump(&mut self) {
         while let Ok(t) = self.rx.try_recv() {
-            self.say(t);
+            self.show(t);
         }
         while let Ok(m) = self.cam_rx.try_recv() {
             match m {
                 camera::CamMsg::Status(s) => {
                     self.cam_denied = false;
+                    self.cam_trouble = false;
+                    self.cam_status = s;
+                }
+                camera::CamMsg::Trouble(s) => {
+                    self.cam_trouble = true;
                     self.cam_status = s;
                 }
                 camera::CamMsg::Denied => {
                     self.cam = None;
                     self.cam_denied = true;
                     self.cam_status = "Camera permission not allowed".into();
+                }
+                camera::CamMsg::Failed(why) => {
+                    self.cam = None;
+                    self.cam_status = "Camera not started".into();
+                    self.cam_error = Some(why);
                 }
             }
         }
@@ -104,7 +124,7 @@ impl App {
         if failure != self.effects_error {
             self.effects_error = failure;
             if let Some(e) = self.effects_error.clone() {
-                self.say(format!("Effects stopped: {e}"));
+                self.say_error(format!("Effects stopped: {e}"));
             }
         }
     }
@@ -116,7 +136,7 @@ impl App {
             let t = self.started.elapsed().as_secs_f32();
             if let Err(e) = filter.apply(gpu, &mut frame.rgb, frame.width, frame.height, t) {
                 self.filter_idx = 0;
-                self.say(format!("Filter \"{}\" stopped: {e}", filter.name));
+                self.say_error(format!("Filter \"{}\" stopped: {e}", filter.name));
             }
         }
     }
@@ -188,13 +208,18 @@ impl App {
             self.say("Start the camera first");
             return;
         };
-        let name = format!("kaleidocraft-{}.mp4", unix_seconds());
+        if recorder::ffmpeg_path().is_none() {
+            self.show(Toast::error("Recording video needs ffmpeg, which was not found.").with(Action::Copy("brew install ffmpeg")));
+            return;
+        }
+        let path = unused_path(&recorder::video_dir(), &format!("kaleidocraft-{}", unix_seconds()), "mp4");
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         match recorder::Recorder::start(w, h, 30, self.settings.mirror_preview, &name) {
             Ok(rec) => {
                 self.recorder = Some(rec);
                 self.say("Recording...");
             }
-            Err(e) => self.say(e),
+            Err(e) => self.say_error(e),
         }
     }
 
@@ -209,10 +234,30 @@ impl App {
             img = image::imageops::flip_horizontal(&img);
         }
         let dir = super::pages::photo_dir();
-        let path = dir.join(format!("photo_{}.jpg", unix_seconds()));
+        let path = unused_path(&dir, &format!("photo_{}", unix_seconds()), "jpg");
         match std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| img.save(&path).map_err(|e| e.to_string())) {
-            Ok(()) => self.say(format!("Photo was saved to {}", path.display())),
-            Err(e) => self.say(format!("Can't save photo: {e}")),
+            Ok(()) => {
+                self.flash_at = Some(Instant::now());
+                self.show(Toast::info("Photo saved").with(Action::Show(path)));
+            }
+            Err(e) => self.say_error(format!("Can't save photo: {e}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_taken_name_gets_a_number_instead_of_being_replaced() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("kaleido-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        assert_eq!(unused_path(&dir, "photo_1", "jpg"), dir.join("photo_1.jpg"));
+        std::fs::write(dir.join("photo_1.jpg"), b"x")?;
+        assert_eq!(unused_path(&dir, "photo_1", "jpg"), dir.join("photo_1-2.jpg"));
+        std::fs::write(dir.join("photo_1-2.jpg"), b"x")?;
+        assert_eq!(unused_path(&dir, "photo_1", "jpg"), dir.join("photo_1-3.jpg"));
+        std::fs::remove_dir_all(&dir)
     }
 }

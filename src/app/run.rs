@@ -1,12 +1,18 @@
 //! One turn of the window: camera work, then drawing.
 
+use super::controls::{focus_ring, icon_button};
 use super::gallery::window_drag;
-use super::{App, Page, Tab};
+use super::{Action, App, Page, Tab};
 use crate::gpu;
 use crate::menu_bar;
 use crate::theme::pal;
 use eframe::egui::{self, RichText, Stroke};
 use std::time::Duration;
+
+/// Width of the right-hand panel: wider on a wider window, so the preview grows with it.
+fn side_width(window: f32) -> f32 {
+    (window * 0.34).clamp(300.0, 520.0)
+}
 
 impl App {
     /// Bring the window forward once it exists, and only then ask for the camera (the system
@@ -23,13 +29,19 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
-        if self.frames == 30 {
-            if self.settings.auto_start_camera {
-                self.start_camera(ctx);
-            }
-            if self.settings.virtual_camera {
-                self.set_virtual_camera(true, ctx);
-            }
+        // Not while the welcome page is up: "Get started" asks for the camera then.
+        if self.frames == 30 && self.page != Page::Onboarding {
+            self.begin_capture(ctx);
+        }
+    }
+
+    /// Start what Settings asks to start with the app.
+    pub(super) fn begin_capture(&mut self, ctx: &egui::Context) {
+        if self.settings.auto_start_camera {
+            self.start_camera(ctx);
+        }
+        if self.settings.virtual_camera {
+            self.set_virtual_camera(true, ctx);
         }
     }
 
@@ -89,7 +101,8 @@ impl App {
             mesh.add_triangle(0, 2, 3);
             ui.painter().add(egui::Shape::mesh(mesh));
         });
-        egui::Panel::right("side").exact_size(340.0).resizable(false).frame(egui::Frame::new().fill(pal().panel).stroke(Stroke::new(1.0, pal().line))).show(ui, |ui| {
+        let side = side_width(ui.available_width());
+        egui::Panel::right("side").exact_size(side).resizable(false).frame(egui::Frame::new().fill(pal().panel).stroke(Stroke::new(1.0, pal().line))).show(ui, |ui| {
             ui.set_width(ui.available_width());
             egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 0)).show(ui, |ui| self.side_panel(ui));
         });
@@ -105,17 +118,58 @@ impl App {
     }
 
     fn show_toast(&mut self, ctx: &egui::Context) {
-        let Some((text, at)) = &self.toast else { return };
-        if at.elapsed() > Duration::from_secs(4) {
+        let Some((toast, at)) = &self.toast else { return };
+        // A message with something to do about it stays a little longer.
+        let stays = Duration::from_secs(if toast.action.is_some() { 8 } else { 4 });
+        if !toast.sticky && at.elapsed() > stays {
             self.toast = None;
             return;
         }
-        let text = text.clone();
-        egui::Area::new(egui::Id::unique("toast")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0]).show(ctx, |ui| {
-            egui::Frame::new().fill(pal().card).stroke(Stroke::new(1.0, pal().accent)).corner_radius(18.0).inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
-                ui.label(RichText::new(text).color(pal().text));
+        let (text, action, sticky) = (toast.text.clone(), toast.action.clone(), toast.sticky);
+        // Over the gallery, so it never hides the buttons that take a picture.
+        let window = ctx.content_rect().width();
+        let side = if self.page == Page::Main { side_width(window) } else { 0.0 };
+        // What the text may take: the buttons beside it are set aside first, or they overlap.
+        let buttons = if action.is_some() { 180.0 } else { 0.0 } + if sticky { 40.0 } else { 0.0 };
+        let room = (window - side - 64.0).min(520.0) - buttons;
+        let mut close = false;
+        let mut chosen = None;
+        egui::Area::new(egui::Id::unique("toast")).anchor(egui::Align2::CENTER_BOTTOM, [-side / 2.0, -16.0]).order(egui::Order::Foreground).show(ctx, |ui| {
+            let edge = if sticky { pal().bad } else { pal().accent };
+            egui::Frame::new().fill(pal().card).stroke(Stroke::new(1.0, edge)).corner_radius(18.0).inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_max_width(room);
+                        ui.add(egui::Label::new(RichText::new(text).color(pal().text)).wrap());
+                    });
+                    if let Some(action) = action {
+                        let label = match action {
+                            Action::Show(_) => "Show in Finder",
+                            Action::Copy(_) => "Copy install command",
+                        };
+                        let button = ui.button(RichText::new(label).color(pal().accent));
+                        focus_ring(ui, &button, 10.0);
+                        if button.clicked() {
+                            chosen = Some(action);
+                        }
+                    }
+                    if sticky {
+                        close = icon_button(ui, "×", "Close this message").clicked();
+                    }
+                });
             });
         });
+        match chosen {
+            Some(Action::Show(path)) => self.show_file(&path),
+            Some(Action::Copy(command)) => {
+                ctx.copy_text(command.to_string());
+                self.say(format!("Copied: {command}"));
+            }
+            None => {}
+        }
+        if close {
+            self.toast = None;
+        }
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 }

@@ -35,6 +35,8 @@ impl App {
                 self.settings.show_onboarding = false;
                 self.save_settings();
                 self.page = Page::Main;
+                let ctx = ui.ctx().clone();
+                self.begin_capture(&ctx);
             }
         });
     }
