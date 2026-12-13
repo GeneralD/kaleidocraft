@@ -1,0 +1,39 @@
+name: Test and coverage
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: macos-15
+    permissions:
+      contents: read
+      # Codecov accepts the run's own OIDC identity, so no upload token is stored.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust and cargo-llvm-cov
+        run: |
+          rustup toolchain install stable --profile minimal --component llvm-tools-preview
+          rustup default stable
+          # Built from crates.io rather than fetched by another action, as this job holds an identity token.
+          cargo install cargo-llvm-cov --locked --version 0.9.4
+
+      - name: Run tests with coverage
+        run: cargo llvm-cov --locked --lcov --output-path lcov.info
+
+      - uses: codecov/codecov-action@v7
+        with:
+          use_oidc: true
+          files: lcov.info
+          disable_search: true
+          # A Codecov outage must not fail a build whose tests passed.
+          fail_ci_if_error: false
