@@ -2,11 +2,13 @@
 
 ![macOS](https://img.shields.io/badge/macOS-12%2B-000000?logo=apple) ![Rust](https://img.shields.io/badge/Rust-1.96%2B-DEA584?logo=rust) ![UI](https://img.shields.io/badge/UI-egui-blue) ![GPU](https://img.shields.io/badge/filters-GLSL-5586A4) ![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 
-![KaleidoCraft — a face look and a cherry-blossom background applied to the camera picture](docs/assets/hero.png)
+<p align="center"><img src="assets/icon/icon.png" alt="KaleidoCraft app icon: a chameleon" width="160"></p>
 
 **A desktop camera app for macOS** that layers a background, a face look and a
 filter over your camera picture, all on your own Mac. Take photos and videos with
 it, or send the picture to video-call apps through OBS Virtual Camera.
+
+![KaleidoCraft — a face look and a cherry-blossom background applied to the camera picture](docs/assets/hero.png)
 
 ## Features
 
