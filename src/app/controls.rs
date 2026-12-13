@@ -7,8 +7,18 @@ use eframe::egui::{self, Color32, Response, Stroke};
 /// The smallest a button made of one symbol gets, in points.
 pub(super) const ICON_BUTTON: f32 = 28.0;
 
-/// A ring just outside the widget that has the keyboard focus.
+/// Scroll a control into view when the keyboard focus arrives on it: Tab also reaches the ones a
+/// list has scrolled away. A scrolling list only takes requests made inside it, so a control above
+/// or beside the list does not move it.
+pub(super) fn follow_focus(response: &Response) {
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+}
+
+/// A ring just outside the widget that has the keyboard focus, which is also brought into view.
 pub(super) fn focus_ring(ui: &egui::Ui, response: &Response, radius: f32) {
+    follow_focus(response);
     if response.has_focus() {
         let ring = response.rect.expand(2.0);
         ui.painter().rect_stroke(ring, radius + 2.0, Stroke::new(2.0, pal().text), egui::StrokeKind::Outside);

@@ -1,7 +1,7 @@
 //! The small cards used for face looks, backgrounds and filters: sheets of instant-photo paper
 //! with a handwritten name.
 
-use super::controls::focus_ring;
+use super::controls::{ICON_BUTTON, focus_ring};
 use super::gallery::CARD_GAP;
 use crate::icons;
 use crate::theme::{self, pal};
@@ -109,7 +109,7 @@ pub(super) fn name_on_card(ui: &egui::Ui, name: &str, width: f32) -> (String, Fo
 
 /// The favorite heart on a card: its own button, reached with Tab after the card.
 pub(super) fn heart_button(ui: &egui::Ui, id: egui::Id, at: egui::Pos2, liked: bool, on_picture: bool, name: &str) -> egui::Response {
-    let area = egui::Rect::from_center_size(at, Vec2::splat(26.0));
+    let area = egui::Rect::from_center_size(at, Vec2::splat(ICON_BUTTON));
     let response = ui.interact(area, id.with("heart"), egui::Sense::click());
     let lively = response.hovered() || response.has_focus();
     if on_picture || lively {
@@ -119,21 +119,22 @@ pub(super) fn heart_button(ui: &egui::Ui, id: egui::Id, at: egui::Pos2, liked: b
     corner_text(ui, area, icons::HEART, FontId::new(if lively { 18.0 } else { 16.0 }, family), if liked || lively { HEART } else { FAINT });
     let said = if liked { format!("Remove {name} from Favorites") } else { format!("Add {name} to Favorites") };
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, liked, &said));
-    focus_ring(ui, &response, 13.0);
+    focus_ring(ui, &response, ICON_BUTTON / 2.0);
     response.on_hover_text(said)
 }
 
 /// The delete cross on a saved card; once clicked it asks with a red "Delete?" pill.
 fn delete_button(ui: &egui::Ui, id: egui::Id, corner: egui::Pos2, asking: bool, name: &str) -> egui::Response {
     let area = if asking {
-        egui::Rect::from_min_max(corner + Vec2::new(-68.0, 3.0), corner + Vec2::new(-3.0, 27.0))
+        egui::Rect::from_min_max(corner + Vec2::new(-68.0, 1.0), corner + Vec2::new(-3.0, 1.0 + ICON_BUTTON))
     } else {
-        egui::Rect::from_center_size(corner + Vec2::new(-14.0, 14.0), Vec2::splat(26.0))
+        egui::Rect::from_center_size(corner + Vec2::new(-14.0, 14.0), Vec2::splat(ICON_BUTTON))
     };
     let response = ui.interact(area, id.with("delete"), egui::Sense::click());
     let lively = response.hovered() || response.has_focus();
     if asking {
-        ui.painter().rect_filled(area, 12.0, BAD_ON_PAPER);
+        // The pill is painted thinner than what takes the click.
+        ui.painter().rect_filled(area.shrink2(Vec2::new(0.0, 2.0)), 12.0, BAD_ON_PAPER);
         corner_text(ui, area, "Delete?", FontId::proportional(12.0), Color32::WHITE);
     } else {
         ui.painter().circle_filled(area.center(), if lively { 12.0 } else { 10.0 }, PAPER);
@@ -174,11 +175,14 @@ pub(super) fn tick(ui: &egui::Ui, rect: egui::Rect) {
     ui.painter().line(vec![at + Vec2::new(-4.0, 0.0), at + Vec2::new(-1.0, 3.0), at + Vec2::new(4.0, -3.0)], ink);
 }
 
-pub(super) fn card(ui: &mut egui::Ui, c: Card) -> Option<Picked> {
+/// `id` names the card whatever is listed above it, so the keyboard focus stays on it when a
+/// favorites section appears.
+pub(super) fn card(ui: &mut egui::Ui, id: egui::Id, c: Card) -> Option<Picked> {
     let shown = Vec2::from(c.picture_size.unwrap_or(SCENE_SHAPE));
     // Instant-photo margins: a thin white border, and a wide strip at the bottom for the name.
     let size = if c.picture.is_some() { shown + Vec2::new(14.0, 47.0) } else { Vec2::new(122.0, 54.0) };
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let resp = ui.interact(rect, id, egui::Sense::click());
     paper(ui, rect, resp.hovered(), c.on);
     let name_at = match c.picture {
         None => rect.left_top() + Vec2::new(14.0, 8.0),
@@ -217,7 +221,6 @@ pub(super) fn card(ui: &mut egui::Ui, c: Card) -> Option<Picked> {
     };
     let mut picked = resp.clicked().then_some(Picked::Use);
     let tip = if c.favorite.is_some() { format!("{name}\nClick to use") } else { name.to_string() };
-    let id = resp.id;
     resp.on_hover_text(tip);
     if let Some(liked) = c.favorite
         && heart_button(ui, id, heart_at, liked, c.picture.is_some(), name).clicked()
@@ -246,7 +249,7 @@ mod tests {
             let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 300.0)));
             let input = egui::RawInput { events, screen_rect, ..Default::default() };
             let mut output = ctx.run_ui(input, |ui| {
-                if let Some(picked) = card(ui, Card { name: "x", favorite, delete, ..Card::default() }) {
+                if let Some(picked) = card(ui, egui::Id::unique("x"), Card { name: "x", favorite, delete, ..Card::default() }) {
                     answer = Some(picked);
                 }
             });
@@ -270,13 +273,87 @@ mod tests {
             let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 300.0)));
             let input = egui::RawInput { events, screen_rect, ..Default::default() };
             let mut output = ctx.run_ui(input, |ui| {
-                if let Some(picked) = card(ui, Card { name: "x", favorite: Some(false), delete: Some(false), ..Card::default() }) {
+                if let Some(picked) = card(ui, egui::Id::unique("x"), Card { name: "x", favorite: Some(false), delete: Some(false), ..Card::default() }) {
                     answer = Some(picked);
                 }
             });
             output.textures_delta.clear();
         }
         answer
+    }
+
+    /// One frame of a window 400 by 300 points with `events` in it, `second` seconds in.
+    fn frame(ctx: &egui::Context, second: f64, events: Vec<egui::Event>, draw: impl FnMut(&mut egui::Ui)) {
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 300.0)));
+        let mut output = ctx.run_ui(egui::RawInput { events, screen_rect, time: Some(second), ..Default::default() }, draw);
+        output.textures_delta.clear();
+    }
+
+    fn tab(pressed: bool) -> egui::Event {
+        egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: Default::default() }
+    }
+
+    fn named(ui: &mut egui::Ui, name: &str) -> egui::Rect {
+        ui.scope(|ui| card(ui, egui::Id::unique(name), Card { name, favorite: Some(false), ..Card::default() })).response.rect
+    }
+
+    #[test]
+    fn the_focus_stays_on_a_card_when_another_appears_above_it() -> Result<(), Box<dyn std::error::Error>> {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        [(0.0, vec![]), (0.1, vec![tab(true)]), (0.2, vec![tab(false)])].into_iter().for_each(|(second, events)| {
+            frame(&ctx, second, events, |ui| {
+                named(ui, "b");
+            })
+        });
+        // A card appears above, then Enter: the card that answers is the one Tab went to.
+        let enter = |pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        let mut answered = Vec::new();
+        [(0.3, vec![]), (0.4, vec![enter(true)]), (0.5, vec![enter(false)])].into_iter().for_each(|(second, events)| {
+            frame(&ctx, second, events, |ui| {
+                answered.extend(
+                    ["favorite above", "b"].into_iter().filter(|name| ui.scope(|ui| card(ui, egui::Id::unique(*name), Card { name, favorite: Some(false), ..Card::default() })).inner.is_some()),
+                );
+            })
+        });
+        assert_eq!(answered, ["b"]);
+        Ok(())
+    }
+
+    #[test]
+    fn tab_scrolls_to_a_card_that_is_out_of_view() -> Result<(), Box<dyn std::error::Error>> {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let mut scrolled = 0.0;
+        let mut list = |ui: &mut egui::Ui| {
+            let out = egui::ScrollArea::vertical().max_height(100.0).show(ui, |ui| {
+                (0..10).for_each(|n| {
+                    named(ui, &n.to_string());
+                });
+            });
+            scrolled = out.state.clamped_offset().y;
+        };
+        // Twelve stops: six cards with their hearts, well below the first hundred points. The
+        // frames after that let the scrolling finish.
+        let presses = (0..12).flat_map(|_| [vec![tab(true)], vec![tab(false)]]);
+        std::iter::once(vec![]).chain(presses).chain(std::iter::repeat_n(vec![], 40)).enumerate().for_each(|(n, events)| frame(&ctx, n as f64 / 20.0, events, &mut list));
+        assert!(scrolled > 100.0, "{scrolled}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_heart_and_the_cross_take_a_click_as_wide_as_a_macos_control() -> Result<(), Box<dyn std::error::Error>> {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let mut sizes = Vec::new();
+        frame(&ctx, 0.0, vec![], |ui| {
+            let id = egui::Id::unique("x");
+            let at = egui::pos2(100.0, 100.0);
+            sizes = vec![heart_button(ui, id, at, false, true, "x").rect.size(), delete_button(ui, id, at, false, "x").rect.size(), delete_button(ui, id.with("asked"), at, true, "x").rect.size()];
+        });
+        // 28 points: the default size of a control on macOS, whatever ours is called.
+        assert!(sizes.iter().all(|s| s.x >= 28.0 && s.y >= 28.0), "{sizes:?}");
+        Ok(())
     }
 
     #[test]

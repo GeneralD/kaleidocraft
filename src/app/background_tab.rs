@@ -1,8 +1,8 @@
 //! The Background tab: favorites first, then keep the room, blur it, or show a built-in scene.
 
 use super::cards::{Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
-use super::{App, stand_in};
 use super::gallery::{chip, heading, list};
+use super::{App, Tab, stand_in};
 use crate::effects::{self, Background};
 use crate::icons;
 use eframe::egui;
@@ -88,7 +88,8 @@ impl App {
     }
 
     /// `add`: begin the grid with the card that asks for a picture of the person's own.
-    fn background_cards(&mut self, ui: &mut egui::Ui, choices: &[Background], add: bool, budget: &mut usize) {
+    /// `section` tells apart the two cards of a background that is listed twice.
+    fn background_cards(&mut self, ui: &mut egui::Ui, section: &'static str, choices: &[Background], add: bool, budget: &mut usize) {
         let picture_size = Some(picture_area(grid(ui).1, SCENE_SHAPE));
         ui.horizontal_wrapped(|ui| {
             gap(ui);
@@ -108,7 +109,7 @@ impl App {
                     picture_size,
                     ..Card::default()
                 };
-                match card(ui, c) {
+                match card(ui, egui::Id::unique(("background", section, choice)), c) {
                     Some(Picked::Use) => {
                         // A click on the background already in use takes it off again.
                         let off = self.settings.effects.background == *choice;
@@ -135,12 +136,12 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if chip(ui, None, "All", self.scene_kind.is_none(), 12.0) {
                 self.scene_kind = None;
-                self.to_top = true;
+                self.to_top = Some(Tab::Background);
             }
             for (key, icon, label) in SCENE_KINDS {
                 if chip(ui, Some(icon), label, self.scene_kind == Some(key), 12.0) {
                     self.scene_kind = Some(key);
-                    self.to_top = true;
+                    self.to_top = Some(Tab::Background);
                 }
             }
         });
@@ -149,7 +150,7 @@ impl App {
     /// The "+" card: asks for a picture of the person's own and uses it as the background.
     fn add_picture_card(&mut self, ui: &mut egui::Ui, picture_size: Option<[f32; 2]>) {
         let add = Card { name: "Add picture", picture: Some(Err(icons::PLUS)), picture_size, ..Card::default() };
-        if let Some(Picked::Use) = card(ui, add) {
+        if let Some(Picked::Use) = card(ui, egui::Id::unique("add-picture"), add) {
             self.add_own_picture();
         }
     }
@@ -168,14 +169,14 @@ impl App {
     pub(super) fn background_tab(&mut self, ui: &mut egui::Ui) {
         self.scene_kinds_row(ui);
         ui.add_space(8.0);
-        list("background", &mut self.to_top).show(ui, |ui| {
+        list(Tab::Background, &mut self.to_top).show(ui, |ui| {
             self.effects_status(ui);
             let mut budget = NEW_PER_FRAME;
             let kind = self.scene_kind;
             let favorites: Vec<Background> = self.settings.favorite_backgrounds.iter().filter(|b| of_kind(b, kind)).cloned().collect();
             if !favorites.is_empty() {
                 heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites.len()));
-                self.background_cards(ui, &favorites, false, &mut budget);
+                self.background_cards(ui, "favorites", &favorites, false, &mut budget);
                 ui.add_space(12.0);
             }
             // Keeping or blurring the room belongs to no kind of scene; the person's own pictures come next.
@@ -185,7 +186,7 @@ impl App {
             let shown: Vec<Background> = room.chain(own).chain(scenes).filter(|b| of_kind(b, kind)).collect();
             let title = SCENE_KINDS.iter().find(|k| Some(k.0) == kind).map_or("ALL BACKGROUNDS".to_string(), |k| k.2.to_uppercase());
             heading(ui, None, &title, Some(shown.iter().filter(|b| **b != Background::Keep).count()));
-            self.background_cards(ui, &shown, true, &mut budget);
+            self.background_cards(ui, "all", &shown, true, &mut budget);
             ui.add_space(12.0);
         });
     }

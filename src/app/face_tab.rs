@@ -4,7 +4,7 @@ use super::cards::{Card, Picked, card, gap, grid, picture_area};
 use super::controls::named;
 use super::gallery::{chip, empty_state, heading, list};
 use super::look_thumbs::PICTURE;
-use super::{Action, App, Toast};
+use super::{Action, App, Tab, Toast};
 use crate::effects::looks::{SavedLook, TOUCH_UPS, face_name, free_name, ready_made};
 use crate::effects::{Background, Effects};
 use crate::icons;
@@ -68,7 +68,11 @@ impl App {
                 continue;
             }
             let face = self.look_thumbs.get(&look);
-            match card(ui, worn(Card { name, on: face_name(&now) == name, favorite: Some(liked), picture: Some(face.as_ref().ok_or("…")), ..Card::default() }, cell)) {
+            match card(
+                ui,
+                egui::Id::unique(("look", favorites_only, name)),
+                worn(Card { name, on: face_name(&now) == name, favorite: Some(liked), picture: Some(face.as_ref().ok_or("…")), ..Card::default() }, cell),
+            ) {
                 // A click on the look already worn takes it off again.
                 Some(Picked::Use) if face_name(&now) == name => self.wear(Effects::default()),
                 Some(Picked::Use) => self.wear(look),
@@ -105,7 +109,7 @@ impl App {
                 },
                 cell,
             );
-            if let Some(picked) = card(ui, c) {
+            if let Some(picked) = card(ui, egui::Id::unique(("saved-look", favorites_only, &look.name)), c) {
                 asked = Some((i, picked));
             }
         }
@@ -145,7 +149,7 @@ impl App {
             gap(ui);
             let off = !self.settings.effects.touches_face();
             let bare = self.look_thumbs.get(&Effects::default());
-            if card(ui, worn(Card { name: "None", on: off, picture: Some(bare.as_ref().ok_or("…")), ..Card::default() }, cell)).is_some() {
+            if card(ui, egui::Id::unique("no-look"), worn(Card { name: "None", on: off, picture: Some(bare.as_ref().ok_or("…")), ..Card::default() }, cell)).is_some() {
                 self.wear(Effects::default());
             }
             self.ready_made_cards(ui, false, cell);
@@ -183,7 +187,7 @@ impl App {
         if saved == 0 {
             if empty_state(ui, icons::FLOPPY_DISK, "No saved looks yet. Set the sliders as you like and save them.", "Open Adjust") {
                 self.face_section = FaceSection::Adjust;
-                self.to_top = true;
+                self.to_top = Some(Tab::Face);
             }
             return;
         }
@@ -247,12 +251,12 @@ impl App {
             for (section, label) in SECTIONS {
                 if chip(ui, None, label, self.face_section == section, 12.0) {
                     self.face_section = section;
-                    self.to_top = true;
+                    self.to_top = Some(Tab::Face);
                 }
             }
         });
         ui.add_space(8.0);
-        list("face", &mut self.to_top).show(ui, |ui| {
+        list(Tab::Face, &mut self.to_top).show(ui, |ui| {
             self.effects_status(ui);
             match self.face_section {
                 FaceSection::Looks => {

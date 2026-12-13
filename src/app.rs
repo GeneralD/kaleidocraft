@@ -27,7 +27,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 use toasts::{Action, Messages, Toast};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Hash, Debug)]
 enum Tab {
     Filters,
     Background,
@@ -51,8 +51,8 @@ pub struct App {
     search_text: String,
     /// The order "Recent" was opened with, while it is on screen.
     recent_shown: Option<Vec<String>>,
-    /// What a tab lists has just changed: show it from the top.
-    to_top: bool,
+    /// What this tab lists has just changed: show it from the top.
+    to_top: Option<Tab>,
     /// The part of the Face tab on screen.
     face_section: face_tab::FaceSection,
     /// Messages from worker threads.
@@ -138,7 +138,7 @@ impl App {
             category: None,
             search_text: String::new(),
             recent_shown: None,
-            to_top: false,
+            to_top: None,
             face_section: Default::default(),
             tx,
             rx,

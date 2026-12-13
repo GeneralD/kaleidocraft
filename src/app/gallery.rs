@@ -2,7 +2,7 @@
 
 use super::brand::{LOGO_SIZE, wordmark};
 use super::cards::{BAD_ON_PAPER, CORNER, FAINT, INK, cover, fitted, gap, grid, heart_button, low_window, name_on_card, paper, tick, written};
-use super::controls::{filled, focus_ring, icon_button};
+use super::controls::{filled, focus_ring, follow_focus, icon_button};
 use super::thumbs::{REDRAW_AFTER_MS, Thumb};
 use super::{App, Page, Tab};
 use crate::filters;
@@ -57,10 +57,11 @@ pub(super) fn heading(ui: &mut egui::Ui, icon: Option<RichText>, title: &str, co
     ui.add_space(4.0);
 }
 
-/// A tab's scrolling list; `to_top` is taken when what it lists has just changed.
-pub(super) fn list(salt: &'static str, to_top: &mut bool) -> egui::ScrollArea {
-    let area = egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]);
-    if std::mem::take(to_top) { area.vertical_scroll_offset(0.0) } else { area }
+/// A tab's scrolling list. `to_top` names the tab whose list has just changed; only that list
+/// takes it, however many other tabs are drawn first.
+pub(super) fn list(tab: Tab, to_top: &mut Option<Tab>) -> egui::ScrollArea {
+    let area = egui::ScrollArea::vertical().id_salt(tab).auto_shrink([false, false]);
+    if to_top.take_if(|t| *t == tab).is_some() { area.vertical_scroll_offset(0.0) } else { area }
 }
 
 /// Nothing to list: an icon, what is missing, and the button that helps. True when it was clicked.
@@ -115,11 +116,11 @@ impl App {
             let search = egui::TextEdit::singleline(&mut self.search_text).id(search_id()).hint_text(hint).desired_width(260.0).margin(egui::Margin::symmetric(10, 6));
             if theme::field(ui, |ui| ui.add(search)).on_hover_text("Cmd/Ctrl + F").changed() {
                 self.tab = Tab::Filters;
-                self.to_top = true;
+                self.to_top = Some(Tab::Filters);
             }
             if !self.search_text.is_empty() && icon_button(ui, icons::regular(icons::X), "Clear search").clicked() {
                 self.search_text.clear();
-                self.to_top = true;
+                self.to_top = Some(Tab::Filters);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
@@ -188,16 +189,17 @@ impl App {
     fn show_category(&mut self, category: Option<&'static str>) {
         self.category = category;
         self.recent_shown = None;
-        self.to_top = true;
+        self.to_top = Some(Tab::Filters);
     }
 
-    fn filter_grid(&mut self, ui: &mut egui::Ui, listed: &[usize]) {
+    /// `section` tells apart the two cards of a filter that is listed twice.
+    fn filter_grid(&mut self, ui: &mut egui::Ui, section: &'static str, listed: &[usize]) {
         let (cols, size) = grid(ui);
         gap(ui);
         for row in listed.chunks(cols) {
             ui.horizontal(|ui| {
                 for i in row {
-                    self.filter_card(ui, *i, size);
+                    self.filter_card(ui, section, *i, size);
                 }
             });
         }
@@ -241,10 +243,10 @@ impl App {
         }
         // Where favorites will go, until there is one; not on a low window, where it costs a row.
         let invite = self.category.is_none() && self.search_text.trim().is_empty() && !low_window(ui.ctx());
-        list("filters", &mut self.to_top).show(ui, |ui| {
+        list(Tab::Filters, &mut self.to_top).show(ui, |ui| {
             if !favorites.is_empty() {
                 heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites.len()));
-                self.filter_grid(ui, &favorites);
+                self.filter_grid(ui, "favorites", &favorites);
                 ui.add_space(8.0);
             } else if invite {
                 heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", None);
@@ -253,19 +255,23 @@ impl App {
             }
             // "None" is the way to switch filters off, not one of them.
             heading(ui, None, &self.section_title(), Some(listed.iter().filter(|i| **i != 0).count()));
-            self.filter_grid(ui, &listed);
+            self.filter_grid(ui, "all", &listed);
         });
         if self.cam.is_some() && !self.settings.reduce_motion {
             ui.ctx().request_repaint_after(Duration::from_millis(REDRAW_AFTER_MS as u64));
         }
     }
 
-    fn filter_card(&mut self, ui: &mut egui::Ui, index: usize, size: f32) {
+    fn filter_card(&mut self, ui: &mut egui::Ui, section: &'static str, index: usize, size: f32) {
         let Some(f) = self.filters.get(index).cloned() else { return };
         let p = pal();
         // Nearly square picture, like the face cards, with a strip below for the name.
         let pic_h = size * 0.9;
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(size, pic_h + 56.0), egui::Sense::click());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(size, pic_h + 56.0), egui::Sense::hover());
+        // Named by the filter, so the keyboard focus stays put when the favorites appear above.
+        let resp = ui.interact(rect, egui::Id::unique(("filter", section, &f.id)), egui::Sense::click());
+        // Before the early return: a card out of view is scrolled to, not left unseen.
+        follow_focus(&resp);
         if !ui.is_rect_visible(rect) {
             return;
         }
@@ -315,5 +321,20 @@ impl App {
         if index != 0 && heart_button(ui, id, img_rect.right_bottom() - Vec2::splat(14.0), self.is_favorite(&f.id), true, &f.name).clicked() {
             self.toggle_favorite(&f.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_is_sent_to_its_top_only_by_its_own_tab() -> Result<(), Box<dyn std::error::Error>> {
+        let mut to_top = Some(Tab::Filters);
+        let _ = list(Tab::Background, &mut to_top);
+        assert_eq!(to_top, Some(Tab::Filters));
+        let _ = list(Tab::Filters, &mut to_top);
+        assert_eq!(to_top, None);
+        Ok(())
     }
 }
