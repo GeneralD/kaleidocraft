@@ -24,7 +24,8 @@ if [ "$current" = "$(cat "$work/cask.rb")" ]; then
   echo "The tap is already up to date"
   exit 0
 fi
-# Running an older release again must not take the tap back.
+# Running an older release again must not take the tap back. Versions are MAJOR.MINOR.PATCH (the
+# workflow refuses others), which `sort -V` orders correctly.
 listed=$(sed -n 's/^  version "\(.*\)"$/\1/p' <<<"$current")
 if [ -n "$listed" ] && [ "$listed" != "$version" ] && [ "$(printf '%s\n' "$listed" "$version" | sort -V | tail -n 1)" = "$listed" ]; then
   echo "::warning::The tap already has ${listed}, newer than ${version}, so it was left as it is"

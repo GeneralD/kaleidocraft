@@ -37,6 +37,8 @@ jobs:
             echo "::error::Cargo.toml says $version but Info.plist says $plist"
             exit 1
           fi
+          # update-cask.sh orders versions with `sort -V`, which puts 1.0.0-rc after 1.0.0.
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Only MAJOR.MINOR.PATCH versions are released, not $version"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Test
