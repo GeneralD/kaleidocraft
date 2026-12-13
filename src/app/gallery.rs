@@ -1,11 +1,12 @@
 //! The app bar, the tabs and the filter cards.
 
 use super::thumbs::{REDRAW_AFTER_MS, Thumb};
-use super::cards::{BAD_ON_PAPER, FAINT, HEART, INK, PAPER, cover, fitted, gap, paper, tick, written};
+use super::cards::{BAD_ON_PAPER, FAINT, INK, cover, fitted, gap, heart_button, paper, tick, written};
+use super::controls::{filled, focus_ring, icon_button};
 use super::{App, Page, Tab};
 use crate::filters;
 use crate::theme::{self, display, pal};
-use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, RichText, Vec2};
 use std::time::Duration;
 
 /// Room the window buttons need at the top left when the app bar runs under the title bar.
@@ -16,7 +17,8 @@ pub(super) fn window_drag(ui: &egui::Ui, rect: egui::Rect, name: &str) {
     if !cfg!(target_os = "macos") {
         return;
     }
-    let r = ui.interact(rect, ui.scope_id().with(name), egui::Sense::click_and_drag());
+    // Not a stop for Tab: there is nothing here to press with the keyboard.
+    let r = ui.interact(rect, ui.scope_id().with(name), egui::Sense::CLICK | egui::Sense::DRAG);
     if r.drag_started() {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
@@ -33,12 +35,11 @@ pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
 /// A rounded on/off button, used for tabs, categories and backgrounds.
 pub(super) fn chip(ui: &mut egui::Ui, label: &str, on: bool, size: f32) -> bool {
     let text = RichText::new(label).size(size).color(if on { pal().on_accent } else { pal().muted });
-    let button = egui::Button::new(if on { text.strong() } else { text })
-        .fill(if on { pal().accent } else { pal().card })
-        .stroke(Stroke::new(1.0, if on { pal().accent } else { pal().line }))
-        .corner_radius(16.0)
-        .min_size(Vec2::new(0.0, size * 2.0));
-    ui.add(button).clicked()
+    let button = egui::Button::new(if on { text.strong() } else { text }).min_size(Vec2::new(0.0, (size * 2.0).max(28.0)));
+    let (fill, edge) = if on { (pal().accent, pal().accent) } else { (pal().card, pal().line) };
+    let response = filled(ui, fill, edge, 16.0, button);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, label));
+    response.clicked()
 }
 
 
@@ -61,12 +62,12 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(10.0);
                 let icon = if pal().dark { "☀" } else { "🌙" };
-                if ui.button(icon).on_hover_text("Switch dark / light").clicked() {
+                if icon_button(ui, icon, "Switch dark / light").clicked() {
                     self.settings.theme = if pal().dark { "light" } else { "dark" }.to_string();
                     theme::apply(ui.ctx(), &self.settings.theme);
                     self.save_settings();
                 }
-                if ui.button("⚙").on_hover_text("Settings").clicked() {
+                if icon_button(ui, "⚙", "Settings").clicked() {
                     self.page = Page::Settings;
                 }
             });
@@ -191,11 +192,6 @@ impl App {
                 ui.painter().rect_filled(img_rect, 2.0, p.preview_bg);
             }
         }
-        // The heart sits on the picture's corner, like the face and background cards.
-        let heart = egui::Rect::from_center_size(img_rect.right_bottom() - Vec2::splat(14.0), Vec2::splat(24.0));
-        let liked = self.is_favorite(&f.id);
-        ui.painter().circle_filled(heart.center(), 11.0, PAPER);
-        ui.painter().text(heart.center(), egui::Align2::CENTER_CENTER, if liked { "♥" } else { "♡" }, egui::FontId::proportional(16.0), if liked { HEART } else { FAINT });
         let width = size - 28.0;
         let name = fitted(ui, &f.name, &written(17.0), width);
         ui.painter().text(rect.left_top() + Vec2::new(14.0, pic_h + 8.0), egui::Align2::LEFT_TOP, name, written(17.0), INK);
@@ -207,14 +203,18 @@ impl App {
             None => (fitted(ui, &f.description, &written(14.0), width), FAINT),
         };
         ui.painter().text(rect.left_top() + Vec2::new(14.0, pic_h + 31.0), egui::Align2::LEFT_TOP, sub, written(14.0), colour);
+        // The filter already in use is switched off by a second click: back to None.
         if resp.clicked() {
-            match resp.interact_pointer_pos() {
-                Some(at) if heart.contains(at) => self.toggle_favorite(&f.id),
-                // The filter already in use is switched off by a second click: back to None.
-                _ => self.select_filter(if selected { 0 } else { index }),
-            }
+            self.select_filter(if selected { 0 } else { index });
         }
-        let tip = problem.unwrap_or_else(|| format!("{} — {}\nClick to use, ♡ to keep in Favorites", f.name, f.description));
-        resp.on_hover_text(tip);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, usable, selected, format!("{}: {}", f.name, f.description)));
+        focus_ring(ui, &resp, 4.0);
+        let id = resp.id;
+        resp.on_hover_text(problem.unwrap_or_else(|| format!("{} — {}\nClick to use", f.name, f.description)));
+        // The heart sits on the picture's corner, like the face and background cards. "None"
+        // cannot be a favorite.
+        if index != 0 && heart_button(ui, id, img_rect.right_bottom() - Vec2::splat(14.0), self.is_favorite(&f.id), true, &f.name).clicked() {
+            self.toggle_favorite(&f.id);
+        }
     }
 }

@@ -1,5 +1,6 @@
 //! The welcome page and the preferences.
 
+use super::controls::{filled, icon_button};
 use super::gallery::heading;
 use super::{App, Page};
 use crate::theme::{self, display, pal};
@@ -29,8 +30,8 @@ impl App {
                 ui.add_space(10.0);
             }
             ui.add_space(14.0);
-            let start = egui::Button::new(RichText::new("Get started").strong().size(16.0).color(pal().on_accent)).fill(pal().accent).corner_radius(20.0).min_size(Vec2::new(180.0, 40.0));
-            if ui.add(start).clicked() {
+            let start = egui::Button::new(RichText::new("Get started").strong().size(16.0).color(pal().on_accent)).min_size(Vec2::new(180.0, 40.0));
+            if filled(ui, pal().accent, pal().accent, 20.0, start).clicked() {
                 self.settings.show_onboarding = false;
                 self.save_settings();
                 self.page = Page::Main;
@@ -40,7 +41,9 @@ impl App {
 
     pub(super) fn settings_page(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui.button("←").on_hover_text("Back").clicked() {
+            // Esc goes back too, unless it is closing an open list.
+            let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx());
+            if icon_button(ui, "←", "Back").clicked() || escaped {
                 self.reset_asked = false;
                 self.page = Page::Main;
             }

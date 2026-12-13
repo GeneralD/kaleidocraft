@@ -143,6 +143,7 @@ pub fn apply(ctx: &egui::Context, mode: &str) {
     v.extreme_bg_color = if dark { p.bg } else { Color32::WHITE };
     v.faint_bg_color = p.card;
     v.hyperlink_color = p.accent;
+    v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     v.selection.bg_fill = p.accent.gamma_multiply(0.35);
     v.selection.stroke = Stroke::new(1.0, p.accent);
     v.window_stroke = Stroke::new(1.0, p.line);

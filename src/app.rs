@@ -3,6 +3,7 @@
 mod background_tab;
 mod capture;
 mod cards;
+mod controls;
 mod face_tab;
 mod gallery;
 mod look_thumbs;
@@ -78,6 +79,8 @@ pub struct App {
     background_thumbs: HashMap<String, Option<egui::TextureHandle>>,
     /// The saved look whose delete cross was clicked once.
     delete_asked: Option<usize>,
+    /// When that was: the question goes away again after a few seconds.
+    delete_asked_at: Instant,
     /// "Reset app state" was clicked once.
     reset_asked: bool,
     /// Settings changed; they are written when the mouse button is up.
@@ -139,6 +142,7 @@ impl App {
             stand_in: None,
             stand_in_at: None,
             delete_asked: None,
+            delete_asked_at: Instant::now(),
             reset_asked: false,
             unsaved: false,
             studio: effects::Studio::default(),

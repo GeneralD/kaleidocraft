@@ -1,6 +1,7 @@
 //! The right-hand panel: the live picture and what to do with it.
 
 use super::background_tab::background_name;
+use super::controls::{filled, icon_button};
 use super::{App, Tab};
 use crate::effects::Background;
 use crate::effects::looks::face_name;
@@ -40,10 +41,10 @@ impl App {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             if self.cam.is_some() {
-                if ui.button("■").on_hover_text("Stop camera").clicked() {
+                if icon_button(ui, "■", "Stop camera").clicked() {
                     self.stop_camera();
                 }
-            } else if ui.button("▶ 📷").on_hover_text("Start camera").clicked() {
+            } else if icon_button(ui, "▶ 📷", "Start camera").clicked() {
                 self.start_camera(&ctx);
             }
             ui.label(RichText::new(&self.cam_status).size(11.0).color(pal().muted));
@@ -72,7 +73,7 @@ impl App {
             if ui.add(egui::Label::new(name).sense(egui::Sense::click())).on_hover_text("Change").clicked() {
                 self.tab = tab;
             }
-            clear = on && ui.small_button("×").on_hover_text("Take it off").clicked();
+            clear = on && icon_button(ui, "×", &format!("Take off the {}", label.to_lowercase())).clicked();
         });
         clear
     }
@@ -110,7 +111,7 @@ impl App {
     fn filter_extras(&mut self, ui: &mut egui::Ui, id: &str) {
         ui.horizontal(|ui| {
             let favorite = self.is_favorite(id);
-            if ui.small_button(if favorite { "♥" } else { "♡" }).on_hover_text("Favorite filter").clicked() {
+            if icon_button(ui, if favorite { "♥" } else { "♡" }, "Favorite filter").clicked() {
                 self.toggle_favorite(id);
             }
             if !favorite {
@@ -134,8 +135,8 @@ impl App {
 
     fn capture_buttons(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let photo = egui::Button::new(RichText::new("📷 Photo").size(14.0).color(pal().on_accent)).fill(pal().accent).corner_radius(16.0).min_size(Vec2::new(104.0, 34.0));
-            if ui.add(photo).on_hover_text("Take photo").clicked() {
+            let photo = egui::Button::new(RichText::new("📷 Photo").size(14.0).color(pal().on_accent)).min_size(Vec2::new(104.0, 34.0));
+            if filled(ui, pal().accent, pal().accent, 16.0, photo).on_hover_text("Take photo").clicked() {
                 self.take_photo();
             }
             let recording = self.recorder.as_ref().map(|r| r.started.elapsed().as_secs());
@@ -143,8 +144,8 @@ impl App {
                 Some(sec) => (format!("■ Stop {:02}:{:02}", sec / 60, sec % 60), Color32::from_rgb(0xB9, 0x1C, 0x1C), Color32::WHITE),
                 None => ("🎥 Video".to_string(), pal().card, pal().text),
             };
-            let video = egui::Button::new(RichText::new(label).size(14.0).color(ink)).fill(fill).corner_radius(16.0).min_size(Vec2::new(122.0, 34.0));
-            if ui.add(video).on_hover_text("Take video: record to an .mp4 (needs ffmpeg, no sound)").clicked() {
+            let video = egui::Button::new(RichText::new(label).size(14.0).color(ink)).min_size(Vec2::new(122.0, 34.0));
+            if filled(ui, fill, pal().line, 16.0, video).on_hover_text("Take video: record to an .mp4 (needs ffmpeg, no sound)").clicked() {
                 self.toggle_recording();
             }
             if recording.is_some() {

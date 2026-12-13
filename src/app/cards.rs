@@ -1,8 +1,9 @@
 //! The small cards used for face looks, backgrounds and filters: sheets of instant-photo paper
 //! with a handwritten name.
 
+use super::controls::focus_ring;
 use crate::theme::{self, pal};
-use eframe::egui::{self, Color32, FontId, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, FontId, Stroke, Vec2};
 
 pub(super) const HEART: Color32 = Color32::from_rgb(0xFF, 0x4D, 0x7D);
 /// The paper of an instant photo and the ink written on it; the paper stays light in both themes.
@@ -67,6 +68,43 @@ fn name_on_card(ui: &egui::Ui, name: &str, width: f32) -> (String, FontId) {
     }
 }
 
+/// The favorite heart on a card: its own button, reached with Tab after the card.
+pub(super) fn heart_button(ui: &egui::Ui, id: egui::Id, at: egui::Pos2, liked: bool, on_picture: bool, name: &str) -> egui::Response {
+    let area = egui::Rect::from_center_size(at, Vec2::splat(26.0));
+    let response = ui.interact(area, id.with("heart"), egui::Sense::click());
+    let lively = response.hovered() || response.has_focus();
+    if on_picture || lively {
+        ui.painter().circle_filled(at, if lively { 13.0 } else { 11.0 }, PAPER);
+    }
+    corner_text(ui, area, if liked { "♥" } else { "♡" }, if lively { 18.0 } else { 16.0 }, if liked || lively { HEART } else { FAINT });
+    let said = if liked { format!("Remove {name} from Favorites") } else { format!("Add {name} to Favorites") };
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, liked, &said));
+    focus_ring(ui, &response, 13.0);
+    response.on_hover_text(said)
+}
+
+/// The delete cross on a saved card; once clicked it asks with a red "Delete?" pill.
+fn delete_button(ui: &egui::Ui, id: egui::Id, corner: egui::Pos2, asking: bool, name: &str) -> egui::Response {
+    let area = if asking {
+        egui::Rect::from_min_max(corner + Vec2::new(-68.0, 3.0), corner + Vec2::new(-3.0, 27.0))
+    } else {
+        egui::Rect::from_center_size(corner + Vec2::new(-14.0, 14.0), Vec2::splat(26.0))
+    };
+    let response = ui.interact(area, id.with("delete"), egui::Sense::click());
+    let lively = response.hovered() || response.has_focus();
+    if asking {
+        ui.painter().rect_filled(area, 12.0, BAD_ON_PAPER);
+        corner_text(ui, area, "Delete?", 13.0, Color32::WHITE);
+    } else {
+        ui.painter().circle_filled(area.center(), if lively { 12.0 } else { 10.0 }, PAPER);
+        corner_text(ui, area, "×", 17.0, if lively { BAD_ON_PAPER } else { FAINT });
+    }
+    let said = if asking { format!("Confirm deleting {name}") } else { format!("Delete {name}") };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
+    focus_ring(ui, &response, 12.0);
+    response.on_hover_text(if asking { "Click again to delete".to_string() } else { said })
+}
+
 /// The part of a picture (as uv coordinates) that fills `area` without stretching: a centred crop.
 pub(super) fn cover(picture: Vec2, area: Vec2) -> egui::Rect {
     let (picture_aspect, area_aspect) = (picture.x / picture.y.max(1.0), area.x / area.y.max(1.0));
@@ -128,42 +166,27 @@ pub(super) fn card(ui: &mut egui::Ui, c: Card) -> Option<Picked> {
     if c.on {
         tick(ui, rect);
     }
+    let (on, name) = (c.on, c.name);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
+    focus_ring(ui, &resp, 4.0);
     // On a picture the heart sits on the photo's corner, so the name strip keeps its full width.
     let heart_at = match c.picture {
         None => rect.right_bottom() - Vec2::new(16.0, 14.0),
         Some(_) => rect.min + Vec2::splat(7.0) + shown - Vec2::splat(14.0),
     };
-    let heart = egui::Rect::from_center_size(heart_at, Vec2::splat(24.0));
-    if let Some(liked) = c.favorite {
-        if c.picture.is_some() {
-            ui.painter().circle_filled(heart.center(), 11.0, PAPER);
-        }
-        corner_text(ui, heart, if liked { "♥" } else { "♡" }, 16.0, if liked { HEART } else { FAINT });
+    let mut picked = resp.clicked().then_some(Picked::Use);
+    let tip = if c.favorite.is_some() { format!("{name}\nClick to use") } else { name.to_string() };
+    let id = resp.id;
+    resp.on_hover_text(tip);
+    if let Some(liked) = c.favorite
+        && heart_button(ui, id, heart_at, liked, c.picture.is_some(), name).clicked()
+    {
+        picked = Some(Picked::Heart);
     }
-    let cross = egui::Rect::from_center_size(rect.right_top() + Vec2::new(-14.0, 14.0), Vec2::splat(22.0));
-    if let Some(sure) = c.delete {
-        // A backing, so that the cross shows on a picture too.
-        if c.picture.is_some() {
-            ui.painter().circle_filled(cross.center(), 9.0, PAPER);
-        }
-        corner_text(ui, cross, "×", 17.0, if sure { BAD_ON_PAPER } else { FAINT });
-    }
-    let at = resp.interact_pointer_pos();
-    let picked = resp.clicked().then(|| match at {
-        Some(at) if c.favorite.is_some() && heart.contains(at) => Picked::Heart,
-        Some(at) if c.delete.is_some() && cross.contains(at) => Picked::Delete,
-        _ => Picked::Use,
-    });
-    match (c.delete, c.favorite) {
-        (Some(true), _) => {
-            resp.on_hover_text(RichText::new("Click × again to delete").color(pal().bad));
-        }
-        (_, Some(_)) => {
-            resp.on_hover_text(format!("{}\nClick to use, ♡ to keep in Favorites", c.name));
-        }
-        _ => {
-            resp.on_hover_text(c.name);
-        }
+    if let Some(asking) = c.delete
+        && delete_button(ui, id, rect.right_top(), asking, name).clicked()
+    {
+        picked = Some(Picked::Delete);
     }
     picked
 }
@@ -189,6 +212,35 @@ mod tests {
             output.textures_delta.clear();
         }
         answer
+    }
+
+    /// Presses Tab `tabs` times on one card, then Enter, and returns what the card answered.
+    fn keys(tabs: usize) -> Option<Picked> {
+        let ctx = egui::Context::default();
+        let press = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let release = |key| egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() };
+        let mut frames = vec![vec![]];
+        frames.extend((0..tabs).flat_map(|_| [vec![press(egui::Key::Tab)], vec![release(egui::Key::Tab)]]));
+        frames.extend([vec![press(egui::Key::Enter)], vec![release(egui::Key::Enter)]]);
+        let mut answer = None;
+        for events in frames {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 300.0)));
+            let input = egui::RawInput { events, screen_rect, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                if let Some(picked) = card(ui, Card { name: "x", favorite: Some(false), delete: Some(false), ..Card::default() }) {
+                    answer = Some(picked);
+                }
+            });
+            output.textures_delta.clear();
+        }
+        answer
+    }
+
+    #[test]
+    fn the_heart_and_the_cross_are_reached_with_the_keyboard() {
+        assert!(matches!(keys(1), Some(Picked::Use)));
+        assert!(matches!(keys(2), Some(Picked::Heart)));
+        assert!(matches!(keys(3), Some(Picked::Delete)));
     }
 
     #[test]

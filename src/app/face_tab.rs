@@ -8,6 +8,10 @@ use crate::effects::Effects;
 use crate::effects::looks::{SavedLook, TOUCH_UPS, face_name, free_name, ready_made};
 use crate::theme::pal;
 use eframe::egui::{self, RichText};
+use std::time::{Duration, Instant};
+
+/// How long a clicked delete cross waits for the second click.
+const DELETE_QUESTION: Duration = Duration::from_secs(4);
 
 /// A look card: the sample face wearing the look.
 fn worn(c: Card<'_>) -> Card<'_> {
@@ -53,6 +57,13 @@ impl App {
 
     /// Cards for the saved looks, oldest first; each has a heart and a delete cross.
     fn saved_cards(&mut self, ui: &mut egui::Ui, favorites_only: bool) {
+        if self.delete_asked.is_some() {
+            if self.delete_asked_at.elapsed() > DELETE_QUESTION || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.delete_asked = None;
+            } else {
+                ui.ctx().request_repaint_after(DELETE_QUESTION);
+            }
+        }
         let now = self.settings.effects.clone();
         let mut asked = None;
         for (i, look) in self.settings.saved_looks.iter().enumerate() {
@@ -79,6 +90,9 @@ impl App {
             self.wear(Effects::default());
         } else if let Some(face) = picked_saved(&mut self.settings.saved_looks, &mut self.delete_asked, i, picked) {
             self.wear(face);
+        }
+        if self.delete_asked == Some(i) {
+            self.delete_asked_at = Instant::now();
         }
         self.unsaved = true;
     }
