@@ -1,0 +1,110 @@
+//! The questions asked before something is forgotten for good.
+
+use super::App;
+use super::controls::focus_ring;
+use crate::theme::{pal, semibold};
+use eframe::egui::{self, RichText};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Ask {
+    /// "Clear favorites and recents"
+    Clear,
+    /// "Reset app state"
+    Reset,
+}
+
+/// "3 favorites, 1 recent filter and 2 hotkeys": each thing there is at least one of, or `None`
+/// when there is nothing at all.
+fn counted(things: &[(usize, &str)]) -> Option<String> {
+    let mut named: Vec<String> = things.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}{}", if *n == 1 { "" } else { "s" })).collect();
+    let last = named.pop()?;
+    Some(if named.is_empty() { last } else { format!("{} and {last}", named.join(", ")) })
+}
+
+impl App {
+    /// The favorites, recents and hotkeys kept at the moment.
+    fn picks(&self) -> [(usize, &'static str); 3] {
+        let s = &self.settings;
+        let favorites = s.favorite_filters.len() + s.favorite_looks.len() + s.favorite_backgrounds.len() + s.saved_looks.iter().filter(|l| l.favorite).count();
+        [(favorites, "favorite"), (s.recent_filters.len(), "recent filter"), (s.hotkeys.len(), "hotkey")]
+    }
+
+    pub(super) fn has_picks(&self) -> bool {
+        counted(&self.picks()).is_some()
+    }
+
+    fn forget_picks(&mut self) {
+        self.settings.favorite_looks.clear();
+        self.settings.favorite_backgrounds.clear();
+        self.settings.saved_looks.iter_mut().for_each(|l| l.favorite = false);
+        self.settings.favorite_filters.clear();
+        self.settings.recent_filters.clear();
+        self.settings.hotkeys.clear();
+        self.save_settings();
+        self.say("Favorites and recents cleared");
+    }
+
+    /// The open question, over the whole window. Cancel has the keyboard, and Esc or a click
+    /// outside cancels too.
+    pub(super) fn show_question(&mut self, ctx: &egui::Context) {
+        let Some(ask) = self.asking else { return };
+        let (title, yes, body) = match ask {
+            Ask::Clear => {
+                let lost = counted(&self.picks()).unwrap_or_else(|| "Nothing".to_string());
+                ("Clear favorites and recents?", "Clear", format!("{lost} will be forgotten. Saved looks are kept."))
+            }
+            Ask::Reset => {
+                let looks = [(self.settings.saved_looks.len(), "saved look")];
+                let lost = counted(&[&looks[..], &self.picks()[..]].concat()).map_or_else(String::new, |lost| format!("{lost} will be deleted. "));
+                ("Reset app state?", "Reset", format!("{lost}Preferences go back to their defaults. This cannot be undone."))
+            }
+        };
+        let mut answer = None;
+        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(16));
+        let modal = egui::Modal::new(egui::Id::unique("question")).frame(frame).show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.label(semibold(RichText::new(title).size(16.0).color(pal().text)));
+            ui.add_space(8.0);
+            ui.add(egui::Label::new(body).wrap());
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                let cancel = ui.button("Cancel");
+                let confirm = ui.button(RichText::new(yes).color(pal().bad));
+                focus_ring(ui, &cancel, 10.0);
+                focus_ring(ui, &confirm, 10.0);
+                // The safe answer has the keyboard until Tab moves it to the other one.
+                if !cancel.has_focus() && !confirm.has_focus() {
+                    cancel.request_focus();
+                }
+                if cancel.clicked() {
+                    answer = Some(false);
+                }
+                if confirm.clicked() {
+                    answer = Some(true);
+                }
+            });
+        });
+        if modal.should_close() {
+            answer.get_or_insert(false);
+        }
+        let Some(yes) = answer else { return };
+        self.asking = None;
+        match ask {
+            Ask::Clear if yes => self.forget_picks(),
+            Ask::Reset if yes => self.reset(),
+            Ask::Clear | Ask::Reset => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::counted;
+
+    #[test]
+    fn only_what_there_is_gets_counted() {
+        assert_eq!(counted(&[(3, "favorite"), (1, "recent filter"), (2, "hotkey")]).as_deref(), Some("3 favorites, 1 recent filter and 2 hotkeys"));
+        assert_eq!(counted(&[(0, "favorite"), (1, "recent filter"), (0, "hotkey")]).as_deref(), Some("1 recent filter"));
+        assert_eq!(counted(&[(0, "favorite")]), None);
+    }
+}

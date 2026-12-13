@@ -1,5 +1,6 @@
 //! The window: its state and what the buttons do. Drawing is in the modules below.
 
+mod ask;
 mod background_tab;
 mod brand;
 mod capture;
@@ -52,6 +53,8 @@ pub(crate) enum Action {
     Show(PathBuf),
     /// Put this command on the clipboard.
     Copy(&'static str),
+    /// Put these face settings back.
+    Wear(effects::Effects),
 }
 
 impl Toast {
@@ -76,6 +79,12 @@ pub struct App {
     /// Category chosen on the Filters tab ("recent" for those used lately); `None` shows all.
     category: Option<&'static str>,
     search_text: String,
+    /// The order "Recent" was opened with, while it is on screen.
+    recent_shown: Option<Vec<String>>,
+    /// What a tab lists has just changed: show it from the top.
+    to_top: bool,
+    /// The part of the Face tab on screen.
+    face_section: face_tab::FaceSection,
     /// Messages from worker threads.
     tx: Sender<Toast>,
     rx: Receiver<Toast>,
@@ -119,8 +128,8 @@ pub struct App {
     delete_asked: Option<usize>,
     /// When that was: the question goes away again after a few seconds.
     delete_asked_at: Instant,
-    /// "Reset app state" was clicked once.
-    reset_asked: bool,
+    /// The question on screen, if any.
+    asking: Option<ask::Ask>,
     /// Settings changed; they are written when the mouse button is up.
     unsaved: bool,
     // picture
@@ -158,6 +167,9 @@ impl App {
             tab: Tab::Filters,
             category: None,
             search_text: String::new(),
+            recent_shown: None,
+            to_top: false,
+            face_section: Default::default(),
             tx,
             rx,
             toast: None,
@@ -186,7 +198,7 @@ impl App {
             stand_in_at: None,
             delete_asked: None,
             delete_asked_at: Instant::now(),
-            reset_asked: false,
+            asking: None,
             unsaved: false,
             studio: effects::Studio::default(),
             effects_error: None,
@@ -232,11 +244,7 @@ impl App {
 
     /// Point at a file in the file manager.
     fn show_file(&mut self, file: &Path) {
-        let shown = if cfg!(target_os = "macos") {
-            std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().map(|_| ())
-        } else {
-            open::that(file.parent().unwrap_or(file))
-        };
+        let shown = if cfg!(target_os = "macos") { std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().map(|_| ()) } else { open::that(file.parent().unwrap_or(file)) };
         if let Err(e) = shown {
             self.say_error(format!("Can't show {}: {e}", file.display()));
         }
@@ -281,9 +289,10 @@ impl App {
     }
 
     fn set_hotkey(&mut self, id: &str, key: Option<u8>) {
-        self.settings.hotkeys.retain(|(l, k)| l != id && Some(*k) != key);
-        if let Some(k) = key {
-            self.settings.hotkeys.push((id.to_string(), k));
+        let from = moved_hotkey(&mut self.settings.hotkeys, id, key);
+        if let (Some(from), Some(k)) = (from, key) {
+            let name = self.filters.iter().find(|f| f.id == from).map_or(from.clone(), |f| f.name.clone());
+            self.say(format!("Cmd/Ctrl + {k} moved from {name}"));
         }
         self.save_settings();
     }
@@ -297,5 +306,29 @@ impl App {
         self.category = None;
         self.filter_idx = 0;
         self.say("App state was reset");
+    }
+}
+
+/// Give `id` the digit `key` (or none); returns the id of the filter the digit was taken from.
+fn moved_hotkey(hotkeys: &mut Vec<(String, u8)>, id: &str, key: Option<u8>) -> Option<String> {
+    let from = hotkeys.iter().find(|(l, k)| l != id && Some(*k) == key).map(|(l, _)| l.clone());
+    hotkeys.retain(|(l, k)| l != id && Some(*k) != key);
+    hotkeys.extend(key.map(|k| (id.to_string(), k)));
+    from
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moved_hotkey;
+
+    #[test]
+    fn taking_a_digit_from_another_filter_says_which() {
+        let mut keys = vec![("vhs".to_string(), 3), ("mono".to_string(), 1)];
+        assert_eq!(moved_hotkey(&mut keys, "sepia", Some(3)).as_deref(), Some("vhs"));
+        assert_eq!(keys, [("mono".to_string(), 1), ("sepia".to_string(), 3)]);
+        // Choosing the digit it already has, or none, takes nothing from anybody.
+        assert_eq!(moved_hotkey(&mut keys, "sepia", Some(3)), None);
+        assert_eq!(moved_hotkey(&mut keys, "sepia", None), None);
+        assert_eq!(keys, [("mono".to_string(), 1)]);
     }
 }

@@ -3,8 +3,8 @@
 //! The short form of a shader only needs `vec3 effect(vec2 uv)`; the rest is added here.
 //! Running a filter happens on the graphics card, see `gpu.rs`.
 
-use crate::icons;
 use crate::gpu::{Gpu, Params};
+use crate::icons;
 
 include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
 

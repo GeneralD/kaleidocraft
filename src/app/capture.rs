@@ -103,7 +103,7 @@ impl App {
         let newest = self.cam_shared.raw.lock().ok().and_then(|mut s| s.take());
         match newest {
             Some(raw) => self.process_frame(raw),
-            None if self.cam.is_none() && self.shot.is_none() => self.process_stand_in(),
+            None if !self.camera_on() => self.process_stand_in(),
             None => {}
         }
     }
@@ -145,6 +145,10 @@ impl App {
     /// preview and the photo slot.
     fn process_frame(&mut self, mut frame: camera::Frame) {
         self.apply_effects(&mut frame);
+        // Pictures that hold still are drawn once more when the camera's own picture arrives.
+        if self.card_source.is_none() && self.settings.reduce_motion {
+            self.thumbs.clear();
+        }
         if self.card_source.as_ref().is_none_or(|c| c.3.elapsed().as_millis() > 250) {
             self.card_source = Some(card_copy(&frame));
         }

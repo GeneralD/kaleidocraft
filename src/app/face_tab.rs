@@ -1,12 +1,12 @@
 //! The Face tab: favorites, ready-made looks, touch-up, make-up and the looks you saved.
 
-use super::App;
-use super::look_thumbs::PICTURE;
-use super::cards::{Card, Picked, card, gap};
+use super::cards::{Card, Picked, card, gap, grid, picture_area};
 use super::controls::named;
-use super::gallery::{chip, heading};
-use crate::effects::{Background, Effects};
+use super::gallery::{chip, empty_state, heading, list};
+use super::look_thumbs::PICTURE;
+use super::{Action, App, Toast};
 use crate::effects::looks::{SavedLook, TOUCH_UPS, face_name, free_name, ready_made};
+use crate::effects::{Background, Effects};
 use crate::icons;
 use crate::theme::pal;
 use eframe::egui::{self, RichText};
@@ -15,18 +15,37 @@ use std::time::{Duration, Instant};
 /// Width of the column of slider names.
 const SLIDER_NAME: f32 = 96.0;
 /// How long a clicked delete cross waits for the second click.
-const DELETE_QUESTION: Duration = Duration::from_secs(4);
+const DELETE_QUESTION: Duration = Duration::from_secs(3);
 
-/// A look card: the sample face wearing the look.
-fn worn(c: Card<'_>) -> Card<'_> {
-    Card { picture_size: Some(PICTURE), ..c }
+/// The parts of the Face tab, shown one at a time.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(super) enum FaceSection {
+    /// The ready-made looks and the favorites.
+    #[default]
+    Looks,
+    /// The sliders, and saving them.
+    Adjust,
+    /// The saved looks.
+    Mine,
+}
+
+const SECTIONS: [(FaceSection, &str); 3] = [(FaceSection::Looks, "Looks"), (FaceSection::Adjust, "Adjust"), (FaceSection::Mine, "My looks")];
+
+/// A look card `cell` points wide: the sample face wearing the look.
+fn worn(c: Card<'_>, cell: f32) -> Card<'_> {
+    Card { picture_size: Some(picture_area(cell, PICTURE)), ..c }
 }
 
 impl App {
-    /// Take over a face look, leaving the background as it is.
-    fn wear(&mut self, face: Effects) {
-        self.settings.effects = Effects { background: self.settings.effects.background.clone(), ..face };
+    /// Take over a face look, leaving the background as it is. Settings that no card can bring
+    /// back are offered again with Undo.
+    pub(super) fn wear(&mut self, face: Effects) {
+        let before = self.settings.effects.clone();
+        self.settings.effects = Effects { background: before.background.clone(), ..face };
         self.unsaved = true;
+        if lost(&before, &self.settings.effects, &self.settings.saved_looks) {
+            self.show(Toast::info("Your face settings were replaced").with(Action::Wear(before)));
+        }
     }
 
     fn toggle_favorite_look(&mut self, name: &str) {
@@ -41,7 +60,7 @@ impl App {
     }
 
     /// Cards for the ready-made looks in `names`.
-    fn ready_made_cards(&mut self, ui: &mut egui::Ui, favorites_only: bool) {
+    fn ready_made_cards(&mut self, ui: &mut egui::Ui, favorites_only: bool, cell: f32) {
         let now = self.settings.effects.clone();
         for (name, look) in ready_made(&now.background) {
             let liked = self.settings.favorite_looks.iter().any(|x| x == name);
@@ -49,7 +68,7 @@ impl App {
                 continue;
             }
             let face = self.look_thumbs.get(&look);
-            match card(ui, worn(Card { name, on: face_name(&now) == name, favorite: Some(liked), picture: Some(face.as_ref().ok_or("…")), ..Card::default() })) {
+            match card(ui, worn(Card { name, on: face_name(&now) == name, favorite: Some(liked), picture: Some(face.as_ref().ok_or("…")), ..Card::default() }, cell)) {
                 // A click on the look already worn takes it off again.
                 Some(Picked::Use) if face_name(&now) == name => self.wear(Effects::default()),
                 Some(Picked::Use) => self.wear(look),
@@ -60,7 +79,7 @@ impl App {
     }
 
     /// Cards for the saved looks, oldest first; each has a heart and a delete cross.
-    fn saved_cards(&mut self, ui: &mut egui::Ui, favorites_only: bool) {
+    fn saved_cards(&mut self, ui: &mut egui::Ui, favorites_only: bool, cell: f32) {
         if self.delete_asked.is_some() {
             if self.delete_asked_at.elapsed() > DELETE_QUESTION || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.delete_asked = None;
@@ -75,14 +94,17 @@ impl App {
                 continue;
             }
             let face = self.look_thumbs.get(&look.effects);
-            let c = worn(Card {
-                name: &look.name,
-                on: now.same_face(&look.effects),
-                favorite: Some(look.favorite),
-                picture: Some(face.as_ref().ok_or("…")),
-                delete: Some(self.delete_asked == Some(i)),
-                ..Card::default()
-            });
+            let c = worn(
+                Card {
+                    name: &look.name,
+                    on: now.same_face(&look.effects),
+                    favorite: Some(look.favorite),
+                    picture: Some(face.as_ref().ok_or("…")),
+                    delete: Some(self.delete_asked == Some(i)),
+                    ..Card::default()
+                },
+                cell,
+            );
             if let Some(picked) = card(ui, c) {
                 asked = Some((i, picked));
             }
@@ -107,24 +129,26 @@ impl App {
         }
         let favorites = self.settings.favorite_looks.len() + self.settings.saved_looks.iter().filter(|l| l.favorite).count();
         heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites));
+        let cell = grid(ui).1;
         ui.horizontal_wrapped(|ui| {
             gap(ui);
-            self.ready_made_cards(ui, true);
-            self.saved_cards(ui, true);
+            self.ready_made_cards(ui, true, cell);
+            self.saved_cards(ui, true, cell);
         });
         ui.add_space(12.0);
     }
 
     fn all_looks(&mut self, ui: &mut egui::Ui) {
         heading(ui, None, "LOOKS", Some(ready_made(&Background::Keep).count()));
+        let cell = grid(ui).1;
         ui.horizontal_wrapped(|ui| {
             gap(ui);
             let off = !self.settings.effects.touches_face();
             let bare = self.look_thumbs.get(&Effects::default());
-            if card(ui, worn(Card { name: "None", on: off, picture: Some(bare.as_ref().ok_or("…")), ..Card::default() })).is_some() {
+            if card(ui, worn(Card { name: "None", on: off, picture: Some(bare.as_ref().ok_or("…")), ..Card::default() }, cell)).is_some() {
                 self.wear(Effects::default());
             }
-            self.ready_made_cards(ui, false);
+            self.ready_made_cards(ui, false, cell);
         });
     }
 
@@ -140,9 +164,9 @@ impl App {
         self.unsaved = true;
     }
 
-    fn my_looks(&mut self, ui: &mut egui::Ui) {
-        let saved = self.settings.saved_looks.len();
-        heading(ui, Some(icons::regular(icons::FLOPPY_DISK)), "MY LOOKS", (saved > 0).then_some(saved));
+    /// Keep the sliders as they are now, under a name.
+    fn save_row(&mut self, ui: &mut egui::Ui) {
+        heading(ui, Some(icons::regular(icons::FLOPPY_DISK)), "SAVE AS A LOOK", None);
         ui.horizontal(|ui| {
             let name = egui::TextEdit::singleline(&mut self.look_name).hint_text("Name (optional)").desired_width(200.0);
             let entered = crate::theme::field(ui, |ui| ui.add(name)).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -152,27 +176,40 @@ impl App {
                 self.save_look();
             }
         });
-        if self.settings.saved_looks.is_empty() {
-            ui.label(RichText::new("Set the sliders as you like and save; your looks are added here.").size(12.0).color(pal().muted));
+    }
+
+    fn my_looks(&mut self, ui: &mut egui::Ui) {
+        let saved = self.settings.saved_looks.len();
+        if saved == 0 {
+            if empty_state(ui, icons::FLOPPY_DISK, "No saved looks yet. Set the sliders as you like and save them.", "Open Adjust") {
+                self.face_section = FaceSection::Adjust;
+                self.to_top = true;
+            }
+            return;
         }
+        heading(ui, Some(icons::regular(icons::FLOPPY_DISK)), "MY LOOKS", Some(saved));
+        let cell = grid(ui).1;
         ui.horizontal_wrapped(|ui| {
             gap(ui);
-            self.saved_cards(ui, false);
+            self.saved_cards(ui, false, cell);
         });
     }
 
     fn touch_up(&mut self, ui: &mut egui::Ui) {
         heading(ui, None, "TOUCH-UP", None);
+        let mut picked = None;
         ui.horizontal(|ui| {
-            let fx = &mut self.settings.effects;
+            let fx = &self.settings.effects;
             for (label, [smooth, under_eye, bright_eyes]) in TOUCH_UPS {
                 let on = fx.smooth == smooth && fx.under_eye == under_eye && fx.bright_eyes == bright_eyes;
                 if chip(ui, None, label, on, 12.0) {
-                    (fx.smooth, fx.under_eye, fx.bright_eyes) = (smooth, under_eye, bright_eyes);
-                    self.unsaved = true;
+                    picked = Some(Effects { smooth, under_eye, bright_eyes, ..fx.clone() });
                 }
             }
         });
+        if let Some(face) = picked {
+            self.wear(face);
+        }
         let fx = &mut self.settings.effects;
         let rows = [("Smooth skin", &mut fx.smooth), ("Brighten", &mut fx.brighten), ("Dark circles", &mut fx.under_eye), ("Bright eyes", &mut fx.bright_eyes)];
         for (label, value) in rows {
@@ -206,18 +243,32 @@ impl App {
     }
 
     pub(super) fn face_tab(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().id_salt("face").auto_shrink([false, false]).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            for (section, label) in SECTIONS {
+                if chip(ui, None, label, self.face_section == section, 12.0) {
+                    self.face_section = section;
+                    self.to_top = true;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        list("face", &mut self.to_top).show(ui, |ui| {
             self.effects_status(ui);
-            ui.add_space(8.0);
-            self.favorite_looks(ui);
-            self.all_looks(ui);
-            ui.add_space(12.0);
-            ui.spacing_mut().slider_width = 220.0;
-            self.touch_up(ui);
-            ui.add_space(12.0);
-            self.make_up(ui);
-            ui.add_space(12.0);
-            self.my_looks(ui);
+            match self.face_section {
+                FaceSection::Looks => {
+                    self.favorite_looks(ui);
+                    self.all_looks(ui);
+                }
+                FaceSection::Adjust => {
+                    ui.spacing_mut().slider_width = 220.0;
+                    self.touch_up(ui);
+                    ui.add_space(12.0);
+                    self.make_up(ui);
+                    ui.add_space(12.0);
+                    self.save_row(ui);
+                }
+                FaceSection::Mine => self.my_looks(ui),
+            }
             ui.add_space(12.0);
         });
     }
@@ -226,7 +277,7 @@ impl App {
     pub(super) fn effects_status(&self, ui: &mut egui::Ui) {
         let (text, is_error) = match &self.effects_error {
             Some(e) => (e.clone(), true),
-            None => status_text(&self.settings.effects, self.studio.status(), self.cam.is_some() || self.shot.is_some()),
+            None => status_text(&self.settings.effects, self.studio.status(), self.camera_on()),
         };
         // Nothing to say while a face is found: no line at all.
         if text.is_empty() {
@@ -234,6 +285,11 @@ impl App {
         }
         ui.label(RichText::new(text).size(12.0).color(if is_error { pal().bad } else { pal().muted }));
     }
+}
+
+/// Whether going from `before` to `after` throws away face settings that no card brings back.
+fn lost(before: &Effects, after: &Effects, saved: &[SavedLook]) -> bool {
+    before.touches_face() && !before.same_face(after) && face_name(before) == "Custom" && !saved.iter().any(|look| before.same_face(&look.effects))
 }
 
 /// What a click on saved look `i` does to the list; returns the look to put on.
@@ -295,6 +351,19 @@ mod tests {
         assert_eq!(looks.len(), 2);
         picked_saved(&mut looks, &mut asked, 0, Picked::Delete);
         assert_eq!((looks.len(), looks[0].name.as_str(), asked), (1, "b", None));
+    }
+
+    #[test]
+    fn only_hand_made_settings_are_offered_again() {
+        let ready = ready_made(&Background::Keep).next().map(|(_, f)| f).unwrap_or_default();
+        let hand = Effects { liner: 0.77, ..ready.clone() };
+        assert!(lost(&hand, &ready, &[]));
+        assert!(lost(&hand, &Effects::default(), &[]));
+        // A ready-made look or a saved one is a click away, and nothing changed loses nothing.
+        assert!(!lost(&ready, &Effects::default(), &[]));
+        assert!(!lost(&hand, &ready, &[SavedLook { name: "mine".into(), effects: hand.clone(), favorite: false }]));
+        assert!(!lost(&hand, &hand, &[]));
+        assert!(!lost(&Effects::default(), &ready, &[]));
     }
 
     #[test]

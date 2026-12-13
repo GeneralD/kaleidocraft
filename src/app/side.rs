@@ -66,6 +66,7 @@ impl App {
         }
         if let Some(since) = self.flash_at.map(|at| at.elapsed())
             && since < FLASH
+            && !self.settings.reduce_motion
         {
             let fading = 1.0 - since.as_secs_f32() / FLASH.as_secs_f32();
             ui.painter().rect_filled(rect, PREVIEW_CORNER, Color32::from_white_alpha((220.0 * fading) as u8));
@@ -162,8 +163,7 @@ impl App {
             self.unsaved = true;
         }
         if self.layer_row(ui, icons::SMILEY, "Face", &self.face_label(&fx), fx.touches_face(), Tab::Face) {
-            self.settings.effects = Effects { background: self.settings.effects.background.clone(), ..Effects::default() };
-            self.unsaved = true;
+            self.wear(Effects::default());
         }
     }
 
@@ -203,20 +203,17 @@ impl App {
                 let (fill, ink) = if ready { (pal().accent, pal().on_accent) } else { (pal().card, pal().muted) };
                 let camera = icons::regular(icons::CAMERA).size(18.0).color(ink);
                 let photo = egui::Button::new((camera, theme::semibold(RichText::new("Photo").size(14.0).color(ink)))).min_size(Vec2::new(half, 38.0));
-                if named(filled(ui, fill, pal().line, 19.0, photo), "Photo").on_hover_text("Take photo").on_disabled_hover_text("Start the camera first").clicked() {
+                if named(filled(ui, fill, pal().line, 19.0, photo), "Photo").on_hover_text("Take photo (Cmd/Ctrl + Return)").on_disabled_hover_text("Start the camera first").clicked() {
                     self.take_photo();
                 }
             });
             let recording = self.recorder.is_some();
             ui.add_enabled_ui(ready || recording, |ui| {
-                let (icon, label, fill, ink) = if recording {
-                    (icons::filled(icons::STOP), "Stop", RECORDING, Color32::WHITE)
-                } else {
-                    (icons::regular(icons::VIDEO_CAMERA), "Video", pal().card, pal().text)
-                };
+                let (icon, label, fill, ink) =
+                    if recording { (icons::filled(icons::STOP), "Stop", RECORDING, Color32::WHITE) } else { (icons::regular(icons::VIDEO_CAMERA), "Video", pal().card, pal().text) };
                 let video = egui::Button::new((icon.size(18.0).color(ink), RichText::new(label).size(14.0).color(ink))).min_size(Vec2::new(half, 38.0));
                 let response = named(filled(ui, fill, pal().line, 19.0, video), label);
-                if response.on_hover_text("Record to an .mp4 (needs ffmpeg, no sound)").on_disabled_hover_text("Start the camera first").clicked() {
+                if response.on_hover_text("Record to an .mp4 (needs ffmpeg, no sound) — Cmd/Ctrl + R").on_disabled_hover_text("Start the camera first").clicked() {
                     self.toggle_recording();
                 }
             });

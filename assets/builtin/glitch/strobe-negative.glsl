@@ -1,4 +1,4 @@
-// Negative Flicker - Short flashes of negative
+// Negative Flicker - Flashing: short bursts of negative
 vec3 effect(vec2 uv) {
     float row = floor(uv.y * 12.0);
     float on = step(0.78, hash(vec2(row, floor(time * 7.0))));

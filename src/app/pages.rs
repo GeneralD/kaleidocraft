@@ -1,14 +1,18 @@
 //! The welcome page and the preferences.
 
+use super::ask::Ask;
 use super::brand::wordmark;
 use super::controls::{filled, icon_button, named};
 use super::gallery::heading;
 use super::{App, Page};
-use crate::icons;
-use crate::theme::{semibold, self, display, pal};
 use crate::camera;
+use crate::icons;
+use crate::theme::{self, display, pal, semibold};
 use eframe::egui::{self, RichText, Vec2};
 use std::path::PathBuf;
+
+/// The widest the Preferences get, so that a line never runs across a large window.
+const PREFERENCES_WIDTH: f32 = 560.0;
 
 pub(super) fn photo_dir() -> PathBuf {
     dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("KaleidoCraft Photo")
@@ -45,11 +49,20 @@ impl App {
     }
 
     pub(super) fn settings_page(&mut self, ui: &mut egui::Ui) {
+        let column = Vec2::new(ui.available_width().min(PREFERENCES_WIDTH), ui.available_height());
+        ui.vertical_centered(|ui| {
+            ui.allocate_ui_with_layout(column, egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_min_width(column.x);
+                self.preferences(ui);
+            });
+        });
+    }
+
+    fn preferences(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            // Esc goes back too, unless it is closing an open list.
-            let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx());
+            // Esc goes back too, unless it is closing an open list or answering a question.
+            let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx()) && self.asking.is_none();
             if icon_button(ui, icons::regular(icons::ARROW_LEFT), "Back").clicked() || escaped {
-                self.reset_asked = false;
                 self.page = Page::Main;
             }
             ui.label(RichText::new("PREFERENCES").font(egui::FontId::new(20.0, display())).color(pal().text));
@@ -66,6 +79,11 @@ impl App {
                     }
                 }
             });
+            if theme::field(ui, |ui| ui.checkbox(&mut self.settings.reduce_motion, "Reduce motion: card pictures hold still and a photo does not flash")).changed() {
+                self.save_settings();
+                // Drawn again, from whatever the camera shows now.
+                self.thumbs.clear();
+            }
             ui.add_space(16.0);
             self.camera_settings(ui);
             ui.add_space(16.0);
@@ -134,23 +152,12 @@ impl App {
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Clear favorites and recents").on_hover_text("Your saved looks are kept").clicked() {
-                self.settings.favorite_looks.clear();
-                self.settings.favorite_backgrounds.clear();
-                self.settings.saved_looks.iter_mut().for_each(|l| l.favorite = false);
-                self.settings.favorite_filters.clear();
-                self.settings.recent_filters.clear();
-                self.settings.hotkeys.clear();
-                self.save_settings();
-                self.say("Favorites and recents cleared");
+            let clear = ui.add_enabled(self.has_picks(), egui::Button::new("Clear favorites and recents…"));
+            if clear.on_hover_text("Your saved looks are kept").on_disabled_hover_text("There is nothing to clear").clicked() {
+                self.asking = Some(Ask::Clear);
             }
-            let label = if self.reset_asked { RichText::new("Really reset? Saved looks are deleted").color(pal().bad) } else { RichText::new("Reset app state") };
-            if ui.button(label).on_hover_text("Forget saved looks, favorites, recents and preferences").clicked() {
-                // A second click confirms, because saved looks cannot be brought back.
-                if std::mem::replace(&mut self.reset_asked, true) {
-                    self.reset_asked = false;
-                    self.reset();
-                }
+            if ui.button("Reset app state…").on_hover_text("Forget saved looks, favorites, recents and preferences").clicked() {
+                self.asking = Some(Ask::Reset);
             }
         });
     }

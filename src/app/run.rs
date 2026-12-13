@@ -1,14 +1,24 @@
 //! One turn of the window: camera work, then drawing.
 
 use super::controls::{focus_ring, icon_button};
-use super::gallery::window_drag;
+use super::gallery::{search_id, window_drag};
 use super::{Action, App, Page, Tab};
 use crate::gpu;
+use crate::icons;
 use crate::menu_bar;
 use crate::theme::{self, pal};
 use eframe::egui::{self, RichText, Stroke};
-use crate::icons;
 use std::time::Duration;
+
+/// True when Cmd/Ctrl + `key` went down in this frame; a held key does not count again. The press
+/// is taken, so that no widget acts on it too.
+fn pressed_with_command(ctx: &egui::Context, key: egui::Key) -> bool {
+    ctx.input_mut(|i| {
+        let fresh = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, modifiers, .. } if *k == key && modifiers.command));
+        i.consume_key(egui::Modifiers::COMMAND, key);
+        fresh
+    })
+}
 
 /// Width of the right-hand panel: wider on a wider window, so the preview grows with it.
 fn side_width(window: f32) -> f32 {
@@ -77,6 +87,16 @@ impl App {
 
     fn hotkeys(&mut self, ctx: &egui::Context) {
         use egui::Key::*;
+        if pressed_with_command(ctx, F) {
+            ctx.memory_mut(|m| m.request_focus(search_id()));
+        }
+        let ready = self.full.is_some() && self.camera_on();
+        if pressed_with_command(ctx, Enter) && ready {
+            self.take_photo();
+        }
+        if pressed_with_command(ctx, R) && (ready || self.recorder.is_some()) {
+            self.toggle_recording();
+        }
         for (digit, key) in (1u8..).zip([Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9]) {
             if !ctx.input(|i| i.modifiers.command && i.key_pressed(key)) {
                 continue;
@@ -127,6 +147,7 @@ impl App {
             return;
         }
         let (text, action, sticky) = (toast.text.clone(), toast.action.clone(), toast.sticky);
+        let has_button = action.is_some() || sticky;
         // Over the gallery, so it never hides the buttons that take a picture.
         let window = ctx.content_rect().width();
         let side = if self.page == Page::Main { side_width(window) } else { 0.0 };
@@ -141,12 +162,17 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.set_max_width(room);
+                        // Level with the words on the buttons beside it.
+                        if has_button {
+                            ui.add_space((ui.spacing().interact_size.y - ui.text_style_height(&egui::TextStyle::Body)).max(0.0) / 2.0);
+                        }
                         ui.add(egui::Label::new(RichText::new(text).color(pal().text)).wrap());
                     });
                     if let Some(action) = action {
                         let label = match action {
                             Action::Show(_) => "Show in Finder",
                             Action::Copy(_) => "Copy install command",
+                            Action::Wear(_) => "Undo",
                         };
                         let button = ui.button(RichText::new(label).color(pal().accent));
                         focus_ring(ui, &button, 10.0);
@@ -165,6 +191,11 @@ impl App {
             Some(Action::Copy(command)) => {
                 ctx.copy_text(command.to_string());
                 self.say(format!("Copied: {command}"));
+            }
+            Some(Action::Wear(face)) => {
+                // Cleared first: putting settings back may offer an Undo of its own.
+                self.toast = None;
+                self.wear(face);
             }
             None => {}
         }
@@ -202,6 +233,9 @@ impl eframe::App for App {
         } else {
             self.startup(&ctx);
         }
+        if self.page != Page::Main || self.tab != Tab::Filters {
+            self.recent_shown = None;
+        }
         if self.page == Page::Main {
             self.hotkeys(&ctx);
         } else if cfg!(target_os = "macos") {
@@ -222,6 +256,28 @@ impl eframe::App for App {
         }
         self.draw_thumbs(&ctx);
         self.draw_look_thumbs(&ctx);
+        self.show_question(&ctx);
         self.show_toast(&ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_shortcut_counts_once() {
+        let ctx = egui::Context::default();
+        let down = egui::Event::Key { key: egui::Key::R, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        // The second frame is the key repeating: egui marks it so itself.
+        let counted: Vec<bool> = (0..2)
+            .map(|_| {
+                let mut pressed = false;
+                let input = egui::RawInput { events: vec![down.clone()], ..Default::default() };
+                ctx.run_ui(input, |ui| pressed = pressed_with_command(ui.ctx(), egui::Key::R)).textures_delta.clear();
+                pressed
+            })
+            .collect();
+        assert_eq!(counted, [true, false]);
     }
 }

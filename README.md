@@ -11,8 +11,10 @@ it, or send the picture to video-call apps through OBS Virtual Camera.
 ## Features
 
 - **113 GPU filters** in six categories (Color, Film, Glitch, Art, Warp, Mood),
-  previewed live on each card. Search by name, mark favorites, and give a favorite
-  a <kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>9</kbd> shortcut.
+  previewed live on each card. Search by name (<kbd>⌘</kbd> + <kbd>F</kbd>), mark
+  favorites, and give a favorite a <kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>9</kbd>
+  shortcut. <kbd>⌘</kbd> + <kbd>Return</kbd> takes a photo and <kbd>⌘</kbd> +
+  <kbd>R</kbd> starts and stops a recording.
 - **Background**: keep the room, blur it, or replace it with one of 24 built-in
   scenes (nature, city, room, fantasy) or a picture of your own.
 - **Face**: touch-ups (smooth skin, brighten, dark circles, bright eyes) and

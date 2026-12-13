@@ -22,10 +22,10 @@ impl App {
         wanted.sort_unstable();
         wanted.dedup();
         let missing: Vec<usize> = wanted.iter().copied().filter(|i| !self.thumbs.contains_key(i)).collect();
-        // Without a camera the sample picture never changes, so nothing needs redrawing.
+        // Without a camera the sample picture never changes, and under Reduce motion the pictures hold still.
         let mut stale: Vec<(Instant, usize)> = wanted
             .iter()
-            .filter(|_| self.cam.is_some())
+            .filter(|_| self.cam.is_some() && !self.settings.reduce_motion)
             .filter_map(|i| self.thumbs.get(i).map(|(_, at)| (*at, *i)))
             .filter(|(at, _)| at.elapsed().as_millis() > REDRAW_AFTER_MS)
             .collect();

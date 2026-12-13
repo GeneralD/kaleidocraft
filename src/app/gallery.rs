@@ -1,9 +1,9 @@
 //! The app bar, the tabs and the filter cards.
 
-use super::thumbs::{REDRAW_AFTER_MS, Thumb};
-use super::cards::{BAD_ON_PAPER, CORNER, FAINT, INK, cover, fitted, gap, heart_button, paper, tick, written};
 use super::brand::{LOGO_SIZE, wordmark};
+use super::cards::{BAD_ON_PAPER, CORNER, FAINT, INK, cover, fitted, gap, grid, heart_button, low_window, name_on_card, paper, tick, written};
 use super::controls::{filled, focus_ring, icon_button};
+use super::thumbs::{REDRAW_AFTER_MS, Thumb};
 use super::{App, Page, Tab};
 use crate::filters;
 use crate::icons;
@@ -30,6 +30,11 @@ pub(super) fn window_drag(ui: &egui::Ui, rect: egui::Rect, name: &str) {
     }
 }
 
+/// The search field, so that Cmd/Ctrl + F can put the keyboard in it.
+pub(super) fn search_id() -> egui::Id {
+    egui::Id::unique("search")
+}
+
 /// Cards sit this far apart.
 pub(super) const CARD_GAP: f32 = 16.0;
 
@@ -37,6 +42,8 @@ pub(super) const CARD_GAP: f32 = 16.0;
 pub(super) fn heading(ui: &mut egui::Ui, icon: Option<RichText>, title: &str, count: Option<usize>) {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
+        // Its own spacing: a card grid above leaves the wider gap of the cards behind.
+        ui.spacing_mut().item_spacing.x = 8.0;
         if let Some(icon) = icon {
             ui.label(icon.size(16.0).color(pal().accent));
         }
@@ -48,6 +55,27 @@ pub(super) fn heading(ui: &mut egui::Ui, icon: Option<RichText>, title: &str, co
         ui.painter().hline(rest.x_range(), rest.center().y, egui::Stroke::new(1.0, pal().line));
     });
     ui.add_space(4.0);
+}
+
+/// A tab's scrolling list; `to_top` is taken when what it lists has just changed.
+pub(super) fn list(salt: &'static str, to_top: &mut bool) -> egui::ScrollArea {
+    let area = egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]);
+    if std::mem::take(to_top) { area.vertical_scroll_offset(0.0) } else { area }
+}
+
+/// Nothing to list: an icon, what is missing, and the button that helps. True when it was clicked.
+pub(super) fn empty_state(ui: &mut egui::Ui, icon: &str, message: &str, action: &str) -> bool {
+    ui.vertical_centered(|ui| {
+        ui.add_space(48.0);
+        ui.label(icons::regular(icon).size(32.0).color(pal().muted));
+        ui.add_space(8.0);
+        ui.label(RichText::new(message).size(14.0).color(pal().muted));
+        ui.add_space(12.0);
+        let button = ui.button(action);
+        focus_ring(ui, &button, 10.0);
+        button.clicked()
+    })
+    .inner
 }
 
 /// A rounded on/off button, used for tabs, categories and backgrounds.
@@ -75,14 +103,23 @@ fn matches(f: &filters::Filter, query: &str) -> bool {
 impl App {
     pub(super) fn top_bar(&mut self, ui: &mut egui::Ui) {
         window_drag(ui, ui.max_rect(), "drag_top");
+        // A full-screen window has no buttons in its corner.
+        let fullscreen = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
         ui.horizontal_centered(|ui| {
-            ui.add_space(12.0 + WINDOW_BUTTONS_PAD);
+            ui.add_space(12.0 + if fullscreen { 0.0 } else { WINDOW_BUTTONS_PAD });
             ui.add(egui::Image::new(&self.logo).fit_to_exact_size(Vec2::splat(LOGO_SIZE)));
             ui.label(wordmark(20.0));
             ui.add_space(16.0);
-            let search = egui::TextEdit::singleline(&mut self.search_text).hint_text(icons::regular(icons::MAGNIFYING_GLASS)).desired_width(260.0).margin(egui::Margin::symmetric(10, 6));
-            if theme::field(ui, |ui| ui.add(search)).changed() {
+            // One piece of text: two would be spread to the two ends of the field.
+            let hint = icons::titled(ui, icons::regular(icons::MAGNIFYING_GLASS).color(pal().muted), RichText::new("Search filters").color(pal().muted));
+            let search = egui::TextEdit::singleline(&mut self.search_text).id(search_id()).hint_text(hint).desired_width(260.0).margin(egui::Margin::symmetric(10, 6));
+            if theme::field(ui, |ui| ui.add(search)).on_hover_text("Cmd/Ctrl + F").changed() {
                 self.tab = Tab::Filters;
+                self.to_top = true;
+            }
+            if !self.search_text.is_empty() && icon_button(ui, icons::regular(icons::X), "Clear search").clicked() {
+                self.search_text.clear();
+                self.to_top = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
@@ -119,7 +156,8 @@ impl App {
         let shown = |i: &usize| matches(&self.filters[*i], &query);
         let in_category = |i: &usize| self.category.is_none_or(|c| self.filters[*i].category == c);
         if self.category == Some("recent") {
-            return (self.by_ids(&self.settings.recent_filters).into_iter().filter(shown).collect(), vec![]);
+            let ids = self.recent_shown.as_ref().unwrap_or(&self.settings.recent_filters);
+            return (self.by_ids(ids).into_iter().filter(shown).collect(), vec![]);
         }
         let all = (0..self.filters.len()).filter(in_category).filter(shown).collect();
         let favorites = self.by_ids(&self.settings.favorite_filters).into_iter().filter(in_category).filter(shown).collect();
@@ -127,25 +165,34 @@ impl App {
     }
 
     fn category_row(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
         ui.horizontal_wrapped(|ui| {
             if chip(ui, None, "All", self.category.is_none(), 12.0) {
-                self.category = None;
+                chosen = Some(None);
             }
             if chip(ui, Some(icons::CLOCK_COUNTER_CLOCKWISE), "Recent", self.category == Some("recent"), 12.0) {
-                self.category = Some("recent");
+                chosen = Some(Some("recent"));
             }
             for (key, icon, label) in filters::CATEGORIES {
                 if chip(ui, Some(icon), label, self.category == Some(key), 12.0) {
-                    self.category = Some(key);
+                    chosen = Some(Some(key));
                 }
             }
         });
+        if let Some(category) = chosen {
+            self.show_category(category);
+        }
+    }
+
+    /// List the filters of `category` (all with `None`), from the top.
+    fn show_category(&mut self, category: Option<&'static str>) {
+        self.category = category;
+        self.recent_shown = None;
+        self.to_top = true;
     }
 
     fn filter_grid(&mut self, ui: &mut egui::Ui, listed: &[usize]) {
-        let avail = ui.available_width();
-        let cols = ((avail / 170.0).floor() as usize).max(1);
-        let size = ((avail - (cols as f32 - 1.0) * CARD_GAP) / cols as f32 - 2.0).clamp(110.0, 220.0);
+        let (cols, size) = grid(ui);
         gap(ui);
         for row in listed.chunks(cols) {
             ui.horizontal(|ui| {
@@ -174,28 +221,41 @@ impl App {
             ui.label(RichText::new(format!("Filters are off: {e}")).size(12.0).color(pal().bad));
         }
         ui.add_space(8.0);
+        // Recent keeps the order it was opened with, or a second click would land on another filter.
+        if self.category == Some("recent") && self.recent_shown.is_none() {
+            self.recent_shown = Some(self.settings.recent_filters.clone());
+        }
         let (listed, favorites) = self.listed();
         if listed.is_empty() {
-            let message = match self.category {
-                _ if !self.search_text.trim().is_empty() => "No filter matches the search.",
-                Some("recent") => "Filters you pick will show up here.",
-                _ => "Nothing here.",
+            let searching = !self.search_text.trim().is_empty();
+            let (icon, message) = match self.category {
+                _ if searching => (icons::MAGNIFYING_GLASS, "No filter matches the search."),
+                Some("recent") => (icons::CLOCK_COUNTER_CLOCKWISE, "Filters you pick will show up here."),
+                _ => (icons::SLIDERS_HORIZONTAL, "Nothing here."),
             };
-            ui.add_space(24.0);
-            ui.label(RichText::new(message).color(pal().muted));
+            if empty_state(ui, icon, message, "Show all filters") {
+                self.search_text.clear();
+                self.show_category(None);
+            }
             return;
         }
-        egui::ScrollArea::vertical().id_salt("filters").auto_shrink([false, false]).show(ui, |ui| {
+        // Where favorites will go, until there is one; not on a low window, where it costs a row.
+        let invite = self.category.is_none() && self.search_text.trim().is_empty() && !low_window(ui.ctx());
+        list("filters", &mut self.to_top).show(ui, |ui| {
             if !favorites.is_empty() {
                 heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites.len()));
                 self.filter_grid(ui, &favorites);
+                ui.add_space(8.0);
+            } else if invite {
+                heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", None);
+                ui.label(RichText::new("Click the heart on a card to keep it here.").size(12.0).color(pal().muted));
                 ui.add_space(8.0);
             }
             // "None" is the way to switch filters off, not one of them.
             heading(ui, None, &self.section_title(), Some(listed.iter().filter(|i| **i != 0).count()));
             self.filter_grid(ui, &listed);
         });
-        if self.cam.is_some() {
+        if self.cam.is_some() && !self.settings.reduce_motion {
             ui.ctx().request_repaint_after(Duration::from_millis(REDRAW_AFTER_MS as u64));
         }
     }
@@ -231,9 +291,9 @@ impl App {
                 ui.painter().rect_filled(img_rect, CORNER, p.preview_bg);
             }
         }
-        let width = size - 28.0;
-        let name = fitted(ui, &f.name, &written(17.0), width);
-        ui.painter().text(rect.left_top() + Vec2::new(14.0, pic_h + 8.0), egui::Align2::LEFT_TOP, name, written(17.0), INK);
+        let width = size - 24.0;
+        let (name, font) = name_on_card(ui, &f.name, width);
+        ui.painter().text(rect.left_top() + Vec2::new(14.0, pic_h + 8.0), egui::Align2::LEFT_TOP, name, font, INK);
         if selected {
             tick(ui, rect);
         }

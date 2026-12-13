@@ -16,6 +16,14 @@ pub(super) const FAINT: Color32 = Color32::from_rgb(0x6E, 0x68, 0x60);
 /// The error colour on paper (the theme's own is too light there).
 pub(super) const BAD_ON_PAPER: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
 
+/// Cards are at least this wide, and narrower on a low window, so that a second row shows.
+const CELL: f32 = 154.0;
+const CELL_LOW: f32 = 125.0;
+const CELL_MOST: f32 = 220.0;
+const LOW_WINDOW: f32 = 640.0;
+/// The proportions of a scene's picture.
+pub(super) const SCENE_SHAPE: [f32; 2] = [138.0, 76.0];
+
 /// Corner of a sheet of paper and of the photo on it.
 pub(super) const CORNER: f32 = 4.0;
 
@@ -38,6 +46,32 @@ pub(super) struct Card<'a> {
     pub picture_size: Option<[f32; 2]>,
     /// `Some(true)` once delete was clicked and waits for a second click.
     pub delete: Option<bool>,
+}
+
+/// Whether the window is too low for cards of the usual size.
+pub(super) fn low_window(ctx: &egui::Context) -> bool {
+    ctx.content_rect().height() < LOW_WINDOW
+}
+
+/// How many cards go side by side in `width` points when each is `least` or wider, and how wide
+/// each is then.
+fn cells(width: f32, least: f32) -> (usize, f32) {
+    let columns = ((width + CARD_GAP) / (least + CARD_GAP)).floor().max(1.0);
+    // Two points to spare, so that rounding never pushes the last card to the next row.
+    let each = ((width - (columns - 1.0) * CARD_GAP) / columns - 2.0).floor().min(CELL_MOST);
+    (columns as usize, each)
+}
+
+/// The cards of every tab, sized alike: the columns and card width for the room left in `ui`.
+/// Ask before starting a wrapped row, which hands its width out card by card.
+pub(super) fn grid(ui: &egui::Ui) -> (usize, f32) {
+    cells(ui.available_width(), if low_window(ui.ctx()) { CELL_LOW } else { CELL })
+}
+
+/// The picture area of a card `cell` points wide, in the proportions of `shape`.
+pub(super) fn picture_area(cell: f32, shape: [f32; 2]) -> [f32; 2] {
+    let wide = cell - 14.0;
+    [wide, (wide * shape[1] / shape[0]).round()]
 }
 
 fn corner_text(ui: &egui::Ui, area: egui::Rect, text: &str, font: FontId, colour: Color32) {
@@ -65,7 +99,7 @@ pub(super) fn written(size: f32) -> FontId {
 }
 
 /// The name and the size it is written at: as large as fits, cut with "…" at the smallest.
-fn name_on_card(ui: &egui::Ui, name: &str, width: f32) -> (String, FontId) {
+pub(super) fn name_on_card(ui: &egui::Ui, name: &str, width: f32) -> (String, FontId) {
     let fits = |font: &FontId| ui.painter().layout_no_wrap(name.to_string(), font.clone(), INK).size().x <= width;
     match [17.0, 15.0, 14.0].map(written).into_iter().find(fits) {
         Some(font) => (name.to_string(), font),
@@ -141,7 +175,7 @@ pub(super) fn tick(ui: &egui::Ui, rect: egui::Rect) {
 }
 
 pub(super) fn card(ui: &mut egui::Ui, c: Card) -> Option<Picked> {
-    let shown = c.picture_size.map_or(Vec2::new(138.0, 76.0), Vec2::from);
+    let shown = Vec2::from(c.picture_size.unwrap_or(SCENE_SHAPE));
     // Instant-photo margins: a thin white border, and a wide strip at the bottom for the name.
     let size = if c.picture.is_some() { shown + Vec2::new(14.0, 47.0) } else { Vec2::new(122.0, 54.0) };
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -243,6 +277,18 @@ mod tests {
             output.textures_delta.clear();
         }
         answer
+    }
+
+    #[test]
+    fn cards_fill_the_row_and_shrink_before_leaving_it_empty() {
+        for (width, least) in [(694.0, CELL), (428.0, CELL_LOW), (900.0, CELL)] {
+            let (columns, each) = cells(width, least);
+            let used = columns as f32 * each + (columns as f32 - 1.0) * CARD_GAP;
+            assert!(used <= width && width - used < 3.0 * columns as f32, "{width}: {columns} x {each}");
+        }
+        assert_eq!(cells(428.0, CELL_LOW).0, 3);
+        assert_eq!(cells(428.0, CELL).0, 2);
+        assert_eq!(cells(300.0, CELL), (1, CELL_MOST));
     }
 
     #[test]
