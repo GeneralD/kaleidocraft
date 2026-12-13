@@ -9,7 +9,9 @@ pub(super) const HEART: Color32 = Color32::from_rgb(0xFF, 0x4D, 0x7D);
 pub(super) const PAPER: Color32 = Color32::from_rgb(0xFB, 0xF9, 0xF3);
 const PAPER_HOVER: Color32 = Color32::from_rgb(0xF1, 0xEE, 0xE6);
 pub(super) const INK: Color32 = Color32::from_rgb(0x2E, 0x2A, 0x27);
-pub(super) const FAINT: Color32 = Color32::from_rgb(0x8A, 0x84, 0x7C);
+pub(super) const FAINT: Color32 = Color32::from_rgb(0x6E, 0x68, 0x60);
+/// The error colour on paper (the theme's own is too light there).
+pub(super) const BAD_ON_PAPER: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
 
 /// What a click on a card asked for.
 pub(super) enum Picked {
@@ -56,6 +58,15 @@ pub(super) fn written(size: f32) -> FontId {
     FontId::new(size, theme::hand())
 }
 
+/// The name and the size it is written at: as large as fits, cut with "…" at the smallest.
+fn name_on_card(ui: &egui::Ui, name: &str, width: f32) -> (String, FontId) {
+    let fits = |font: &FontId| ui.painter().layout_no_wrap(name.to_string(), font.clone(), INK).size().x <= width;
+    match [17.0, 15.0, 14.0].map(written).into_iter().find(fits) {
+        Some(font) => (name.to_string(), font),
+        None => (fitted(ui, name, &written(14.0), width), written(14.0)),
+    }
+}
+
 /// The part of a picture (as uv coordinates) that fills `area` without stretching: a centred crop.
 pub(super) fn cover(picture: Vec2, area: Vec2) -> egui::Rect {
     let (picture_aspect, area_aspect) = (picture.x / picture.y.max(1.0), area.x / area.y.max(1.0));
@@ -73,8 +84,17 @@ pub(super) fn paper(ui: &egui::Ui, rect: egui::Rect, hovered: bool, on: bool) {
     ui.painter().rect_filled(rect.translate(Vec2::new(1.0, 3.0)), 3.0, shadow);
     ui.painter().rect_filled(rect, 3.0, if hovered { PAPER_HOVER } else { PAPER });
     if on {
-        ui.painter().rect_stroke(rect, 3.0, Stroke::new(2.0, pal().accent), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, 3.0, Stroke::new(3.0, pal().accent), egui::StrokeKind::Outside);
     }
+}
+
+/// The tick in the corner of the card in use, so that the ring's colour is not the only sign.
+/// Painted after the card's picture.
+pub(super) fn tick(ui: &egui::Ui, rect: egui::Rect) {
+    let at = rect.min + Vec2::splat(11.0);
+    ui.painter().circle_filled(at, 9.0, pal().accent);
+    let ink = Stroke::new(2.0, pal().on_accent);
+    ui.painter().line(vec![at + Vec2::new(-4.0, 0.0), at + Vec2::new(-1.0, 3.0), at + Vec2::new(4.0, -3.0)], ink);
 }
 
 pub(super) fn card(ui: &mut egui::Ui, c: Card) -> Option<Picked> {
@@ -101,10 +121,13 @@ pub(super) fn card(ui: &mut egui::Ui, c: Card) -> Option<Picked> {
             rect.left_bottom() + Vec2::new(14.0, -31.0)
         }
     };
-    let ink = if c.on { pal().accent } else { INK };
-    // A long name stops at the card's edge instead of running into the next card.
-    let name = fitted(ui, c.name, &written(17.0), rect.width() - 28.0);
-    ui.painter_at(rect).text(name_at, egui::Align2::LEFT_TOP, name, written(17.0), ink);
+    // A long name is written smaller, and only then cut at the card's edge; the full name is
+    // in the tooltip.
+    let (name, font) = name_on_card(ui, c.name, rect.width() - 24.0);
+    ui.painter_at(rect).text(name_at, egui::Align2::LEFT_TOP, name, font, INK);
+    if c.on {
+        tick(ui, rect);
+    }
     // On a picture the heart sits on the photo's corner, so the name strip keeps its full width.
     let heart_at = match c.picture {
         None => rect.right_bottom() - Vec2::new(16.0, 14.0),
@@ -123,7 +146,7 @@ pub(super) fn card(ui: &mut egui::Ui, c: Card) -> Option<Picked> {
         if c.picture.is_some() {
             ui.painter().circle_filled(cross.center(), 9.0, PAPER);
         }
-        corner_text(ui, cross, "×", 17.0, if sure { pal().bad } else { FAINT });
+        corner_text(ui, cross, "×", 17.0, if sure { BAD_ON_PAPER } else { FAINT });
     }
     let at = resp.interact_pointer_pos();
     let picked = resp.clicked().then(|| match at {
@@ -136,9 +159,11 @@ pub(super) fn card(ui: &mut egui::Ui, c: Card) -> Option<Picked> {
             resp.on_hover_text(RichText::new("Click × again to delete").color(pal().bad));
         }
         (_, Some(_)) => {
-            resp.on_hover_text("Click to use, ♡ to keep in Favorites");
+            resp.on_hover_text(format!("{}\nClick to use, ♡ to keep in Favorites", c.name));
         }
-        _ => {}
+        _ => {
+            resp.on_hover_text(c.name);
+        }
     }
     picked
 }

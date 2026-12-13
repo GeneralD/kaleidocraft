@@ -11,6 +11,8 @@ pub struct Pal {
     pub card: Color32,
     pub card_hover: Color32,
     pub line: Color32,
+    /// Edges and rails of controls: 3:1 against the panel, so they can be found.
+    pub control: Color32,
     pub text: Color32,
     pub muted: Color32,
     pub accent: Color32,
@@ -33,6 +35,7 @@ pub fn dark_pal() -> Pal {
         card: c(0x15, 0x19, 0x22),
         card_hover: c(0x1C, 0x22, 0x30),
         line: c(0x25, 0x2C, 0x3B),
+        control: c(0x5F, 0x6A, 0x85),
         text: c(0xE8, 0xEC, 0xF5),
         muted: c(0x8B, 0x95, 0xAA),
         accent: c(0x22, 0xD3, 0xEE),
@@ -52,12 +55,13 @@ pub fn light_pal() -> Pal {
         card: c(0xFF, 0xFF, 0xFF),
         card_hover: c(0xEC, 0xF1, 0xF8),
         line: c(0xDF, 0xE4, 0xEE),
+        control: c(0x7F, 0x8A, 0x9E),
         text: c(0x10, 0x15, 0x21),
         muted: c(0x5A, 0x64, 0x78),
-        accent: c(0x08, 0x91, 0xB2),
+        accent: c(0x0E, 0x74, 0x90),
         accent2: c(0x7C, 0x3A, 0xED),
         on_accent: c(0xFF, 0xFF, 0xFF),
-        good: c(0x05, 0x96, 0x69),
+        good: c(0x04, 0x78, 0x57),
         bad: c(0xDC, 0x26, 0x26),
         preview_bg: c(0x14, 0x17, 0x1E),
     }
@@ -103,6 +107,24 @@ pub fn install_fonts(ctx: &egui::Context) {
     hand_list.extend(defaults);
     fonts.families.insert(hand(), hand_list);
     ctx.set_fonts(fonts);
+}
+
+/// Draw text fields and tick boxes with an edge that can be found (see `Pal::control`).
+pub fn field<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, pal().control);
+        add(ui)
+    })
+    .inner
+}
+
+/// Draw sliders with a rail that can be found.
+pub fn rail<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.visuals_mut().widgets.inactive.bg_fill = pal().control;
+        add(ui)
+    })
+    .inner
 }
 
 /// Pick the palette and restyle every widget. `mode` is "dark", "light" or "system".

@@ -1,7 +1,7 @@
 //! The pictures on the look cards: the sample portrait's face wearing each look.
 
 use super::{App, stand_in};
-use crate::effects::{Effects, Studio};
+use crate::effects::{Background, Effects, Studio};
 use eframe::egui;
 use std::collections::HashMap;
 
@@ -76,6 +76,9 @@ impl App {
         for face in missing.into_iter().take(NEW_PER_FRAME) {
             // The bare look needs no drawing, but it does need to know where the face is.
             let worn = if face.touches_face() { face.clone() } else { Effects { smooth: 0.01, ..Effects::default() } };
+            // The face only: a chosen background would cover the whole card until the person's
+            // outline is known.
+            let worn = Effects { background: Background::Keep, ..worn };
             let mut picture = portrait.clone();
             if let Err(e) = thumbs.studio.apply(gpu, &mut picture, w, h, &worn) {
                 eprintln!("look picture: {e}");

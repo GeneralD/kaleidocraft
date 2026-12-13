@@ -1,7 +1,7 @@
 //! The app bar, the tabs and the filter cards.
 
 use super::thumbs::{REDRAW_AFTER_MS, Thumb};
-use super::cards::{FAINT, HEART, INK, PAPER, cover, fitted, gap, paper, written};
+use super::cards::{BAD_ON_PAPER, FAINT, HEART, INK, PAPER, cover, fitted, gap, paper, tick, written};
 use super::{App, Page, Tab};
 use crate::filters;
 use crate::theme::{self, display, pal};
@@ -55,7 +55,7 @@ impl App {
             ui.label(RichText::new("CRAFT").font(egui::FontId::new(20.0, display())).color(pal().accent));
             ui.add_space(14.0);
             let search = egui::TextEdit::singleline(&mut self.search_text).hint_text("🔍").desired_width(260.0).margin(egui::Margin::symmetric(10, 6));
-            if ui.add(search).changed() {
+            if theme::field(ui, |ui| ui.add(search)).changed() {
                 self.tab = Tab::Filters;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -180,7 +180,8 @@ impl App {
                 let uv = cover(tex.resolution_vec2(), img_rect.size());
                 let uv = if self.settings.mirror_preview { egui::Rect::from_min_max(egui::pos2(uv.max.x, uv.min.y), egui::pos2(uv.min.x, uv.max.y)) } else { uv };
                 let img = egui::Image::new(egui::load::SizedTexture::new(tex.id(), img_rect.size())).uv(uv).corner_radius(2.0);
-                ui.put(img_rect, if usable { img } else { img.tint(Color32::from_white_alpha(70)) });
+                // Painted, not added: adding would shift the spacing of the grid.
+                (if usable { img } else { img.tint(Color32::from_white_alpha(70)) }).paint_at(ui, img_rect);
             }
             Some((Thumb::Failed(e), _)) => {
                 problem.get_or_insert_with(|| e.clone());
@@ -197,9 +198,12 @@ impl App {
         ui.painter().text(heart.center(), egui::Align2::CENTER_CENTER, if liked { "♥" } else { "♡" }, egui::FontId::proportional(16.0), if liked { HEART } else { FAINT });
         let width = size - 28.0;
         let name = fitted(ui, &f.name, &written(17.0), width);
-        ui.painter().text(rect.left_top() + Vec2::new(14.0, pic_h + 8.0), egui::Align2::LEFT_TOP, name, written(17.0), if selected { p.accent } else { INK });
+        ui.painter().text(rect.left_top() + Vec2::new(14.0, pic_h + 8.0), egui::Align2::LEFT_TOP, name, written(17.0), INK);
+        if selected {
+            tick(ui, rect);
+        }
         let (sub, colour) = match &problem {
-            Some(_) => ("cannot run".to_string(), p.bad),
+            Some(_) => ("cannot run".to_string(), BAD_ON_PAPER),
             None => (fitted(ui, &f.description, &written(14.0), width), FAINT),
         };
         ui.painter().text(rect.left_top() + Vec2::new(14.0, pic_h + 31.0), egui::Align2::LEFT_TOP, sub, written(14.0), colour);

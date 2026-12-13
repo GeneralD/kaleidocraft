@@ -74,9 +74,13 @@ impl App {
         loaded.ok_or("Can't open")
     }
 
-    fn background_cards(&mut self, ui: &mut egui::Ui, choices: &[Background], budget: &mut usize) {
+    /// `add`: begin the grid with the card that asks for a picture of the person's own.
+    fn background_cards(&mut self, ui: &mut egui::Ui, choices: &[Background], add: bool, budget: &mut usize) {
         ui.horizontal_wrapped(|ui| {
             gap(ui);
+            if add {
+                self.add_picture_card(ui);
+            }
             let ctx = ui.ctx().clone();
             for choice in choices {
                 let thumb = self.background_thumb(&ctx, choice, budget);
@@ -87,7 +91,6 @@ impl App {
                     on: self.settings.effects.background == *choice,
                     favorite: (*choice != Background::Keep).then_some(liked),
                     picture: Some(thumb.as_ref().map_err(|word| *word)),
-                    picture_size: Some(super::look_thumbs::PICTURE),
                     ..Card::default()
                 };
                 match card(ui, c) {
@@ -128,13 +131,10 @@ impl App {
 
     /// The "+" card: asks for a picture of the person's own and uses it as the background.
     fn add_picture_card(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            gap(ui);
-            let add = Card { name: "Add picture", picture: Some(Err("＋")), picture_size: Some(super::look_thumbs::PICTURE), ..Card::default() };
-            if let Some(Picked::Use) = card(ui, add) {
-                self.add_own_picture();
-            }
-        });
+        let add = Card { name: "Add picture", picture: Some(Err("＋")), ..Card::default() };
+        if let Some(Picked::Use) = card(ui, add) {
+            self.add_own_picture();
+        }
     }
 
     fn add_own_picture(&mut self) {
@@ -156,18 +156,17 @@ impl App {
             if !self.settings.favorite_backgrounds.is_empty() {
                 heading(ui, "♥");
                 let favorites = self.settings.favorite_backgrounds.clone();
-                self.background_cards(ui, &favorites, &mut budget);
+                self.background_cards(ui, &favorites, false, &mut budget);
                 ui.add_space(10.0);
             }
             self.scene_kinds_row(ui);
             ui.add_space(6.0);
-            self.add_picture_card(ui);
             // Keeping or blurring the room belongs to no kind of scene; the person's own pictures come next.
             let room = [Background::Keep, Background::Blur].into_iter().filter(|_| self.scene_kind.is_none());
             let own = effects::own_pictures().into_iter().map(Background::Own).filter(|_| self.scene_kind.is_none());
             let scenes = effects::SCENES.iter().filter(|(kind, _, _)| self.scene_kind.is_none_or(|k| k == *kind));
             let shown: Vec<Background> = room.chain(own).chain(scenes.map(|(_, id, _)| Background::Scene((*id).to_string()))).collect();
-            self.background_cards(ui, &shown, &mut budget);
+            self.background_cards(ui, &shown, true, &mut budget);
             ui.add_space(12.0);
         });
     }

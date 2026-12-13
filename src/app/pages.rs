@@ -99,10 +99,10 @@ impl App {
                 }
             }
         });
-        if ui.checkbox(&mut self.settings.mirror_preview, "Mirror preview").changed() {
+        if theme::field(ui, |ui| ui.checkbox(&mut self.settings.mirror_preview, "Mirror preview")).changed() {
             self.save_settings();
         }
-        if ui.checkbox(&mut self.settings.auto_start_camera, "Start the camera when the app opens").changed() {
+        if theme::field(ui, |ui| ui.checkbox(&mut self.settings.auto_start_camera, "Start the camera when the app opens")).changed() {
             self.save_settings();
         }
     }
@@ -113,7 +113,7 @@ impl App {
             return;
         }
         heading(ui, "WINDOW");
-        if ui.checkbox(&mut self.settings.menu_bar_only, "Hide the Dock icon and keep KaleidoCraft in the menu bar").changed() {
+        if theme::field(ui, |ui| ui.checkbox(&mut self.settings.menu_bar_only, "Hide the Dock icon and keep KaleidoCraft in the menu bar")).changed() {
             self.save_settings();
             self.apply_menu_bar_mode(ui.ctx());
         }

@@ -139,11 +139,11 @@ impl App {
                 self.take_photo();
             }
             let recording = self.recorder.as_ref().map(|r| r.started.elapsed().as_secs());
-            let (label, fill) = match recording {
-                Some(sec) => (format!("■ Stop {:02}:{:02}", sec / 60, sec % 60), Color32::from_rgb(220, 60, 70)),
-                None => ("🎥 Video".to_string(), pal().card),
+            let (label, fill, ink) = match recording {
+                Some(sec) => (format!("■ Stop {:02}:{:02}", sec / 60, sec % 60), Color32::from_rgb(0xB9, 0x1C, 0x1C), Color32::WHITE),
+                None => ("🎥 Video".to_string(), pal().card, pal().text),
             };
-            let video = egui::Button::new(RichText::new(label).size(14.0)).fill(fill).corner_radius(16.0).min_size(Vec2::new(122.0, 34.0));
+            let video = egui::Button::new(RichText::new(label).size(14.0).color(ink)).fill(fill).corner_radius(16.0).min_size(Vec2::new(122.0, 34.0));
             if ui.add(video).on_hover_text("Take video: record to an .mp4 (needs ffmpeg, no sound)").clicked() {
                 self.toggle_recording();
             }
@@ -158,7 +158,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let mut on = self.vcam.is_some();
         let hint = "Send the picture (not mirrored) to “OBS Virtual Camera”, which meeting apps can pick. OBS does not need to be open.";
-        if ui.checkbox(&mut on, "🎥 Virtual camera").on_hover_text(hint).changed() {
+        if crate::theme::field(ui, |ui| ui.checkbox(&mut on, "🎥 Virtual camera")).on_hover_text(hint).changed() {
             self.settings.virtual_camera = on;
             self.save_settings();
             self.set_virtual_camera(on, &ctx);

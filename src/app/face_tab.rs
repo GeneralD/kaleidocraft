@@ -125,7 +125,7 @@ impl App {
         heading(ui, "💾 MY LOOKS");
         ui.horizontal(|ui| {
             let name = egui::TextEdit::singleline(&mut self.look_name).hint_text("Name (optional)").desired_width(200.0);
-            let entered = ui.add(name).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let entered = crate::theme::field(ui, |ui| ui.add(name)).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let can = self.settings.effects.touches_face();
             let button = ui.add_enabled(can, egui::Button::new("💾 Save"));
             if button.on_hover_text("Save the current face settings").on_disabled_hover_text("Turn on a face setting first").clicked() || (entered && can) {
@@ -233,7 +233,8 @@ fn picked_saved(looks: &mut Vec<SavedLook>, asked: &mut Option<usize>, i: usize,
 }
 
 fn strength(ui: &mut egui::Ui, value: &mut f32, label: &str) -> bool {
-    ui.add(egui::Slider::new(value, 0.0..=1.0).text(label).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed()
+    let slider = egui::Slider::new(value, 0.0..=1.0).text(label).custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
+    crate::theme::rail(ui, |ui| ui.add(slider)).changed()
 }
 
 fn status_text(fx: &Effects, seen: Option<Result<(usize, bool), String>>, camera_on: bool) -> (String, bool) {
