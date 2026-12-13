@@ -6,6 +6,7 @@ mod brand;
 mod capture;
 mod cards;
 mod controls;
+mod culling;
 mod face_tab;
 mod gallery;
 mod look_thumbs;

@@ -3,6 +3,7 @@
 use super::brand::{LOGO_SIZE, wordmark};
 use super::cards::{BAD_ON_PAPER, CORNER, FAINT, INK, cover, fitted, gap, grid, heart_button, low_window, name_on_card, paper, tick, written};
 use super::controls::{filled, focus_ring, follow_focus, icon_button};
+use super::culling::{drawn, heart_pressed};
 use super::thumbs::{REDRAW_AFTER_MS, Thumb};
 use super::{App, Page, Tab};
 use crate::filters;
@@ -272,7 +273,7 @@ impl App {
         let resp = ui.interact(rect, egui::Id::unique(("filter", section, &f.id)), egui::Sense::click());
         // Before the early return: a card out of view is scrolled to, not left unseen.
         follow_focus(&resp);
-        if !ui.is_rect_visible(rect) {
+        if !drawn(ui, rect, resp.id) {
             return;
         }
         self.wanted.push(index);
@@ -318,8 +319,13 @@ impl App {
         resp.on_hover_text(problem.unwrap_or_else(|| format!("{} — {}\nClick to use", f.name, f.description)));
         // The heart sits on the picture's corner, like the face and background cards. "None"
         // cannot be a favorite.
-        if index != 0 && heart_button(ui, id, img_rect.right_bottom() - Vec2::splat(14.0), self.is_favorite(&f.id), true, &f.name).clicked() {
+        if index == 0 {
+            return;
+        }
+        let heart = heart_button(ui, id, img_rect.right_bottom() - Vec2::splat(14.0), self.is_favorite(&f.id), true, &f.name);
+        if heart.clicked() {
             self.toggle_favorite(&f.id);
+            heart_pressed(ui, id, &heart);
         }
     }
 }

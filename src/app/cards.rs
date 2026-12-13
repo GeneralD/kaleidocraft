@@ -107,10 +107,15 @@ pub(super) fn name_on_card(ui: &egui::Ui, name: &str, width: f32) -> (String, Fo
     }
 }
 
+/// The id of the heart on the card `card`.
+pub(super) fn heart_id(card: egui::Id) -> egui::Id {
+    card.with("heart")
+}
+
 /// The favorite heart on a card: its own button, reached with Tab after the card.
 pub(super) fn heart_button(ui: &egui::Ui, id: egui::Id, at: egui::Pos2, liked: bool, on_picture: bool, name: &str) -> egui::Response {
     let area = egui::Rect::from_center_size(at, Vec2::splat(ICON_BUTTON));
-    let response = ui.interact(area, id.with("heart"), egui::Sense::click());
+    let response = ui.interact(area, heart_id(id), egui::Sense::click());
     let lively = response.hovered() || response.has_focus();
     if on_picture || lively {
         ui.painter().circle_filled(at, if lively { 13.0 } else { 11.0 }, PAPER);
