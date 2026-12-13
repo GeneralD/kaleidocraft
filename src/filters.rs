@@ -1,0 +1,117 @@
+//! The filter list: shaders carried inside the app (`assets/builtin/`, plain GLSL text).
+//!
+//! The short form of a shader only needs `vec3 effect(vec2 uv)`; the rest is added here.
+//! Running a filter happens on the graphics card, see `gpu.rs`.
+
+use crate::gpu::{Gpu, Params};
+
+include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
+
+/// (key, label) in the order shown.
+pub const CATEGORIES: [(&str, &str); 6] =
+    [("color", "🎨 Color"), ("film", "🎞️ Film"), ("glitch", "⚡ Glitch"), ("art", "🖌 Art"), ("warp", "🌀 Warp"), ("mood", "🌙 Mood")];
+
+const PRELUDE: &str = include_str!("../assets/filters/prelude.glsl");
+
+#[derive(Clone, Debug)]
+pub struct Filter {
+    /// File name without extension ("none" for the empty entry).
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub category: &'static str,
+    /// The shader text; `None` for the "None" entry and for a shader that cannot run.
+    pub shader: Option<String>,
+    /// Why this filter cannot run (shown instead of applying it).
+    pub unsupported: Option<String>,
+}
+
+impl Filter {
+    pub fn none() -> Filter {
+        Filter { id: "none".into(), name: "None".into(), description: "No effect".into(), category: "", shader: None, unsupported: None }
+    }
+
+    pub fn can_run(&self) -> bool {
+        self.shader.is_some()
+    }
+
+    /// Run over a packed RGB picture; the "None" entry leaves it alone.
+    pub fn apply(&self, gpu: &mut Gpu, rgb: &mut Vec<u8>, w: usize, h: usize, time: f32) -> Result<(), String> {
+        let Some(src) = &self.shader else { return Ok(()) };
+        gpu.compile(&self.id, src)?;
+        let mut out = Vec::new();
+        gpu.render(&self.id, rgb, w, h, time, &Params::new(), &mut out)?;
+        *rgb = out;
+        Ok(())
+    }
+}
+
+// ---- reading -------------------------------------------------------------------------------
+
+/// "// Name - what it does" on the first line gives the display name and description.
+fn header_names(shader: &str, fallback: &str) -> (String, String) {
+    let first = shader.lines().next().unwrap_or("").trim();
+    let Some(text) = first.strip_prefix("//") else { return (fallback.to_string(), String::new()) };
+    let text = text.trim();
+    match text.split_once(" - ") {
+        Some((n, d)) if !n.trim().is_empty() => (n.trim().to_string(), d.trim().to_string()),
+        _ if !text.is_empty() => (text.to_string(), String::new()),
+        _ => (fallback.to_string(), String::new()),
+    }
+}
+
+/// The full shader for a file in either form, or why it is neither.
+fn completed(source: String) -> Result<String, String> {
+    if source.contains("FRAGMENT_SHADER") {
+        return Ok(source);
+    }
+    if !source.contains("vec3 effect(") {
+        return Err("The shader needs a `vec3 effect(vec2 uv)` function (or a full `#ifdef FRAGMENT_SHADER` part)".into());
+    }
+    Ok(format!("{PRELUDE}\n{source}\nvoid main() {{ gl_FragColor = vec4(clamp(effect(varTex0), 0.0, 1.0), 1.0); }}\n#endif\n"))
+}
+
+pub fn from_glsl(id: &str, category: &'static str, source: String) -> Filter {
+    let (name, description) = header_names(&source, id);
+    let (shader, unsupported) = match completed(source) {
+        Ok(s) => (Some(s), None),
+        Err(why) => (None, Some(why)),
+    };
+    Filter { id: id.into(), name, description, category, shader, unsupported }
+}
+
+pub fn builtins() -> impl Iterator<Item = Filter> {
+    BUILTINS.iter().map(|(category, id, source)| from_glsl(id, category, (*source).to_string()))
+}
+
+/// "None", then the built-ins by category.
+pub fn load_all() -> Vec<Filter> {
+    std::iter::once(Filter::none()).chain(builtins()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_built_in_is_complete_and_uniquely_named() {
+        let all: Vec<Filter> = builtins().collect();
+        assert!(all.len() >= 100, "{}", all.len());
+        let mut ids: Vec<&str> = all.iter().map(|f| f.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), all.len(), "two filters share a file name");
+        for f in &all {
+            assert!(f.can_run(), "{}: {:?}", f.id, f.unsupported);
+            assert!(!f.name.is_empty() && !f.description.is_empty(), "{}", f.id);
+            assert!(CATEGORIES.iter().any(|c| c.0 == f.category), "{}", f.id);
+        }
+    }
+
+    #[test]
+    fn a_short_shader_is_completed_and_named_from_its_first_line() {
+        let f = from_glsl("x", "color", "// Wobble - makes it wobble\nvec3 effect(vec2 uv) { return cam(uv); }".into());
+        assert_eq!((f.name.as_str(), f.description.as_str()), ("Wobble", "makes it wobble"));
+        assert!(f.shader.is_some_and(|s| s.contains("VERTEX_SHADER") && s.contains("void main()")));
+    }
+}

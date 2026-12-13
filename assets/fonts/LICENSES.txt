@@ -1,0 +1,5 @@
+Fonts used by this app (all under the SIL Open Font License 1.1, free to use and redistribute):
+- Orbitron      (display headings)  https://github.com/google/fonts/tree/main/ofl/orbitron   see OFL-Orbitron.txt
+- Inter         (interface text)    https://github.com/google/fonts/tree/main/ofl/inter      see OFL-Inter.txt
+- M PLUS 1p     (Japanese glyphs)   https://github.com/google/fonts/tree/main/ofl/mplus1p    see OFL-MPLUS1p.txt
+- Kalam         (handwritten names on the cards)  https://github.com/google/fonts/tree/main/ofl/kalam  see OFL-Kalam.txt

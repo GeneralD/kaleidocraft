@@ -1,0 +1,216 @@
+//! The app bar, the tabs and the filter cards.
+
+use super::thumbs::{REDRAW_AFTER_MS, Thumb};
+use super::cards::{FAINT, HEART, INK, PAPER, cover, fitted, gap, paper, written};
+use super::{App, Page, Tab};
+use crate::filters;
+use crate::theme::{self, display, pal};
+use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
+use std::time::Duration;
+
+/// Room the window buttons need at the top left when the app bar runs under the title bar.
+const WINDOW_BUTTONS_PAD: f32 = if cfg!(target_os = "macos") { 78.0 } else { 0.0 };
+
+/// Let a stretch of the app bar move (and double-click to zoom) the window, because the system title bar is hidden on macOS.
+pub(super) fn window_drag(ui: &egui::Ui, rect: egui::Rect, name: &str) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let r = ui.interact(rect, ui.scope_id().with(name), egui::Sense::click_and_drag());
+    if r.drag_started() {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if r.double_clicked() {
+        let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+    }
+}
+
+pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).font(egui::FontId::new(14.0, display())).color(pal().accent));
+}
+
+/// A rounded on/off button, used for tabs, categories and backgrounds.
+pub(super) fn chip(ui: &mut egui::Ui, label: &str, on: bool, size: f32) -> bool {
+    let text = RichText::new(label).size(size).color(if on { pal().on_accent } else { pal().muted });
+    let button = egui::Button::new(if on { text.strong() } else { text })
+        .fill(if on { pal().accent } else { pal().card })
+        .stroke(Stroke::new(1.0, if on { pal().accent } else { pal().line }))
+        .corner_radius(16.0)
+        .min_size(Vec2::new(0.0, size * 2.0));
+    ui.add(button).clicked()
+}
+
+
+fn matches(f: &filters::Filter, query: &str) -> bool {
+    query.is_empty() || [&f.id, &f.name, &f.description].iter().any(|t| t.to_lowercase().contains(query))
+}
+
+impl App {
+    pub(super) fn top_bar(&mut self, ui: &mut egui::Ui) {
+        window_drag(ui, ui.max_rect(), "drag_top");
+        ui.horizontal_centered(|ui| {
+            ui.add_space(10.0 + WINDOW_BUTTONS_PAD);
+            ui.label(RichText::new("KALEIDO").font(egui::FontId::new(20.0, display())).color(pal().text));
+            ui.label(RichText::new("CRAFT").font(egui::FontId::new(20.0, display())).color(pal().accent));
+            ui.add_space(14.0);
+            let search = egui::TextEdit::singleline(&mut self.search_text).hint_text("🔍").desired_width(260.0).margin(egui::Margin::symmetric(10, 6));
+            if ui.add(search).changed() {
+                self.tab = Tab::Filters;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(10.0);
+                let icon = if pal().dark { "☀" } else { "🌙" };
+                if ui.button(icon).on_hover_text("Switch dark / light").clicked() {
+                    self.settings.theme = if pal().dark { "light" } else { "dark" }.to_string();
+                    theme::apply(ui.ctx(), &self.settings.theme);
+                    self.save_settings();
+                }
+                if ui.button("⚙").on_hover_text("Settings").clicked() {
+                    self.page = Page::Settings;
+                }
+            });
+        });
+    }
+
+    pub(super) fn tabs_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for (label, tab) in [("🎛️ Filters", Tab::Filters), ("🏝️ Background", Tab::Background), ("💄 Face", Tab::Face)] {
+                if chip(ui, label, self.tab == tab, 15.0) {
+                    self.tab = tab;
+                }
+            }
+        });
+    }
+
+    fn by_ids(&self, ids: &[String]) -> Vec<usize> {
+        ids.iter().filter_map(|id| self.filters.iter().position(|f| f.id == *id)).collect()
+    }
+
+    /// Indices of the filters shown, and of the favorites shown above them.
+    fn listed(&self) -> (Vec<usize>, Vec<usize>) {
+        let query = self.search_text.trim().to_lowercase();
+        let shown = |i: &usize| matches(&self.filters[*i], &query);
+        let in_category = |i: &usize| self.category.is_none_or(|c| self.filters[*i].category == c);
+        if self.category == Some("recent") {
+            return (self.by_ids(&self.settings.recent_filters).into_iter().filter(shown).collect(), vec![]);
+        }
+        let all = (0..self.filters.len()).filter(in_category).filter(shown).collect();
+        let favorites = self.by_ids(&self.settings.favorite_filters).into_iter().filter(in_category).filter(shown).collect();
+        (all, favorites)
+    }
+
+    fn category_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if chip(ui, "All", self.category.is_none(), 12.0) {
+                self.category = None;
+            }
+            if chip(ui, "🕘 Recent", self.category == Some("recent"), 12.0) {
+                self.category = Some("recent");
+            }
+            for (key, label) in filters::CATEGORIES {
+                if chip(ui, label, self.category == Some(key), 12.0) {
+                    self.category = Some(key);
+                }
+            }
+        });
+    }
+
+    fn filter_grid(&mut self, ui: &mut egui::Ui, listed: &[usize]) {
+        let avail = ui.available_width();
+        let cols = ((avail / 170.0).floor() as usize).max(1);
+        let size = ((avail - (cols as f32 - 1.0) * 14.0) / cols as f32 - 2.0).clamp(110.0, 220.0);
+        gap(ui);
+        for row in listed.chunks(cols) {
+            ui.horizontal(|ui| {
+                for i in row {
+                    self.filter_card(ui, *i, size);
+                }
+            });
+        }
+    }
+
+    pub(super) fn filters_tab(&mut self, ui: &mut egui::Ui) {
+        self.category_row(ui);
+        if let Some(e) = &self.gpu_error {
+            ui.label(RichText::new(format!("Filters are off: {e}")).size(12.0).color(pal().bad));
+        }
+        ui.add_space(6.0);
+        let (listed, favorites) = self.listed();
+        if listed.is_empty() {
+            let message = match self.category {
+                _ if !self.search_text.trim().is_empty() => "No filter matches the search.",
+                Some("recent") => "Filters you pick will show up here.",
+                _ => "Nothing here.",
+            };
+            ui.add_space(30.0);
+            ui.label(RichText::new(message).color(pal().muted));
+            return;
+        }
+        egui::ScrollArea::vertical().id_salt("filters").auto_shrink([false, false]).show(ui, |ui| {
+            if !favorites.is_empty() {
+                heading(ui, "♥");
+                self.filter_grid(ui, &favorites);
+                ui.add_space(8.0);
+            }
+            self.filter_grid(ui, &listed);
+        });
+        if self.cam.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(REDRAW_AFTER_MS as u64));
+        }
+    }
+
+    fn filter_card(&mut self, ui: &mut egui::Ui, index: usize, size: f32) {
+        let Some(f) = self.filters.get(index).cloned() else { return };
+        let p = pal();
+        // Nearly square picture, like the face cards, with a strip below for the name.
+        let pic_h = size * 0.9;
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(size, pic_h + 56.0), egui::Sense::click());
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        self.wanted.push(index);
+        let selected = self.filter_idx == index;
+        let usable = f.unsupported.is_none();
+        paper(ui, rect, resp.hovered() && usable, selected);
+        let img_rect = egui::Rect::from_min_size(rect.min + Vec2::splat(7.0), Vec2::new(size - 14.0, pic_h - 7.0));
+        let mut problem = f.unsupported.clone();
+        match self.thumbs.get(&index) {
+            Some((Thumb::Ready(tex), _)) => {
+                let uv = cover(tex.resolution_vec2(), img_rect.size());
+                let uv = if self.settings.mirror_preview { egui::Rect::from_min_max(egui::pos2(uv.max.x, uv.min.y), egui::pos2(uv.min.x, uv.max.y)) } else { uv };
+                let img = egui::Image::new(egui::load::SizedTexture::new(tex.id(), img_rect.size())).uv(uv).corner_radius(2.0);
+                ui.put(img_rect, if usable { img } else { img.tint(Color32::from_white_alpha(70)) });
+            }
+            Some((Thumb::Failed(e), _)) => {
+                problem.get_or_insert_with(|| e.clone());
+                ui.painter().rect_filled(img_rect, 2.0, p.preview_bg);
+            }
+            None => {
+                ui.painter().rect_filled(img_rect, 2.0, p.preview_bg);
+            }
+        }
+        // The heart sits on the picture's corner, like the face and background cards.
+        let heart = egui::Rect::from_center_size(img_rect.right_bottom() - Vec2::splat(14.0), Vec2::splat(24.0));
+        let liked = self.is_favorite(&f.id);
+        ui.painter().circle_filled(heart.center(), 11.0, PAPER);
+        ui.painter().text(heart.center(), egui::Align2::CENTER_CENTER, if liked { "♥" } else { "♡" }, egui::FontId::proportional(16.0), if liked { HEART } else { FAINT });
+        let width = size - 28.0;
+        let name = fitted(ui, &f.name, &written(17.0), width);
+        ui.painter().text(rect.left_top() + Vec2::new(14.0, pic_h + 8.0), egui::Align2::LEFT_TOP, name, written(17.0), if selected { p.accent } else { INK });
+        let (sub, colour) = match &problem {
+            Some(_) => ("cannot run".to_string(), p.bad),
+            None => (fitted(ui, &f.description, &written(14.0), width), FAINT),
+        };
+        ui.painter().text(rect.left_top() + Vec2::new(14.0, pic_h + 31.0), egui::Align2::LEFT_TOP, sub, written(14.0), colour);
+        if resp.clicked() {
+            match resp.interact_pointer_pos() {
+                Some(at) if heart.contains(at) => self.toggle_favorite(&f.id),
+                // The filter already in use is switched off by a second click: back to None.
+                _ => self.select_filter(if selected { 0 } else { index }),
+            }
+        }
+        let tip = problem.unwrap_or_else(|| format!("{} — {}\nClick to use, ♡ to keep in Favorites", f.name, f.description));
+        resp.on_hover_text(tip);
+    }
+}

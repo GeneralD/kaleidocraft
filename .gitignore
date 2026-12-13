@@ -1,0 +1,5 @@
+/target
+/dist
+.DS_Store
+# Keep the app icon even where a global ignore rule named "Icon" (macOS folder icons) applies.
+!/assets/icon/

@@ -1,0 +1,108 @@
+# KaleidoCraft
+
+![macOS](https://img.shields.io/badge/macOS-12%2B-000000?logo=apple) ![Rust](https://img.shields.io/badge/Rust-1.96%2B-DEA584?logo=rust) ![UI](https://img.shields.io/badge/UI-egui-blue) ![GPU](https://img.shields.io/badge/filters-GLSL-5586A4) ![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
+
+![KaleidoCraft — a face look and a cherry-blossom background applied to the camera picture](docs/assets/hero.png)
+
+**A desktop camera app for macOS** that layers a background, a face look and a
+filter over your camera picture, all on your own Mac. Take photos and videos with
+it, or send the picture to video-call apps through OBS Virtual Camera.
+
+## Features
+
+- **113 GPU filters** in six categories (Color, Film, Glitch, Art, Warp, Mood),
+  previewed live on each card. Search by name, mark favorites, and give a favorite
+  a <kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>9</kbd> shortcut.
+- **Background**: keep the room, blur it, or replace it with one of 24 built-in
+  scenes (nature, city, room, fantasy) or a picture of your own.
+- **Face**: touch-ups (smooth skin, brighten, dark circles, bright eyes) and
+  make-up (lips, blush, eyeshadow, eyeliner, lashes, brows, each with its own
+  colour), 12 one-click looks, and your own saved looks.
+- **Layering**: background and face are applied to the camera picture first, then
+  the filter to the whole result.
+- **Photos and videos**: photos go to `~/Pictures/KaleidoCraft Photo/`; videos are
+  encoded with `ffmpeg` (H.264, no sound).
+- **Virtual camera**: feeds the filtered picture to OBS Virtual Camera, so Zoom,
+  Meet, Teams and others can use it.
+- **Menu bar mode**: hide the Dock icon and keep the app in the menu bar.
+- **Private by design**: no network connections. Face and person detection run
+  on the device with Apple's Vision framework.
+
+| Filters | Backgrounds |
+|---|---|
+| ![The filter list, each card showing the filter on the sample portrait](docs/assets/filters.png) | ![A fantasy scene behind the person, with a bloom filter on top](docs/assets/backgrounds.png) |
+
+While no camera is running, an AI-generated portrait of a person who does not
+exist (marked SAMPLE) stands in, so filters, backgrounds and looks can be tried
+out. It only appears in the preview: never in a photo, a video or the virtual
+camera.
+
+## Requirements
+
+- macOS 12 Monterey or later (person segmentation needs it). Tested on Apple
+  Silicon; Intel Macs are untested.
+- Rust 1.96 or later and the Xcode Command Line Tools (for `codesign`).
+- Optional: [ffmpeg](https://ffmpeg.org/) for video recording
+  (`brew install ffmpeg`).
+- Optional: [OBS Studio](https://obsproject.com/) for the virtual camera. Start
+  its virtual camera once so the device exists. This path is experimental.
+
+## Build and run
+
+```bash
+./make_app.sh               # builds dist/KaleidoCraft.app
+open dist/KaleidoCraft.app
+```
+
+`cargo run --release` works too. macOS only asks for camera access for a real app
+bundle, so when the bare program starts it wraps itself in a small signed bundle
+under `~/Library/Application Support/kaleidocraft/` and relaunches through it.
+
+Settings, favorites and saved looks live in
+`~/Library/Application Support/kaleidocraft/settings.json`. Start with `--reset`
+to forget them.
+
+## Writing a filter
+
+Built-in filters are plain GLSL files in `assets/builtin/<category>/<id>.glsl`,
+embedded at build time by `build.rs`, so adding a filter means adding a file.
+The first line names it, and a short filter only needs `effect`:
+
+```glsl
+// Wobble - Makes the picture wobble
+vec3 effect(vec2 uv) {
+    uv.x += 0.01 * sin(uv.y * 40.0 + time * 4.0);
+    return cam(uv);
+}
+```
+
+`assets/filters/prelude.glsl` supplies the helpers: `cam`, `luma`, `hash`,
+`noise`, `hsv`, `edge`, `centred`, `placed`, `time` and `uImageSize`. A file
+with its own `#ifdef VERTEX_SHADER` / `#ifdef FRAGMENT_SHADER` parts is used as
+is. `cargo test` checks that every built-in is complete, and this compiles each
+one on the GPU and reports the ones that fail or change nothing:
+
+```bash
+KALEIDOCRAFT_DEBUG_FILTERS=1 cargo run --release -- --screenshot /tmp/kaleidocraft-check.png
+```
+
+## Credits
+
+- The sample portrait, the 24 background scenes and the icon drawing were
+  generated with [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo)
+  (Apache-2.0). The portrait shows a person who does not exist.
+- Fonts: Orbitron, Inter, M PLUS 1p and Kalam, under the SIL Open Font License
+  1.1. See [`assets/fonts/`](assets/fonts/).
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
+dual licensed as above, without any additional terms or conditions.

@@ -1,0 +1,131 @@
+use crate::effects::looks::SavedLook;
+use crate::effects::{Background, Effects};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// "dark", "light" or "system"
+    pub theme: String,
+    pub mirror_preview: bool,
+    pub show_onboarding: bool,
+    pub camera_index: usize,
+    pub auto_start_camera: bool,
+    /// Filter id -> digit (1-9): Cmd/Ctrl + digit picks that filter.
+    pub hotkeys: Vec<(String, u8)>,
+    /// Ids (file names) of the favorite filters, newest first.
+    pub favorite_filters: Vec<String>,
+    /// Ids of the filters used lately, newest first.
+    pub recent_filters: Vec<String>,
+    /// Face and background, applied before the filter.
+    pub effects: Effects,
+    /// Names of the favorite ready-made face looks.
+    pub favorite_looks: Vec<String>,
+    /// Face looks the person saved, oldest first.
+    pub saved_looks: Vec<SavedLook>,
+    pub favorite_backgrounds: Vec<Background>,
+    /// Send the picture to the virtual camera as soon as the app opens.
+    pub virtual_camera: bool,
+    /// Hide the Dock icon; closing the window keeps the app in the menu bar.
+    pub menu_bar_only: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: "dark".to_string(),
+            mirror_preview: true,
+            show_onboarding: true,
+            camera_index: 0,
+            auto_start_camera: true,
+            hotkeys: vec![],
+            favorite_filters: vec![],
+            recent_filters: vec![],
+            effects: Effects::default(),
+            favorite_looks: vec![],
+            saved_looks: vec![],
+            favorite_backgrounds: vec![],
+            virtual_camera: false,
+            menu_bar_only: false,
+        }
+    }
+}
+
+fn path() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("kaleidocraft").join("settings.json"))
+}
+
+/// Read a settings file. One that cannot be understood is moved aside, not overwritten later,
+/// because it may hold looks the person made.
+fn read(file: &Path) -> Settings {
+    let Ok(text) = std::fs::read_to_string(file) else { return Settings::default() };
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        let aside = file.with_extension("json.unreadable");
+        eprintln!("settings: {e}; the file is kept as {}", aside.display());
+        if let Err(e) = std::fs::rename(file, &aside) {
+            eprintln!("settings: could not move it aside: {e}");
+        }
+        Settings::default()
+    })
+}
+
+impl Settings {
+    /// Forget everything saved (favorites, looks, recents, preferences).
+    pub fn erase_saved() {
+        let Some(p) = path() else { return };
+        if let Err(e) = std::fs::remove_file(&p)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("settings: could not erase {}: {e}", p.display());
+        }
+    }
+
+    pub fn load() -> Self {
+        let mut st = path().map(|p| read(&p)).unwrap_or_default();
+        if let Ok(t) = std::env::var("KALEIDOCRAFT_THEME") {
+            st.theme = t;
+        }
+        st
+    }
+
+    pub fn save(&self) {
+        let Some(p) = path() else { return };
+        // Written beside the file and then renamed, so a crash cannot leave half a file.
+        let staged = p.with_extension("json.new");
+        let written = p
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&staged, serde_json::to_string_pretty(self)?))
+            .and_then(|()| std::fs::rename(&staged, &p));
+        if let Err(e) = written {
+            eprintln!("settings: could not save {}: {e}", p.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_saved_with_server_settings_still_loads() -> Result<(), serde_json::Error> {
+        let old = r#"{"server_url":"https://example.invalid","theme":"light","favorites":[{"id":"1","name":"x"}],"recent_filters":["mono"]}"#;
+        let st: Settings = serde_json::from_str(old)?;
+        assert_eq!(st.theme, "light");
+        assert_eq!(st.recent_filters, ["mono"]);
+        assert!(st.favorite_filters.is_empty() && st.effects.is_off() && st.saved_looks.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_aside() -> Result<(), std::io::Error> {
+        let dir = std::env::temp_dir().join(format!("kaleido-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("settings.json");
+        std::fs::write(&file, "{ not json")?;
+        assert_eq!(read(&file).theme, "dark");
+        assert_eq!(std::fs::read_to_string(dir.join("settings.json.unreadable"))?, "{ not json");
+        std::fs::remove_dir_all(&dir)
+    }
+}

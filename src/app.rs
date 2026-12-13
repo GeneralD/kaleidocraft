@@ -1,0 +1,234 @@
+//! The window: its state and what the buttons do. Drawing is in the modules below.
+
+mod background_tab;
+mod capture;
+mod cards;
+mod face_tab;
+mod gallery;
+mod look_thumbs;
+mod pages;
+mod run;
+mod shot;
+mod stand_in;
+mod side;
+mod thumbs;
+
+use crate::settings::Settings;
+use crate::{camera, effects, filters, gpu, recorder, theme, vcam};
+use eframe::egui;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Filters,
+    Background,
+    Face,
+}
+
+#[derive(PartialEq)]
+enum Page {
+    Onboarding,
+    Main,
+    Settings,
+}
+
+pub struct App {
+    settings: Settings,
+    page: Page,
+    tab: Tab,
+    /// Category chosen on the Filters tab ("recent" for those used lately); `None` shows all.
+    category: Option<&'static str>,
+    search_text: String,
+    /// Messages from worker threads.
+    tx: Sender<String>,
+    rx: Receiver<String>,
+    toast: Option<(String, Instant)>,
+    // camera
+    cam_tx: Sender<camera::CamMsg>,
+    cam_rx: Receiver<camera::CamMsg>,
+    cam: Option<camera::CameraHandle>,
+    cam_status: String,
+    cam_denied: bool,
+    cam_tex: Option<egui::TextureHandle>,
+    cam_shared: Arc<camera::Shared>,
+    camera_names: Vec<String>,
+    // filters
+    filters: Vec<Arc<filters::Filter>>,
+    filter_idx: usize,
+    /// Card pictures by index into `filters`, with when they were drawn.
+    thumbs: HashMap<usize, (thumbs::Thumb, Instant)>,
+    /// Cards on screen in this frame.
+    wanted: Vec<usize>,
+    gpu: Option<gpu::Gpu>,
+    gpu_error: Option<String>,
+    /// Name typed for the next saved look.
+    look_name: String,
+    /// The faces on the look cards.
+    look_thumbs: look_thumbs::LookThumbs,
+    /// Kind of scene chosen on the Background tab; `None` shows all.
+    scene_kind: Option<&'static str>,
+    /// The sample portrait with the chosen effects, shown while no camera runs.
+    stand_in: Option<camera::Frame>,
+    stand_in_at: Option<Instant>,
+    /// Small pictures of the backgrounds, by name.
+    background_thumbs: HashMap<String, Option<egui::TextureHandle>>,
+    /// The saved look whose delete cross was clicked once.
+    delete_asked: Option<usize>,
+    /// "Reset app state" was clicked once.
+    reset_asked: bool,
+    /// Settings changed; they are written when the mouse button is up.
+    unsaved: bool,
+    // picture
+    studio: effects::Studio,
+    effects_error: Option<String>,
+    /// Newest finished full-size picture (photos are taken from it).
+    full: Option<camera::Frame>,
+    /// A small copy of the newest picture BEFORE the filter, which the cards are drawn from.
+    card_source: Option<(usize, usize, Vec<u8>, Instant)>,
+    recorder: Option<recorder::Recorder>,
+    /// Feeds the picture to the virtual camera other apps can pick.
+    vcam: Option<vcam::VirtualCamera>,
+    /// The newest picture has not been put on the screen yet.
+    preview_dirty: bool,
+    started: Instant,
+    frames: u32,
+    /// Set when the app was asked for a screenshot.
+    shot: Option<shot::Shot>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<String>) -> Self {
+        theme::install_fonts(&cc.egui_ctx);
+        let settings = Settings::load();
+        theme::apply(&cc.egui_ctx, &settings.theme);
+        let list = filters::load_all();
+        let show_onboarding = settings.show_onboarding && screenshot.is_none();
+        let (tx, rx) = channel();
+        let (cam_tx, cam_rx) = channel();
+        let mut app = App {
+            settings,
+            page: if show_onboarding { Page::Onboarding } else { Page::Main },
+            tab: Tab::Filters,
+            category: None,
+            search_text: String::new(),
+            tx,
+            rx,
+            toast: None,
+            cam_tx,
+            cam_rx,
+            cam: None,
+            cam_status: "Camera not started".into(),
+            cam_denied: false,
+            cam_tex: None,
+            cam_shared: Arc::new(camera::Shared::new()),
+            camera_names: vec![],
+            filters: list.into_iter().map(Arc::new).collect(),
+            filter_idx: 0,
+            thumbs: HashMap::new(),
+            wanted: vec![],
+            gpu: None,
+            gpu_error: None,
+            look_name: String::new(),
+            background_thumbs: HashMap::new(),
+            scene_kind: None,
+            look_thumbs: Default::default(),
+            stand_in: None,
+            stand_in_at: None,
+            delete_asked: None,
+            reset_asked: false,
+            unsaved: false,
+            studio: effects::Studio::default(),
+            effects_error: None,
+            full: None,
+            card_source: None,
+            recorder: None,
+            vcam: None,
+            preview_dirty: false,
+            started: Instant::now(),
+            frames: 0,
+            shot: None,
+        };
+        if let Some(path) = screenshot {
+            app.prepare_shot(path);
+        }
+        app
+    }
+
+    fn say(&mut self, text: impl Into<String>) {
+        self.toast = Some((text.into(), Instant::now()));
+    }
+
+    fn save_settings(&self) {
+        if self.shot.is_none() {
+            self.settings.save();
+        }
+    }
+
+    /// Show a folder in the file manager, creating it first.
+    fn reveal(&mut self, folder: &Path) {
+        if let Err(e) = std::fs::create_dir_all(folder).and_then(|()| open::that(folder)) {
+            self.say(format!("Can't open {}: {e}", folder.display()));
+        }
+    }
+
+    fn select_filter(&mut self, i: usize) {
+        let Some(f) = self.filters.get(i) else { return };
+        if let Some(why) = &f.unsupported {
+            let msg = format!("\"{}\" cannot run yet: {why}", f.name);
+            self.say(msg);
+            return;
+        }
+        self.filter_idx = i;
+        if i != 0 {
+            let id = f.id.clone();
+            self.settings.recent_filters.retain(|x| *x != id);
+            self.settings.recent_filters.insert(0, id);
+            self.settings.recent_filters.truncate(30);
+            self.save_settings();
+        }
+    }
+
+    fn is_favorite(&self, id: &str) -> bool {
+        self.settings.favorite_filters.iter().any(|x| x == id)
+    }
+
+    fn toggle_favorite(&mut self, id: &str) {
+        if id == "none" {
+            return;
+        }
+        if self.is_favorite(id) {
+            self.settings.favorite_filters.retain(|x| x != id);
+            self.settings.hotkeys.retain(|(x, _)| x != id);
+        } else {
+            self.settings.favorite_filters.insert(0, id.to_string());
+        }
+        self.save_settings();
+    }
+
+    fn hotkey_of(&self, id: &str) -> Option<u8> {
+        self.settings.hotkeys.iter().find(|(l, _)| l == id).map(|(_, k)| *k)
+    }
+
+    fn set_hotkey(&mut self, id: &str, key: Option<u8>) {
+        self.settings.hotkeys.retain(|(l, k)| l != id && Some(*k) != key);
+        if let Some(k) = key {
+            self.settings.hotkeys.push((id.to_string(), k));
+        }
+        self.save_settings();
+    }
+
+    fn reset(&mut self) {
+        Settings::erase_saved();
+        self.stop_camera();
+        self.vcam = None;
+        self.settings = Settings::default();
+        self.tab = Tab::Filters;
+        self.category = None;
+        self.filter_idx = 0;
+        self.say("App state was reset");
+    }
+}
