@@ -26,25 +26,30 @@ pub(super) struct CardSource {
     picture: Option<(usize, usize, Vec<u8>, Instant)>,
     /// The face and background settings the copy was taken under.
     effects: Effects,
-    /// Whether a copy taken under these settings has shown them in full.
-    ready: bool,
+    /// Whether the copy held shows them in full.
+    full: bool,
 }
 
 impl CardSource {
-    /// Copy `frame` when the copy held is old, shows other effects, or this one is the first to
-    /// show them in full (`ready`). True when pictures that hold still are to be drawn again.
-    pub(super) fn offer(&mut self, frame: &camera::Frame, effects: &Effects, ready: bool) -> bool {
+    /// Copy `frame` when the copy held is old, shows other effects, or lacks what this one shows
+    /// in full (`full`). True when the effects have changed.
+    pub(super) fn offer(&mut self, frame: &camera::Frame, effects: &Effects, full: bool) -> bool {
         let changed = self.picture.is_none() || self.effects != *effects;
-        let first_in_full = ready && !self.ready;
+        let regained = full && !self.full;
         let old = self.picture.as_ref().is_some_and(|p| p.3.elapsed().as_millis() > SOURCE_KEPT_MS);
-        if !changed && !first_in_full && !old {
+        if !changed && !regained && !old {
             return false;
         }
-        // Once per settings, so that a failure that comes and goes does not draw them over and over.
-        self.ready = ready || (self.ready && !changed);
         self.picture = Some(small_copy(frame));
         self.effects = effects.clone();
-        changed || first_in_full
+        self.full = full;
+        changed
+    }
+
+    /// Whether a card picture that holds still is to be drawn again: the effects have `changed`,
+    /// or it was drawn without the face or person (`drawn_full` is false) and they now show.
+    pub(super) fn outdates(&self, changed: bool, drawn_full: bool) -> bool {
+        changed || (self.full && !drawn_full)
     }
 }
 
@@ -69,7 +74,7 @@ impl App {
         let mut stale: Vec<(Instant, usize)> = moving
             .iter()
             .filter(|_| self.cam.is_some() && !self.settings.reduce_motion)
-            .filter_map(|i| self.thumbs.get(i).map(|(_, at)| (*at, *i)))
+            .filter_map(|i| self.thumbs.get(i).map(|(_, at, _)| (*at, *i)))
             .filter(|(at, _)| at.elapsed().as_millis() > REDRAW_AFTER_MS)
             .collect();
         stale.sort();
@@ -94,14 +99,14 @@ impl App {
                 None => f.apply(&mut gpu, &mut picture, w, h, time).map(|()| egui::ColorImage::from_rgb([w, h], &picture)),
             };
             let thumb = match (drawn, self.thumbs.remove(&i)) {
-                (Ok(img), Some((Thumb::Ready(mut texture), _))) => {
+                (Ok(img), Some((Thumb::Ready(mut texture), ..))) => {
                     texture.set(img, egui::TextureOptions::LINEAR);
                     Thumb::Ready(texture)
                 }
                 (Ok(img), _) => Thumb::Ready(ctx.load_texture(format!("filter-{i}"), img, egui::TextureOptions::LINEAR)),
                 (Err(e), _) => Thumb::Failed(e),
             };
-            self.thumbs.insert(i, (thumb, Instant::now()));
+            self.thumbs.insert(i, (thumb, Instant::now(), self.card_source.full));
         }
         self.gpu = Some(gpu);
         ctx.request_repaint();
@@ -134,19 +139,23 @@ mod tests {
     }
 
     #[test]
-    fn the_card_source_is_retaken_once_the_person_has_been_looked_for() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_picture_drawn_without_the_person_is_drawn_again_once_they_show() -> Result<(), Box<dyn std::error::Error>> {
         let frame = camera::Frame { width: 4, height: 4, rgb: vec![0; 48] };
         let mut source = CardSource::default();
         let blurred = Effects { background: Background::Blur, ..Effects::default() };
+        // New settings, before the person has been looked for.
         assert!(source.offer(&frame, &blurred, false));
-        assert!(!source.offer(&frame, &blurred, false));
-        assert!(source.offer(&frame, &blurred, true));
+        assert!(!source.outdates(false, false));
+        // Found: what was drawn without them is outdated at once, without waiting for the copy to age.
         assert!(!source.offer(&frame, &blurred, true));
-        // A failure that passes does not have the pictures drawn once more.
+        assert!(source.outdates(false, false) && !source.outdates(false, true));
+        // A failure reaches the copy when it grows old, and a card drawn then is drawn again after.
         let taken = source.picture.as_mut().ok_or("a picture")?;
         taken.3 = taken.3.checked_sub(Duration::from_millis(300)).ok_or("a clock old enough")?;
         assert!(!source.offer(&frame, &blurred, false));
+        assert!(!source.full && !source.outdates(false, false));
         assert!(!source.offer(&frame, &blurred, true));
+        assert!(source.outdates(false, false) && !source.outdates(false, true));
         Ok(())
     }
 }

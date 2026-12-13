@@ -78,8 +78,9 @@ pub struct App {
     // filters
     filters: Vec<Arc<filters::Filter>>,
     filter_idx: usize,
-    /// Card pictures by index into `filters`, with when they were drawn.
-    thumbs: HashMap<usize, (thumbs::Thumb, Instant)>,
+    /// Card pictures by index into `filters`, with when they were drawn and whether from a copy
+    /// that showed the face and background in full.
+    thumbs: HashMap<usize, (thumbs::Thumb, Instant, bool)>,
     /// Cards on screen in this frame.
     wanted: Vec<usize>,
     /// Those of them whose picture may move.

@@ -142,12 +142,11 @@ impl App {
         // Pictures that hold still are drawn once more when the camera's own picture arrives, and
         // again when the face or the background is changed or has been found.
         // The face and the person are looked for in the background, so the first pictures lack them,
-        // and so does one where the search or the drawing failed.
+        // and so does one drawn while the search or the drawing had failed.
         let ready = self.settings.effects.is_off() || (self.effects_error.is_none() && matches!(self.studio.status(), Some(Ok(_))));
-        if self.card_source.offer(&frame, &self.settings.effects, ready) {
-            let (filters, all_still) = (&self.filters, self.settings.reduce_motion);
-            self.thumbs.retain(|i, _| !(all_still || filters.get(*i).is_some_and(|f| f.flashes())));
-        }
+        let changed = self.card_source.offer(&frame, &self.settings.effects, ready);
+        let (source, filters, all_still) = (&self.card_source, &self.filters, self.settings.reduce_motion);
+        self.thumbs.retain(|i, (_, _, full)| !source.outdates(changed, *full) || !(all_still || filters.get(*i).is_some_and(|f| f.flashes())));
         self.apply_filter(&mut frame);
         if let Some(rec) = &self.recorder {
             rec.push(&frame.rgb, frame.width, frame.height);

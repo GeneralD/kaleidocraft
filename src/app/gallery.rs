@@ -287,14 +287,14 @@ impl App {
         let img_rect = egui::Rect::from_min_size(rect.min + Vec2::splat(7.0), Vec2::new(size - 14.0, pic_h - 7.0));
         let mut problem = f.unsupported.clone();
         match self.thumbs.get(&index) {
-            Some((Thumb::Ready(tex), _)) => {
+            Some((Thumb::Ready(tex), ..)) => {
                 let uv = cover(tex.resolution_vec2(), img_rect.size());
                 let uv = if self.settings.mirror_preview { egui::Rect::from_min_max(egui::pos2(uv.max.x, uv.min.y), egui::pos2(uv.min.x, uv.max.y)) } else { uv };
                 let img = egui::Image::new(egui::load::SizedTexture::new(tex.id(), img_rect.size())).uv(uv).corner_radius(CORNER);
                 // Painted, not added: adding would shift the spacing of the grid.
                 (if usable { img } else { img.tint(Color32::from_white_alpha(70)) }).paint_at(ui, img_rect);
             }
-            Some((Thumb::Failed(e), _)) => {
+            Some((Thumb::Failed(e), ..)) => {
                 problem.get_or_insert_with(|| e.clone());
                 ui.painter().rect_filled(img_rect, CORNER, p.preview_bg);
             }
