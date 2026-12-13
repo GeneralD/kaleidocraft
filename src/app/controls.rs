@@ -37,11 +37,17 @@ pub(super) fn filled(ui: &mut egui::Ui, fill: Color32, edge: Color32, radius: f3
     .inner
 }
 
-/// A button showing only a symbol; `name` is its tooltip and what a screen reader says.
-pub(super) fn icon_button(ui: &mut egui::Ui, symbol: impl Into<egui::WidgetText>, name: &str) -> Response {
-    let button = egui::Button::new(symbol.into()).min_size(egui::Vec2::splat(ICON_BUTTON));
+/// The words a screen reader says for a button, in place of the icon drawn on it.
+pub(super) fn named(response: Response, name: &str) -> Response {
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), name));
+    response
+}
+
+/// A button showing only an icon; `name` is its tooltip and what a screen reader says.
+pub(super) fn icon_button(ui: &mut egui::Ui, icon: egui::RichText, name: &str) -> Response {
+    let button = egui::Button::new(icon.size(18.0)).min_size(egui::Vec2::splat(ICON_BUTTON));
     let response = ui.add(button);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
+    let response = named(response, name);
     focus_ring(ui, &response, 10.0);
     response.on_hover_text(name)
 }

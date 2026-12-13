@@ -4,6 +4,7 @@ mod camera;
 mod effects;
 mod filters;
 mod gpu;
+mod icons;
 mod menu_bar;
 mod mailbox;
 mod recorder;

@@ -12,6 +12,7 @@ publish = false
 dirs = "7.0.0"
 eframe = { version = "0.38.0", features = ["glow"] }
 egui = "0.38.0"
+egui-phosphor = { version = "0.15.0", features = ["fill"] }
 image = "0.25.10"
 nokhwa = { version = "0.10.11", features = ["input-native"] }
 open = "5.4.5"

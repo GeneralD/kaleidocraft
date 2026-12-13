@@ -2,9 +2,11 @@
 
 use super::thumbs::{REDRAW_AFTER_MS, Thumb};
 use super::cards::{BAD_ON_PAPER, FAINT, INK, cover, fitted, gap, heart_button, paper, tick, written};
+use super::brand::{LOGO_SIZE, wordmark};
 use super::controls::{filled, focus_ring, icon_button};
 use super::{App, Page, Tab};
 use crate::filters;
+use crate::icons;
 use crate::theme::{self, display, pal};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use std::time::Duration;
@@ -28,14 +30,25 @@ pub(super) fn window_drag(ui: &egui::Ui, rect: egui::Rect, name: &str) {
     }
 }
 
-pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).font(egui::FontId::new(14.0, display())).color(pal().accent));
+pub(super) fn heading(ui: &mut egui::Ui, icon: Option<RichText>, text: &str) {
+    ui.horizontal(|ui| {
+        if let Some(icon) = icon {
+            ui.label(icon.size(15.0).color(pal().accent));
+        }
+        ui.label(RichText::new(text).font(egui::FontId::new(14.0, display())).color(pal().accent));
+    });
 }
 
 /// A rounded on/off button, used for tabs, categories and backgrounds.
-pub(super) fn chip(ui: &mut egui::Ui, label: &str, on: bool, size: f32) -> bool {
-    let text = RichText::new(label).size(size).color(if on { pal().on_accent } else { pal().muted });
-    let button = egui::Button::new(if on { text.strong() } else { text }).min_size(Vec2::new(0.0, (size * 2.0).max(28.0)));
+pub(super) fn chip(ui: &mut egui::Ui, icon: Option<&str>, label: &str, on: bool, size: f32) -> bool {
+    let ink = if on { pal().on_accent } else { pal().muted };
+    let text = RichText::new(label).size(size).color(ink);
+    let text = if on { text.strong() } else { text };
+    let button = match icon {
+        Some(icon) => egui::Button::new((icons::regular(icon).size(size + 1.0).color(ink), text)),
+        None => egui::Button::new(text),
+    };
+    let button = button.min_size(Vec2::new(0.0, (size * 2.0).max(28.0)));
     let (fill, edge) = if on { (pal().accent, pal().accent) } else { (pal().card, pal().line) };
     let response = filled(ui, fill, edge, 16.0, button);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, label));
@@ -52,22 +65,22 @@ impl App {
         window_drag(ui, ui.max_rect(), "drag_top");
         ui.horizontal_centered(|ui| {
             ui.add_space(10.0 + WINDOW_BUTTONS_PAD);
-            ui.label(RichText::new("KALEIDO").font(egui::FontId::new(20.0, display())).color(pal().text));
-            ui.label(RichText::new("CRAFT").font(egui::FontId::new(20.0, display())).color(pal().accent));
+            ui.add(egui::Image::new(&self.logo).fit_to_exact_size(Vec2::splat(LOGO_SIZE)));
+            ui.label(wordmark(20.0));
             ui.add_space(14.0);
-            let search = egui::TextEdit::singleline(&mut self.search_text).hint_text("🔍").desired_width(260.0).margin(egui::Margin::symmetric(10, 6));
+            let search = egui::TextEdit::singleline(&mut self.search_text).hint_text(icons::regular(icons::MAGNIFYING_GLASS)).desired_width(260.0).margin(egui::Margin::symmetric(10, 6));
             if theme::field(ui, |ui| ui.add(search)).changed() {
                 self.tab = Tab::Filters;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(10.0);
-                let icon = if pal().dark { "☀" } else { "🌙" };
-                if icon_button(ui, icon, "Switch dark / light").clicked() {
+                let icon = if pal().dark { icons::SUN } else { icons::MOON };
+                if icon_button(ui, icons::regular(icon), "Switch dark / light").clicked() {
                     self.settings.theme = if pal().dark { "light" } else { "dark" }.to_string();
                     theme::apply(ui.ctx(), &self.settings.theme);
                     self.save_settings();
                 }
-                if icon_button(ui, "⚙", "Settings").clicked() {
+                if icon_button(ui, icons::regular(icons::GEAR), "Settings").clicked() {
                     self.page = Page::Settings;
                 }
             });
@@ -76,8 +89,8 @@ impl App {
 
     pub(super) fn tabs_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            for (label, tab) in [("🎛️ Filters", Tab::Filters), ("🏝️ Background", Tab::Background), ("💄 Face", Tab::Face)] {
-                if chip(ui, label, self.tab == tab, 15.0) {
+            for (icon, label, tab) in [(icons::SLIDERS_HORIZONTAL, "Filters", Tab::Filters), (icons::MOUNTAINS, "Background", Tab::Background), (icons::SMILEY, "Face", Tab::Face)] {
+                if chip(ui, Some(icon), label, self.tab == tab, 15.0) {
                     self.tab = tab;
                 }
             }
@@ -103,14 +116,14 @@ impl App {
 
     fn category_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            if chip(ui, "All", self.category.is_none(), 12.0) {
+            if chip(ui, None, "All", self.category.is_none(), 12.0) {
                 self.category = None;
             }
-            if chip(ui, "🕘 Recent", self.category == Some("recent"), 12.0) {
+            if chip(ui, Some(icons::CLOCK_COUNTER_CLOCKWISE), "Recent", self.category == Some("recent"), 12.0) {
                 self.category = Some("recent");
             }
-            for (key, label) in filters::CATEGORIES {
-                if chip(ui, label, self.category == Some(key), 12.0) {
+            for (key, icon, label) in filters::CATEGORIES {
+                if chip(ui, Some(icon), label, self.category == Some(key), 12.0) {
                     self.category = Some(key);
                 }
             }
@@ -150,7 +163,7 @@ impl App {
         }
         egui::ScrollArea::vertical().id_salt("filters").auto_shrink([false, false]).show(ui, |ui| {
             if !favorites.is_empty() {
-                heading(ui, "♥");
+                heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES");
                 self.filter_grid(ui, &favorites);
                 ui.add_space(8.0);
             }

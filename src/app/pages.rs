@@ -1,8 +1,10 @@
 //! The welcome page and the preferences.
 
-use super::controls::{filled, icon_button};
+use super::brand::wordmark;
+use super::controls::{filled, icon_button, named};
 use super::gallery::heading;
 use super::{App, Page};
+use crate::icons;
 use crate::theme::{self, display, pal};
 use crate::camera;
 use eframe::egui::{self, RichText, Vec2};
@@ -16,16 +18,17 @@ impl App {
     pub(super) fn onboarding_page(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.14);
-            ui.label(RichText::new("KALEIDOCRAFT").font(egui::FontId::new(34.0, display())).color(pal().text));
+            ui.label(wordmark(34.0));
             ui.add_space(6.0);
             ui.label(RichText::new("Filters, touch-ups and backgrounds for your camera.").size(18.0).color(pal().muted));
             ui.add_space(24.0);
-            for (title, text) in [
-                ("✨ Pick a filter", "More than a hundred are built in. Click one to use it."),
-                ("🖼 🙂 Look your best", "Choose a background, a face look and a filter; they are layered in that order."),
-                ("♡ Keep what you like", "Mark favorites, and save your own face looks."),
+            for (icon, title, text) in [
+                (icons::SPARKLE, "Pick a filter", "More than a hundred are built in. Click one to use it."),
+                (icons::SMILEY, "Look your best", "Choose a background, a face look and a filter; they are layered in that order."),
+                (icons::HEART, "Keep what you like", "Mark favorites, and save your own face looks."),
             ] {
-                ui.label(RichText::new(title).size(15.0).strong().color(pal().text));
+                let title = icons::titled(ui, icons::regular(icon).size(17.0).color(pal().accent), RichText::new(title).size(15.0).strong().color(pal().text));
+                ui.label(title);
                 ui.label(RichText::new(text).size(13.0).color(pal().muted));
                 ui.add_space(10.0);
             }
@@ -45,7 +48,7 @@ impl App {
         ui.horizontal(|ui| {
             // Esc goes back too, unless it is closing an open list.
             let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx());
-            if icon_button(ui, "←", "Back").clicked() || escaped {
+            if icon_button(ui, icons::regular(icons::ARROW_LEFT), "Back").clicked() || escaped {
                 self.reset_asked = false;
                 self.page = Page::Main;
             }
@@ -53,7 +56,7 @@ impl App {
         });
         ui.add_space(12.0);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            heading(ui, "APPEARANCE");
+            heading(ui, None, "APPEARANCE");
             ui.horizontal(|ui| {
                 for (label, mode) in [("Dark", "dark"), ("Light", "light"), ("Follow system", "system")] {
                     if ui.selectable_label(self.settings.theme == mode, label).clicked() {
@@ -79,7 +82,7 @@ impl App {
 
     fn camera_settings(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        heading(ui, "CAMERA");
+        heading(ui, None, "CAMERA");
         ui.horizontal(|ui| {
             if self.camera_names.is_empty() {
                 if ui.button("Find cameras").clicked() {
@@ -117,7 +120,7 @@ impl App {
         if !cfg!(target_os = "macos") {
             return;
         }
-        heading(ui, "WINDOW");
+        heading(ui, None, "WINDOW");
         if theme::field(ui, |ui| ui.checkbox(&mut self.settings.menu_bar_only, "Hide the Dock icon and keep KaleidoCraft in the menu bar")).changed() {
             self.save_settings();
             self.apply_menu_bar_mode(ui.ctx());
@@ -125,10 +128,10 @@ impl App {
     }
 
     fn file_settings(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "FILES");
+        heading(ui, None, "FILES");
         ui.label(RichText::new(format!("Photos: {}", photo_dir().display())).size(12.0).color(pal().muted));
         ui.horizontal(|ui| {
-            if ui.button("📁 Photos").on_hover_text("Open the photo folder").clicked() {
+            if named(ui.button((icons::regular(icons::FOLDER_OPEN), "Photos")), "Photos").on_hover_text("Open the photo folder").clicked() {
                 self.reveal(&photo_dir());
             }
         });

@@ -106,6 +106,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     let mut hand_list: Vec<String> = vec!["Kalam".into()];
     hand_list.extend(defaults);
     fonts.families.insert(hand(), hand_list);
+    crate::icons::install(&mut fonts);
     ctx.set_fonts(fonts);
 }
 

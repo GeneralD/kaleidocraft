@@ -93,6 +93,9 @@ KALEIDOCRAFT_DEBUG_FILTERS=1 cargo run --release -- --screenshot /tmp/kaleidocra
   (Apache-2.0). The portrait shows a person who does not exist.
 - Fonts: Orbitron, Inter, M PLUS 1p and Kalam, under the SIL Open Font License
   1.1. See [`assets/fonts/`](assets/fonts/).
+- Icons: [Phosphor Icons](https://phosphoricons.com/) through
+  [`egui-phosphor`](https://crates.io/crates/egui-phosphor), under the MIT
+  License, Copyright (c) 2020-present Phosphor Icons.
 
 ## License
 

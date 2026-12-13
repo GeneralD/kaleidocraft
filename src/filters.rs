@@ -3,13 +3,21 @@
 //! The short form of a shader only needs `vec3 effect(vec2 uv)`; the rest is added here.
 //! Running a filter happens on the graphics card, see `gpu.rs`.
 
+use crate::icons;
 use crate::gpu::{Gpu, Params};
 
 include!(concat!(env!("OUT_DIR"), "/builtins.rs"));
 
 /// (key, label) in the order shown.
-pub const CATEGORIES: [(&str, &str); 6] =
-    [("color", "🎨 Color"), ("film", "🎞️ Film"), ("glitch", "⚡ Glitch"), ("art", "🖌 Art"), ("warp", "🌀 Warp"), ("mood", "🌙 Mood")];
+/// (folder and key, icon, label)
+pub const CATEGORIES: [(&str, &str, &str); 6] = [
+    ("color", icons::PALETTE, "Color"),
+    ("film", icons::FILM_STRIP, "Film"),
+    ("glitch", icons::LIGHTNING, "Glitch"),
+    ("art", icons::PAINT_BRUSH, "Art"),
+    ("warp", icons::SPIRAL, "Warp"),
+    ("mood", icons::MOON, "Mood"),
+];
 
 const PRELUDE: &str = include_str!("../assets/filters/prelude.glsl");
 

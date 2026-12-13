@@ -4,10 +4,12 @@ use super::cards::{Card, Picked, card, gap};
 use super::{App, stand_in};
 use super::gallery::{chip, heading};
 use crate::effects::{self, Background};
+use crate::icons;
 use eframe::egui;
 
-/// (folder under `assets/backgrounds/`, label)
-pub(super) const SCENE_KINDS: [(&str, &str); 4] = [("nature", "🌿 Nature"), ("city", "🏙 City"), ("room", "🛋 Room"), ("fantasy", "🚀 Fantasy")];
+/// (folder under `assets/backgrounds/`, icon, label)
+pub(super) const SCENE_KINDS: [(&str, &str, &str); 4] =
+    [("nature", icons::TREE, "Nature"), ("city", icons::BUILDINGS, "City"), ("room", icons::COUCH, "Room"), ("fantasy", icons::ROCKET, "Fantasy")];
 
 /// Small pictures decoded per frame, so that opening the tab does not stall.
 const NEW_PER_FRAME: usize = 3;
@@ -118,11 +120,11 @@ impl App {
 
     fn scene_kinds_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            if chip(ui, "All", self.scene_kind.is_none(), 12.0) {
+            if chip(ui, None, "All", self.scene_kind.is_none(), 12.0) {
                 self.scene_kind = None;
             }
-            for (key, label) in SCENE_KINDS {
-                if chip(ui, label, self.scene_kind == Some(key), 12.0) {
+            for (key, icon, label) in SCENE_KINDS {
+                if chip(ui, Some(icon), label, self.scene_kind == Some(key), 12.0) {
                     self.scene_kind = Some(key);
                 }
             }
@@ -131,7 +133,7 @@ impl App {
 
     /// The "+" card: asks for a picture of the person's own and uses it as the background.
     fn add_picture_card(&mut self, ui: &mut egui::Ui) {
-        let add = Card { name: "Add picture", picture: Some(Err("＋")), ..Card::default() };
+        let add = Card { name: "Add picture", picture: Some(Err(icons::PLUS)), ..Card::default() };
         if let Some(Picked::Use) = card(ui, add) {
             self.add_own_picture();
         }
@@ -154,7 +156,7 @@ impl App {
             ui.add_space(6.0);
             let mut budget = NEW_PER_FRAME;
             if !self.settings.favorite_backgrounds.is_empty() {
-                heading(ui, "♥");
+                heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES");
                 let favorites = self.settings.favorite_backgrounds.clone();
                 self.background_cards(ui, &favorites, false, &mut budget);
                 ui.add_space(10.0);

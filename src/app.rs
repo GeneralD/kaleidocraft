@@ -1,6 +1,7 @@
 //! The window: its state and what the buttons do. Drawing is in the modules below.
 
 mod background_tab;
+mod brand;
 mod capture;
 mod cards;
 mod controls;
@@ -68,6 +69,7 @@ impl Toast {
 }
 
 pub struct App {
+    logo: egui::TextureHandle,
     settings: Settings,
     page: Page,
     tab: Tab,
@@ -142,6 +144,7 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<String>) -> Self {
         theme::install_fonts(&cc.egui_ctx);
+        let logo = brand::logo(&cc.egui_ctx);
         let settings = Settings::load();
         theme::apply(&cc.egui_ctx, &settings.theme);
         let list = filters::load_all();
@@ -149,6 +152,7 @@ impl App {
         let (tx, rx) = channel();
         let (cam_tx, cam_rx) = channel();
         let mut app = App {
+            logo,
             settings,
             page: if show_onboarding { Page::Onboarding } else { Page::Main },
             tab: Tab::Filters,

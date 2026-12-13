@@ -7,6 +7,7 @@ use crate::gpu;
 use crate::menu_bar;
 use crate::theme::pal;
 use eframe::egui::{self, RichText, Stroke};
+use crate::icons;
 use std::time::Duration;
 
 /// Width of the right-hand panel: wider on a wider window, so the preview grows with it.
@@ -154,7 +155,7 @@ impl App {
                         }
                     }
                     if sticky {
-                        close = icon_button(ui, "×", "Close this message").clicked();
+                        close = icon_button(ui, icons::regular(icons::X), "Close this message").clicked();
                     }
                 });
             });

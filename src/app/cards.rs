@@ -2,6 +2,7 @@
 //! with a handwritten name.
 
 use super::controls::focus_ring;
+use crate::icons;
 use crate::theme::{self, pal};
 use eframe::egui::{self, Color32, FontId, Stroke, Vec2};
 
@@ -35,8 +36,8 @@ pub(super) struct Card<'a> {
     pub delete: Option<bool>,
 }
 
-fn corner_text(ui: &egui::Ui, area: egui::Rect, text: &str, size: f32, colour: Color32) {
-    ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(size), colour);
+fn corner_text(ui: &egui::Ui, area: egui::Rect, text: &str, font: FontId, colour: Color32) {
+    ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, text, font, colour);
 }
 
 /// The gap between cards on a wrapped row: a little more air between the paper sheets.
@@ -76,7 +77,8 @@ pub(super) fn heart_button(ui: &egui::Ui, id: egui::Id, at: egui::Pos2, liked: b
     if on_picture || lively {
         ui.painter().circle_filled(at, if lively { 13.0 } else { 11.0 }, PAPER);
     }
-    corner_text(ui, area, if liked { "♥" } else { "♡" }, if lively { 18.0 } else { 16.0 }, if liked || lively { HEART } else { FAINT });
+    let family = if liked { icons::filled_family() } else { icons::family() };
+    corner_text(ui, area, icons::HEART, FontId::new(if lively { 18.0 } else { 16.0 }, family), if liked || lively { HEART } else { FAINT });
     let said = if liked { format!("Remove {name} from Favorites") } else { format!("Add {name} to Favorites") };
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, liked, &said));
     focus_ring(ui, &response, 13.0);
@@ -94,10 +96,10 @@ fn delete_button(ui: &egui::Ui, id: egui::Id, corner: egui::Pos2, asking: bool, 
     let lively = response.hovered() || response.has_focus();
     if asking {
         ui.painter().rect_filled(area, 12.0, BAD_ON_PAPER);
-        corner_text(ui, area, "Delete?", 13.0, Color32::WHITE);
+        corner_text(ui, area, "Delete?", FontId::proportional(13.0), Color32::WHITE);
     } else {
         ui.painter().circle_filled(area.center(), if lively { 12.0 } else { 10.0 }, PAPER);
-        corner_text(ui, area, "×", 17.0, if lively { BAD_ON_PAPER } else { FAINT });
+        corner_text(ui, area, icons::X, FontId::new(14.0, icons::family()), if lively { BAD_ON_PAPER } else { FAINT });
     }
     let said = if asking { format!("Confirm deleting {name}") } else { format!("Delete {name}") };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
@@ -153,7 +155,9 @@ pub(super) fn card(ui: &mut egui::Ui, c: Card) -> Option<Picked> {
                 }
                 Err(word) => {
                     ui.painter().rect_filled(area, 2.0, pal().preview_bg);
-                    corner_text(ui, area, word, 13.0, Color32::from_gray(170));
+                    // The "add" card shows a plus sign, which lives in the icon font.
+                    let font = if word == icons::PLUS { FontId::new(28.0, icons::family()) } else { FontId::proportional(13.0) };
+                    corner_text(ui, area, word, font, Color32::from_gray(170));
                 }
             }
             rect.left_bottom() + Vec2::new(14.0, -31.0)
@@ -198,6 +202,7 @@ mod tests {
     /// Draws one card at the top left, clicks at `at` and returns what the card answered.
     fn click(favorite: Option<bool>, delete: Option<bool>, at: egui::Pos2) -> Option<Picked> {
         let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
         let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let mut answer = None;
         for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
@@ -217,6 +222,7 @@ mod tests {
     /// Presses Tab `tabs` times on one card, then Enter, and returns what the card answered.
     fn keys(tabs: usize) -> Option<Picked> {
         let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
         let press = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
         let release = |key| egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() };
         let mut frames = vec![vec![]];

@@ -3,9 +3,11 @@
 use super::App;
 use super::look_thumbs::PICTURE;
 use super::cards::{Card, Picked, card, gap};
+use super::controls::named;
 use super::gallery::{chip, heading};
 use crate::effects::Effects;
 use crate::effects::looks::{SavedLook, TOUCH_UPS, face_name, free_name, ready_made};
+use crate::icons;
 use crate::theme::pal;
 use eframe::egui::{self, RichText};
 use std::time::{Duration, Instant};
@@ -101,7 +103,7 @@ impl App {
         if self.settings.favorite_looks.is_empty() && !self.settings.saved_looks.iter().any(|l| l.favorite) {
             return;
         }
-        heading(ui, "♥");
+        heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES");
         ui.horizontal_wrapped(|ui| {
             gap(ui);
             self.ready_made_cards(ui, true);
@@ -111,7 +113,7 @@ impl App {
     }
 
     fn all_looks(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "LOOKS");
+        heading(ui, None, "LOOKS");
         ui.horizontal_wrapped(|ui| {
             gap(ui);
             let off = !self.settings.effects.touches_face();
@@ -136,12 +138,12 @@ impl App {
     }
 
     fn my_looks(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "💾 MY LOOKS");
+        heading(ui, Some(icons::regular(icons::FLOPPY_DISK)), "MY LOOKS");
         ui.horizontal(|ui| {
             let name = egui::TextEdit::singleline(&mut self.look_name).hint_text("Name (optional)").desired_width(200.0);
             let entered = crate::theme::field(ui, |ui| ui.add(name)).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let can = self.settings.effects.touches_face();
-            let button = ui.add_enabled(can, egui::Button::new("💾 Save"));
+            let button = named(ui.add_enabled(can, egui::Button::new((icons::regular(icons::FLOPPY_DISK), "Save"))), "Save");
             if button.on_hover_text("Save the current face settings").on_disabled_hover_text("Turn on a face setting first").clicked() || (entered && can) {
                 self.save_look();
             }
@@ -156,12 +158,12 @@ impl App {
     }
 
     fn touch_up(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "TOUCH-UP");
+        heading(ui, None, "TOUCH-UP");
         ui.horizontal(|ui| {
             let fx = &mut self.settings.effects;
             for (label, [smooth, under_eye, bright_eyes]) in TOUCH_UPS {
                 let on = fx.smooth == smooth && fx.under_eye == under_eye && fx.bright_eyes == bright_eyes;
-                if chip(ui, label, on, 12.0) {
+                if chip(ui, None, label, on, 12.0) {
                     (fx.smooth, fx.under_eye, fx.bright_eyes) = (smooth, under_eye, bright_eyes);
                     self.unsaved = true;
                 }
@@ -178,7 +180,7 @@ impl App {
     }
 
     fn make_up(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "MAKE-UP");
+        heading(ui, None, "MAKE-UP");
         let fx = &mut self.settings.effects;
         let rows = [
             ("Lip colour", &mut fx.lips, Some(&mut fx.lip_colour)),
