@@ -78,8 +78,11 @@ jobs:
           TAP_TOKEN: ${{ secrets.HOMEBREW_PAT }}
         run: |
           [ -n "$TAP_TOKEN" ] || { echo "::error::The HOMEBREW_PAT secret is not set"; exit 1; }
-          allowed=$(GH_TOKEN="$TAP_TOKEN" gh api repos/GeneralD/homebrew-tap --jq .permissions.push)
-          [ "$allowed" = true ] || { echo "::error::HOMEBREW_PAT cannot write to GeneralD/homebrew-tap"; exit 1; }
+          # The API's `permissions` field describes the token's owner, not what the token may do. So ask
+          # for a write that cannot succeed, a branch at a commit that does not exist: a token that
+          # may write is told the object is missing, any other is refused, and nothing is created.
+          reply=$(GH_TOKEN="$TAP_TOKEN" gh api -X POST repos/GeneralD/homebrew-tap/git/refs -f ref=refs/heads/write-probe -f sha=0000000000000000000000000000000000000000 2>&1 || true)
+          grep -q "Object does not exist" <<<"$reply" || { echo "$reply"; echo "::error::HOMEBREW_PAT cannot write to GeneralD/homebrew-tap"; exit 1; }
 
       # A released file is never replaced: the cask pins its checksum.
       - name: Publish the release if this version has none
