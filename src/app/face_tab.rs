@@ -109,7 +109,9 @@ impl App {
                 },
                 cell,
             );
-            if let Some(picked) = card(ui, egui::Id::unique(("saved-look", favorites_only, &look.name)), c) {
+            // The settings file can hold two looks of one name: the earlier ones are counted.
+            let twin = self.settings.saved_looks[..i].iter().filter(|other| other.name == look.name).count();
+            if let Some(picked) = card(ui, egui::Id::unique(("saved-look", favorites_only, &look.name, twin)), c) {
                 asked = Some((i, picked));
             }
         }
