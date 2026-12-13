@@ -28,7 +28,8 @@ macOS may ask for camera access again after an upgrade.
   previewed live on each card. Search by name (<kbd>⌘</kbd> + <kbd>F</kbd>), mark
   favorites, and give a favorite a <kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>9</kbd>
   shortcut. <kbd>⌘</kbd> + <kbd>Return</kbd> takes a photo and <kbd>⌘</kbd> +
-  <kbd>R</kbd> starts and stops a recording.
+  <kbd>R</kbd> starts and stops a recording. <kbd>⌘</kbd> + <kbd>,</kbd> opens
+  Settings.
 - **Background**: keep the room, blur it, or replace it with one of 24 built-in
   scenes (nature, city, room, fantasy) or a picture of your own.
 - **Face**: touch-ups (smooth skin, brighten, dark circles, bright eyes) and
@@ -41,7 +42,9 @@ macOS may ask for camera access again after an upgrade.
 - **Virtual camera**: whenever the camera is running, the filtered picture also
   goes to OBS Virtual Camera, so Zoom, Meet, Teams and others can use it. There
   is no switch to turn on.
-- **Menu bar mode**: hide the Dock icon and keep the app in the menu bar.
+- **Menu bar mode**: hide the Dock icon and keep the app in the menu bar. While
+  its menu is open, <kbd>⌘</kbd> + <kbd>O</kbd> shows the window, <kbd>⌘</kbd> +
+  <kbd>,</kbd> opens Settings and <kbd>⌘</kbd> + <kbd>Q</kbd> quits.
 - **Private by design**: no network connections. Face and person detection run
   on the device with Apple's Vision framework.
 
