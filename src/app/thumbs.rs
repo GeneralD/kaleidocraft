@@ -26,20 +26,25 @@ pub(super) struct CardSource {
     picture: Option<(usize, usize, Vec<u8>, Instant)>,
     /// The face and background settings the copy was taken under.
     effects: Effects,
+    /// Whether a copy taken under these settings has shown them in full.
+    ready: bool,
 }
 
 impl CardSource {
-    /// Copy `frame` when the copy held is old or shows other effects. True when there was none to
-    /// go on with: pictures that hold still are then drawn again.
-    pub(super) fn offer(&mut self, frame: &camera::Frame, effects: &Effects) -> bool {
-        let outdated = self.picture.is_none() || self.effects != *effects;
+    /// Copy `frame` when the copy held is old, shows other effects, or this one is the first to
+    /// show them in full (`ready`). True when pictures that hold still are to be drawn again.
+    pub(super) fn offer(&mut self, frame: &camera::Frame, effects: &Effects, ready: bool) -> bool {
+        let changed = self.picture.is_none() || self.effects != *effects;
+        let first_in_full = ready && !self.ready;
         let old = self.picture.as_ref().is_some_and(|p| p.3.elapsed().as_millis() > SOURCE_KEPT_MS);
-        if !outdated && !old {
+        if !changed && !first_in_full && !old {
             return false;
         }
+        // Once per settings, so that a failure that comes and goes does not draw them over and over.
+        self.ready = ready || (self.ready && !changed);
         self.picture = Some(small_copy(frame));
         self.effects = effects.clone();
-        outdated
+        changed || first_in_full
     }
 }
 
@@ -112,17 +117,34 @@ mod tests {
         let frame = camera::Frame { width: 4, height: 4, rgb: vec![0; 48] };
         let mut source = CardSource::default();
         let plain = Effects::default();
-        assert!(source.offer(&frame, &plain));
-        assert!(!source.offer(&frame, &plain));
+        assert!(source.offer(&frame, &plain, true));
+        assert!(!source.offer(&frame, &plain, true));
         let blurred = Effects { background: Background::Blur, ..plain.clone() };
-        assert!(source.offer(&frame, &blurred));
-        assert!(!source.offer(&frame, &blurred));
+        assert!(source.offer(&frame, &blurred, true));
+        assert!(!source.offer(&frame, &blurred, true));
         // A moment later the same effects still get a newer picture, with nothing to draw anew.
         let taken = source.picture.as_mut().ok_or("a picture")?;
         taken.3 = taken.3.checked_sub(Duration::from_millis(300)).ok_or("a clock old enough")?;
         let newer = camera::Frame { width: 4, height: 4, rgb: vec![200; 48] };
-        assert!(!source.offer(&newer, &blurred));
+        assert!(!source.offer(&newer, &blurred, true));
         assert_eq!(source.picture.as_ref().and_then(|p| p.2.first()), Some(&200));
+        Ok(())
+    }
+
+    #[test]
+    fn the_card_source_is_retaken_once_the_person_has_been_looked_for() -> Result<(), Box<dyn std::error::Error>> {
+        let frame = camera::Frame { width: 4, height: 4, rgb: vec![0; 48] };
+        let mut source = CardSource::default();
+        let blurred = Effects { background: Background::Blur, ..Effects::default() };
+        assert!(source.offer(&frame, &blurred, false));
+        assert!(!source.offer(&frame, &blurred, false));
+        assert!(source.offer(&frame, &blurred, true));
+        assert!(!source.offer(&frame, &blurred, true));
+        // A failure that passes does not have the pictures drawn once more.
+        let taken = source.picture.as_mut().ok_or("a picture")?;
+        taken.3 = taken.3.checked_sub(Duration::from_millis(300)).ok_or("a clock old enough")?;
+        assert!(!source.offer(&frame, &blurred, false));
+        assert!(!source.offer(&frame, &blurred, true));
         Ok(())
     }
 }

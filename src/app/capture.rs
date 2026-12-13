@@ -140,8 +140,11 @@ impl App {
     fn process_frame(&mut self, mut frame: camera::Frame) {
         self.apply_effects(&mut frame);
         // Pictures that hold still are drawn once more when the camera's own picture arrives, and
-        // again when the face or the background is changed.
-        if self.card_source.offer(&frame, &self.settings.effects) && self.settings.reduce_motion {
+        // again when the face or the background is changed or has been found.
+        // The face and the person are looked for in the background, so the first pictures lack them,
+        // and so does one where the search or the drawing failed.
+        let ready = self.settings.effects.is_off() || (self.effects_error.is_none() && matches!(self.studio.status(), Some(Ok(_))));
+        if self.card_source.offer(&frame, &self.settings.effects, ready) && self.settings.reduce_motion {
             self.thumbs.clear();
         }
         self.apply_filter(&mut frame);
