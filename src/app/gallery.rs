@@ -1,7 +1,7 @@
 //! The app bar, the tabs and the filter cards.
 
 use super::thumbs::{REDRAW_AFTER_MS, Thumb};
-use super::cards::{BAD_ON_PAPER, FAINT, INK, cover, fitted, gap, heart_button, paper, tick, written};
+use super::cards::{BAD_ON_PAPER, CORNER, FAINT, INK, cover, fitted, gap, heart_button, paper, tick, written};
 use super::brand::{LOGO_SIZE, wordmark};
 use super::controls::{filled, focus_ring, icon_button};
 use super::{App, Page, Tab};
@@ -30,25 +30,37 @@ pub(super) fn window_drag(ui: &egui::Ui, rect: egui::Rect, name: &str) {
     }
 }
 
-pub(super) fn heading(ui: &mut egui::Ui, icon: Option<RichText>, text: &str) {
+/// Cards sit this far apart.
+pub(super) const CARD_GAP: f32 = 16.0;
+
+/// The title of a section, how many things are in it, and a rule to the edge.
+pub(super) fn heading(ui: &mut egui::Ui, icon: Option<RichText>, title: &str, count: Option<usize>) {
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
         if let Some(icon) = icon {
-            ui.label(icon.size(15.0).color(pal().accent));
+            ui.label(icon.size(16.0).color(pal().accent));
         }
-        ui.label(RichText::new(text).font(egui::FontId::new(14.0, display())).color(pal().accent));
+        ui.label(RichText::new(title).font(egui::FontId::new(14.0, display())).variation("wght", 700.0).color(pal().accent));
+        if let Some(count) = count {
+            ui.label(RichText::new(format!("· {count}")).size(12.0).color(pal().muted));
+        }
+        let (rest, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
+        ui.painter().hline(rest.x_range(), rest.center().y, egui::Stroke::new(1.0, pal().line));
     });
+    ui.add_space(4.0);
 }
 
 /// A rounded on/off button, used for tabs, categories and backgrounds.
 pub(super) fn chip(ui: &mut egui::Ui, icon: Option<&str>, label: &str, on: bool, size: f32) -> bool {
     let ink = if on { pal().on_accent } else { pal().muted };
     let text = RichText::new(label).size(size).color(ink);
-    let text = if on { text.strong() } else { text };
+    let text = if on { theme::semibold(text) } else { text };
     let button = match icon {
         Some(icon) => egui::Button::new((icons::regular(icon).size(size + 1.0).color(ink), text)),
         None => egui::Button::new(text),
     };
-    let button = button.min_size(Vec2::new(0.0, (size * 2.0).max(28.0)));
+    // A chip that does not fit goes to the next row whole, instead of folding its word.
+    let button = button.wrap_mode(egui::TextWrapMode::Extend).min_size(Vec2::new(0.0, (size * 2.0).max(28.0)));
     let (fill, edge) = if on { (pal().accent, pal().accent) } else { (pal().card, pal().line) };
     let response = filled(ui, fill, edge, 16.0, button);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, label));
@@ -64,16 +76,16 @@ impl App {
     pub(super) fn top_bar(&mut self, ui: &mut egui::Ui) {
         window_drag(ui, ui.max_rect(), "drag_top");
         ui.horizontal_centered(|ui| {
-            ui.add_space(10.0 + WINDOW_BUTTONS_PAD);
+            ui.add_space(12.0 + WINDOW_BUTTONS_PAD);
             ui.add(egui::Image::new(&self.logo).fit_to_exact_size(Vec2::splat(LOGO_SIZE)));
             ui.label(wordmark(20.0));
-            ui.add_space(14.0);
+            ui.add_space(16.0);
             let search = egui::TextEdit::singleline(&mut self.search_text).hint_text(icons::regular(icons::MAGNIFYING_GLASS)).desired_width(260.0).margin(egui::Margin::symmetric(10, 6));
             if theme::field(ui, |ui| ui.add(search)).changed() {
                 self.tab = Tab::Filters;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(10.0);
+                ui.add_space(12.0);
                 let icon = if pal().dark { icons::SUN } else { icons::MOON };
                 if icon_button(ui, icons::regular(icon), "Switch dark / light").clicked() {
                     self.settings.theme = if pal().dark { "light" } else { "dark" }.to_string();
@@ -90,7 +102,7 @@ impl App {
     pub(super) fn tabs_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             for (icon, label, tab) in [(icons::SLIDERS_HORIZONTAL, "Filters", Tab::Filters), (icons::MOUNTAINS, "Background", Tab::Background), (icons::SMILEY, "Face", Tab::Face)] {
-                if chip(ui, Some(icon), label, self.tab == tab, 15.0) {
+                if chip(ui, Some(icon), label, self.tab == tab, 14.0) {
                     self.tab = tab;
                 }
             }
@@ -133,7 +145,7 @@ impl App {
     fn filter_grid(&mut self, ui: &mut egui::Ui, listed: &[usize]) {
         let avail = ui.available_width();
         let cols = ((avail / 170.0).floor() as usize).max(1);
-        let size = ((avail - (cols as f32 - 1.0) * 14.0) / cols as f32 - 2.0).clamp(110.0, 220.0);
+        let size = ((avail - (cols as f32 - 1.0) * CARD_GAP) / cols as f32 - 2.0).clamp(110.0, 220.0);
         gap(ui);
         for row in listed.chunks(cols) {
             ui.horizontal(|ui| {
@@ -144,12 +156,24 @@ impl App {
         }
     }
 
+    /// What the list under the favorites holds.
+    fn section_title(&self) -> String {
+        if !self.search_text.trim().is_empty() {
+            return "MATCHES".to_string();
+        }
+        match self.category {
+            None => "ALL FILTERS".to_string(),
+            Some("recent") => "RECENT".to_string(),
+            Some(key) => filters::CATEGORIES.iter().find(|c| c.0 == key).map_or(key, |c| c.2).to_uppercase(),
+        }
+    }
+
     pub(super) fn filters_tab(&mut self, ui: &mut egui::Ui) {
         self.category_row(ui);
         if let Some(e) = &self.gpu_error {
             ui.label(RichText::new(format!("Filters are off: {e}")).size(12.0).color(pal().bad));
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let (listed, favorites) = self.listed();
         if listed.is_empty() {
             let message = match self.category {
@@ -157,16 +181,18 @@ impl App {
                 Some("recent") => "Filters you pick will show up here.",
                 _ => "Nothing here.",
             };
-            ui.add_space(30.0);
+            ui.add_space(24.0);
             ui.label(RichText::new(message).color(pal().muted));
             return;
         }
         egui::ScrollArea::vertical().id_salt("filters").auto_shrink([false, false]).show(ui, |ui| {
             if !favorites.is_empty() {
-                heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES");
+                heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites.len()));
                 self.filter_grid(ui, &favorites);
                 ui.add_space(8.0);
             }
+            // "None" is the way to switch filters off, not one of them.
+            heading(ui, None, &self.section_title(), Some(listed.iter().filter(|i| **i != 0).count()));
             self.filter_grid(ui, &listed);
         });
         if self.cam.is_some() {
@@ -193,16 +219,16 @@ impl App {
             Some((Thumb::Ready(tex), _)) => {
                 let uv = cover(tex.resolution_vec2(), img_rect.size());
                 let uv = if self.settings.mirror_preview { egui::Rect::from_min_max(egui::pos2(uv.max.x, uv.min.y), egui::pos2(uv.min.x, uv.max.y)) } else { uv };
-                let img = egui::Image::new(egui::load::SizedTexture::new(tex.id(), img_rect.size())).uv(uv).corner_radius(2.0);
+                let img = egui::Image::new(egui::load::SizedTexture::new(tex.id(), img_rect.size())).uv(uv).corner_radius(CORNER);
                 // Painted, not added: adding would shift the spacing of the grid.
                 (if usable { img } else { img.tint(Color32::from_white_alpha(70)) }).paint_at(ui, img_rect);
             }
             Some((Thumb::Failed(e), _)) => {
                 problem.get_or_insert_with(|| e.clone());
-                ui.painter().rect_filled(img_rect, 2.0, p.preview_bg);
+                ui.painter().rect_filled(img_rect, CORNER, p.preview_bg);
             }
             None => {
-                ui.painter().rect_filled(img_rect, 2.0, p.preview_bg);
+                ui.painter().rect_filled(img_rect, CORNER, p.preview_bg);
             }
         }
         let width = size - 28.0;

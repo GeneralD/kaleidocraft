@@ -1,5 +1,5 @@
 //! Colours, fonts and widget looks for the dark and the light theme.
-use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
+use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, RichText, Stroke, TextStyle, Vec2, Visuals};
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -110,6 +110,34 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// The weight of a choice that is in force and of the main action.
+pub fn semibold(text: RichText) -> RichText {
+    text.variation("wght", 600.0)
+}
+
+/// The one shadow: under the sheets of paper, menus and messages.
+pub fn shadow() -> egui::Shadow {
+    egui::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(if pal().dark { 120 } else { 40 }) }
+}
+
+/// Four text sizes, space in steps of four, and buttons tall enough to hit.
+fn measures(style: &mut egui::Style) {
+    style.text_styles = [
+        (TextStyle::Small, FontId::proportional(12.0)),
+        (TextStyle::Body, FontId::proportional(14.0)),
+        (TextStyle::Button, FontId::proportional(14.0)),
+        (TextStyle::Heading, FontId::proportional(20.0)),
+        (TextStyle::Monospace, FontId::monospace(12.0)),
+    ]
+    .into();
+    style.spacing.item_spacing = Vec2::new(8.0, 4.0);
+    style.spacing.button_padding = Vec2::new(8.0, 4.0);
+    style.spacing.interact_size.y = 28.0;
+    style.spacing.slider_width = 200.0;
+    // No grey wash over the last row of a list.
+    style.spacing.scroll.fade.strength = 0.0;
+}
+
 /// Draw text fields and tick boxes with an edge that can be found (see `Pal::control`).
 pub fn field<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.scope(|ui| {
@@ -122,7 +150,11 @@ pub fn field<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 /// Draw sliders with a rail that can be found.
 pub fn rail<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.scope(|ui| {
-        ui.visuals_mut().widgets.inactive.bg_fill = pal().control;
+        let visuals = ui.visuals_mut();
+        visuals.widgets.inactive.bg_fill = pal().control;
+        // The part up to the value is painted in the accent colour.
+        visuals.slider_trailing_fill = true;
+        visuals.selection.bg_fill = pal().accent;
         add(ui)
     })
     .inner
@@ -167,5 +199,8 @@ pub fn apply(ctx: &egui::Context, mode: &str) {
     v.widgets.active.bg_stroke = Stroke::new(1.0, p.accent);
     v.widgets.open.bg_fill = p.card_hover;
     v.widgets.open.weak_bg_fill = p.card_hover;
+    v.popup_shadow = shadow();
+    v.window_shadow = shadow();
+    ctx.all_styles_mut(measures);
     ctx.set_visuals(v);
 }

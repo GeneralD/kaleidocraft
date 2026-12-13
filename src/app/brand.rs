@@ -11,7 +11,7 @@ const LOGO_PIXELS: u32 = 96;
 pub(super) fn wordmark(size: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     for (part, color) in [("Kaleido", pal().text), ("Craft", pal().accent)] {
-        let format = TextFormat { font_id: FontId::new(size, display()), color, coords: VariationCoords::new([("wght", 800.0)]), ..Default::default() };
+        let format = TextFormat { font_id: FontId::new(size, display()), color, coords: VariationCoords::new([("wght", 700.0)]), ..Default::default() };
         job.append(part, 0.0, format);
     }
     job

@@ -88,7 +88,7 @@ impl App {
             let again = self.cam_error.is_some() || self.cam_denied;
             let label = if again { "Try again" } else { "Start camera" };
             let play = icons::filled(icons::PLAY).size(16.0).color(pal().on_accent);
-            let start = egui::Button::new((play, RichText::new(label).size(14.0).strong().color(pal().on_accent))).min_size(Vec2::new(ui.available_width(), 38.0));
+            let start = egui::Button::new((play, theme::semibold(RichText::new(label).size(14.0).color(pal().on_accent)))).min_size(Vec2::new(ui.available_width(), 38.0));
             if named(filled(ui, pal().accent, pal().accent, 19.0, start), label).clicked() {
                 self.start_camera(&ctx);
             }
@@ -124,7 +124,8 @@ impl App {
                     ui.add_space(ICON_BUTTON + ui.spacing().item_spacing.x);
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let name = RichText::new(chosen).strong().color(if on { pal().accent } else { pal().muted });
+                    let name = RichText::new(chosen).color(if on { pal().accent } else { pal().muted });
+                    let name = if on { theme::semibold(name) } else { name };
                     let value = egui::Button::new(name).frame_when_inactive(false).wrap_mode(egui::TextWrapMode::Truncate);
                     if ui.add(value).on_hover_text(format!("{chosen}\nChange the {}", label.to_lowercase())).clicked() {
                         self.tab = tab;
@@ -201,7 +202,7 @@ impl App {
             ui.add_enabled_ui(ready, |ui| {
                 let (fill, ink) = if ready { (pal().accent, pal().on_accent) } else { (pal().card, pal().muted) };
                 let camera = icons::regular(icons::CAMERA).size(18.0).color(ink);
-                let photo = egui::Button::new((camera, RichText::new("Photo").size(14.0).strong().color(ink))).min_size(Vec2::new(half, 38.0));
+                let photo = egui::Button::new((camera, theme::semibold(RichText::new("Photo").size(14.0).color(ink)))).min_size(Vec2::new(half, 38.0));
                 if named(filled(ui, fill, pal().line, 19.0, photo), "Photo").on_hover_text("Take photo").on_disabled_hover_text("Start the camera first").clicked() {
                     self.take_photo();
                 }

@@ -2,6 +2,7 @@
 //! with a handwritten name.
 
 use super::controls::focus_ring;
+use super::gallery::CARD_GAP;
 use crate::icons;
 use crate::theme::{self, pal};
 use eframe::egui::{self, Color32, FontId, Stroke, Vec2};
@@ -14,6 +15,9 @@ pub(super) const INK: Color32 = Color32::from_rgb(0x2E, 0x2A, 0x27);
 pub(super) const FAINT: Color32 = Color32::from_rgb(0x6E, 0x68, 0x60);
 /// The error colour on paper (the theme's own is too light there).
 pub(super) const BAD_ON_PAPER: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
+
+/// Corner of a sheet of paper and of the photo on it.
+pub(super) const CORNER: f32 = 4.0;
 
 /// What a click on a card asked for.
 pub(super) enum Picked {
@@ -42,7 +46,7 @@ fn corner_text(ui: &egui::Ui, area: egui::Rect, text: &str, font: FontId, colour
 
 /// The gap between cards on a wrapped row: a little more air between the paper sheets.
 pub(super) fn gap(ui: &mut egui::Ui) {
-    ui.spacing_mut().item_spacing = Vec2::new(18.0, 16.0);
+    ui.spacing_mut().item_spacing = Vec2::splat(CARD_GAP);
 }
 
 /// The text cut down with "…" until it fits in `width` points, so it never runs past its card.
@@ -96,7 +100,7 @@ fn delete_button(ui: &egui::Ui, id: egui::Id, corner: egui::Pos2, asking: bool, 
     let lively = response.hovered() || response.has_focus();
     if asking {
         ui.painter().rect_filled(area, 12.0, BAD_ON_PAPER);
-        corner_text(ui, area, "Delete?", FontId::proportional(13.0), Color32::WHITE);
+        corner_text(ui, area, "Delete?", FontId::proportional(12.0), Color32::WHITE);
     } else {
         ui.painter().circle_filled(area.center(), if lively { 12.0 } else { 10.0 }, PAPER);
         corner_text(ui, area, icons::X, FontId::new(14.0, icons::family()), if lively { BAD_ON_PAPER } else { FAINT });
@@ -120,11 +124,10 @@ pub(super) fn cover(picture: Vec2, area: Vec2) -> egui::Rect {
 
 /// The paper of an instant photo with a soft shadow under it; `on` marks the card in use.
 pub(super) fn paper(ui: &egui::Ui, rect: egui::Rect, hovered: bool, on: bool) {
-    let shadow = Color32::from_black_alpha(if pal().dark { 110 } else { 50 });
-    ui.painter().rect_filled(rect.translate(Vec2::new(1.0, 3.0)), 3.0, shadow);
-    ui.painter().rect_filled(rect, 3.0, if hovered { PAPER_HOVER } else { PAPER });
+    ui.painter().add(theme::shadow().as_shape(rect, CORNER));
+    ui.painter().rect_filled(rect, CORNER, if hovered { PAPER_HOVER } else { PAPER });
     if on {
-        ui.painter().rect_stroke(rect, 3.0, Stroke::new(3.0, pal().accent), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(rect, CORNER, Stroke::new(3.0, pal().accent), egui::StrokeKind::Outside);
     }
 }
 
@@ -151,12 +154,12 @@ pub(super) fn card(ui: &mut egui::Ui, c: Card) -> Option<Picked> {
                 Ok(texture) => {
                     // Painted, not added: adding would move the next card down.
                     let uv = cover(texture.resolution_vec2(), area.size());
-                    egui::Image::new(egui::load::SizedTexture::new(texture.id(), area.size())).uv(uv).corner_radius(2.0).paint_at(ui, area);
+                    egui::Image::new(egui::load::SizedTexture::new(texture.id(), area.size())).uv(uv).corner_radius(CORNER).paint_at(ui, area);
                 }
                 Err(word) => {
-                    ui.painter().rect_filled(area, 2.0, pal().preview_bg);
+                    ui.painter().rect_filled(area, CORNER, pal().preview_bg);
                     // The "add" card shows a plus sign, which lives in the icon font.
-                    let font = if word == icons::PLUS { FontId::new(28.0, icons::family()) } else { FontId::proportional(13.0) };
+                    let font = if word == icons::PLUS { FontId::new(28.0, icons::family()) } else { FontId::proportional(12.0) };
                     corner_text(ui, area, word, font, Color32::from_gray(170));
                 }
             }

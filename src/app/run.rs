@@ -5,7 +5,7 @@ use super::gallery::window_drag;
 use super::{Action, App, Page, Tab};
 use crate::gpu;
 use crate::menu_bar;
-use crate::theme::pal;
+use crate::theme::{self, pal};
 use eframe::egui::{self, RichText, Stroke};
 use crate::icons;
 use std::time::Duration;
@@ -137,7 +137,7 @@ impl App {
         let mut chosen = None;
         egui::Area::new(egui::Id::unique("toast")).anchor(egui::Align2::CENTER_BOTTOM, [-side / 2.0, -16.0]).order(egui::Order::Foreground).show(ctx, |ui| {
             let edge = if sticky { pal().bad } else { pal().accent };
-            egui::Frame::new().fill(pal().card).stroke(Stroke::new(1.0, edge)).corner_radius(18.0).inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
+            egui::Frame::new().fill(pal().card).stroke(Stroke::new(1.0, edge)).corner_radius(16.0).shadow(theme::shadow()).inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.set_max_width(room);

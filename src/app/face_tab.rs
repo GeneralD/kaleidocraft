@@ -5,13 +5,15 @@ use super::look_thumbs::PICTURE;
 use super::cards::{Card, Picked, card, gap};
 use super::controls::named;
 use super::gallery::{chip, heading};
-use crate::effects::Effects;
+use crate::effects::{Background, Effects};
 use crate::effects::looks::{SavedLook, TOUCH_UPS, face_name, free_name, ready_made};
 use crate::icons;
 use crate::theme::pal;
 use eframe::egui::{self, RichText};
 use std::time::{Duration, Instant};
 
+/// Width of the column of slider names.
+const SLIDER_NAME: f32 = 96.0;
 /// How long a clicked delete cross waits for the second click.
 const DELETE_QUESTION: Duration = Duration::from_secs(4);
 
@@ -103,17 +105,18 @@ impl App {
         if self.settings.favorite_looks.is_empty() && !self.settings.saved_looks.iter().any(|l| l.favorite) {
             return;
         }
-        heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES");
+        let favorites = self.settings.favorite_looks.len() + self.settings.saved_looks.iter().filter(|l| l.favorite).count();
+        heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites));
         ui.horizontal_wrapped(|ui| {
             gap(ui);
             self.ready_made_cards(ui, true);
             self.saved_cards(ui, true);
         });
-        ui.add_space(10.0);
+        ui.add_space(12.0);
     }
 
     fn all_looks(&mut self, ui: &mut egui::Ui) {
-        heading(ui, None, "LOOKS");
+        heading(ui, None, "LOOKS", Some(ready_made(&Background::Keep).count()));
         ui.horizontal_wrapped(|ui| {
             gap(ui);
             let off = !self.settings.effects.touches_face();
@@ -138,7 +141,8 @@ impl App {
     }
 
     fn my_looks(&mut self, ui: &mut egui::Ui) {
-        heading(ui, Some(icons::regular(icons::FLOPPY_DISK)), "MY LOOKS");
+        let saved = self.settings.saved_looks.len();
+        heading(ui, Some(icons::regular(icons::FLOPPY_DISK)), "MY LOOKS", (saved > 0).then_some(saved));
         ui.horizontal(|ui| {
             let name = egui::TextEdit::singleline(&mut self.look_name).hint_text("Name (optional)").desired_width(200.0);
             let entered = crate::theme::field(ui, |ui| ui.add(name)).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -158,7 +162,7 @@ impl App {
     }
 
     fn touch_up(&mut self, ui: &mut egui::Ui) {
-        heading(ui, None, "TOUCH-UP");
+        heading(ui, None, "TOUCH-UP", None);
         ui.horizontal(|ui| {
             let fx = &mut self.settings.effects;
             for (label, [smooth, under_eye, bright_eyes]) in TOUCH_UPS {
@@ -180,7 +184,7 @@ impl App {
     }
 
     fn make_up(&mut self, ui: &mut egui::Ui) {
-        heading(ui, None, "MAKE-UP");
+        heading(ui, None, "MAKE-UP", None);
         let fx = &mut self.settings.effects;
         let rows = [
             ("Lip colour", &mut fx.lips, Some(&mut fx.lip_colour)),
@@ -204,13 +208,13 @@ impl App {
     pub(super) fn face_tab(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().id_salt("face").auto_shrink([false, false]).show(ui, |ui| {
             self.effects_status(ui);
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             self.favorite_looks(ui);
             self.all_looks(ui);
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             ui.spacing_mut().slider_width = 220.0;
             self.touch_up(ui);
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             self.make_up(ui);
             ui.add_space(12.0);
             self.my_looks(ui);
@@ -248,9 +252,15 @@ fn picked_saved(looks: &mut Vec<SavedLook>, asked: &mut Option<usize>, i: usize,
     None
 }
 
+/// One row of the sliders: its name, the rail filled up to the value, the value.
 fn strength(ui: &mut egui::Ui, value: &mut f32, label: &str) -> bool {
-    let slider = egui::Slider::new(value, 0.0..=1.0).text(label).custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
-    crate::theme::rail(ui, |ui| ui.add(slider)).changed()
+    let cell = egui::vec2(SLIDER_NAME, ui.spacing().interact_size.y);
+    let name = ui.allocate_ui_with_layout(cell, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(SLIDER_NAME);
+        ui.label(label)
+    });
+    let slider = egui::Slider::new(value, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
+    crate::theme::rail(ui, |ui| ui.add(slider)).labelled_by(name.inner.id).changed()
 }
 
 fn status_text(fx: &Effects, seen: Option<Result<(usize, bool), String>>, camera_on: bool) -> (String, bool) {

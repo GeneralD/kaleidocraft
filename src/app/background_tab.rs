@@ -153,21 +153,23 @@ impl App {
     pub(super) fn background_tab(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().id_salt("background").auto_shrink([false, false]).show(ui, |ui| {
             self.effects_status(ui);
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             let mut budget = NEW_PER_FRAME;
             if !self.settings.favorite_backgrounds.is_empty() {
-                heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES");
                 let favorites = self.settings.favorite_backgrounds.clone();
+                heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites.len()));
                 self.background_cards(ui, &favorites, false, &mut budget);
-                ui.add_space(10.0);
+                ui.add_space(12.0);
             }
             self.scene_kinds_row(ui);
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             // Keeping or blurring the room belongs to no kind of scene; the person's own pictures come next.
             let room = [Background::Keep, Background::Blur].into_iter().filter(|_| self.scene_kind.is_none());
             let own = effects::own_pictures().into_iter().map(Background::Own).filter(|_| self.scene_kind.is_none());
             let scenes = effects::SCENES.iter().filter(|(kind, _, _)| self.scene_kind.is_none_or(|k| k == *kind));
             let shown: Vec<Background> = room.chain(own).chain(scenes.map(|(_, id, _)| Background::Scene((*id).to_string()))).collect();
+            let title = SCENE_KINDS.iter().find(|k| Some(k.0) == self.scene_kind).map_or("ALL BACKGROUNDS".to_string(), |k| k.2.to_uppercase());
+            heading(ui, None, &title, Some(shown.iter().filter(|b| **b != Background::Keep).count()));
             self.background_cards(ui, &shown, true, &mut budget);
             ui.add_space(12.0);
         });
