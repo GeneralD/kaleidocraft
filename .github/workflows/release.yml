@@ -1,0 +1,108 @@
+name: Release and update Homebrew
+
+# The version in Cargo.toml decides what is released: a push to main publishes that version once,
+# and keeps the cask in GeneralD/homebrew-tap matching it. A pull request only builds the app.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: macos-15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          plist=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)
+          if [ "$version" != "$plist" ]; then
+            echo "::error::Cargo.toml says $version but Info.plist says $plist"
+            exit 1
+          fi
+          # update-cask.sh orders versions with `sort -V`, which puts 1.0.0-rc after 1.0.0.
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Only MAJOR.MINOR.PATCH versions are released, not $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build the app
+        run: ./make_app.sh
+
+      - name: Zip the app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ditto -c -k --keepParent dist/KaleidoCraft.app "KaleidoCraft-${VERSION}-macos-arm64.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app
+          path: KaleidoCraft-*-macos-arm64.zip
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: app
+
+      # Checked first: a release the tap cannot follow would leave `brew install` failing.
+      - name: Check the tap token
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_PAT }}
+        run: |
+          [ -n "$TAP_TOKEN" ] || { echo "::error::The HOMEBREW_PAT secret is not set"; exit 1; }
+          # The API's `permissions` field describes the token's owner, not what the token may do. So ask
+          # for a write that cannot succeed, a branch at a commit that does not exist: a token that
+          # may write is told the object is missing, any other is refused, and nothing is created.
+          reply=$(GH_TOKEN="$TAP_TOKEN" gh api -X POST repos/GeneralD/homebrew-tap/git/refs -f ref=refs/heads/write-probe -f sha=0000000000000000000000000000000000000000 2>&1 || true)
+          grep -q "Object does not exist" <<<"$reply" || { echo "$reply"; echo "::error::HOMEBREW_PAT cannot write to GeneralD/homebrew-tap"; exit 1; }
+
+      # A released file is never replaced: the cask pins its checksum.
+      - name: Publish the release if this version has none
+        run: |
+          asset="KaleidoCraft-${VERSION}-macos-arm64.zip"
+          if ! gh release view "v${VERSION}" >/dev/null 2>&1; then
+            gh release create "v${VERSION}" "$asset" --target "$GITHUB_SHA" --title "KaleidoCraft ${VERSION}" --generate-notes
+          else
+            uploaded=$(gh release view "v${VERSION}" --json assets --jq '.assets[].name')
+            if grep -qxF "$asset" <<<"$uploaded"; then
+              echo "::notice::v${VERSION} is already released; raise the version in Cargo.toml and Info.plist to ship new changes"
+            else
+              gh release upload "v${VERSION}" "$asset"
+            fi
+          fi
+          gh release edit "v${VERSION}" --draft=false
+
+      - name: Update the cask in the tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_PAT }}
+        run: ./packaging/update-cask.sh "$VERSION"
