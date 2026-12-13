@@ -278,6 +278,10 @@ impl App {
         }
         self.wanted.push(index);
         let selected = self.filter_idx == index;
+        // A flashing card holds still until it is pointed at or picked, so its warning comes first.
+        if !f.flashes() || selected || ui.rect_contains_pointer(rect) {
+            self.moving.push(index);
+        }
         let usable = f.unsupported.is_none();
         paper(ui, rect, resp.hovered() && usable, selected);
         let img_rect = egui::Rect::from_min_size(rect.min + Vec2::splat(7.0), Vec2::new(size - 14.0, pic_h - 7.0));

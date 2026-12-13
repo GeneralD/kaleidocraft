@@ -82,6 +82,8 @@ pub struct App {
     thumbs: HashMap<usize, (thumbs::Thumb, Instant)>,
     /// Cards on screen in this frame.
     wanted: Vec<usize>,
+    /// Those of them whose picture may move.
+    moving: Vec<usize>,
     gpu: Option<gpu::Gpu>,
     gpu_error: Option<String>,
     /// Name typed for the next saved look.
@@ -159,6 +161,7 @@ impl App {
             filter_idx: 0,
             thumbs: HashMap::new(),
             wanted: vec![],
+            moving: vec![],
             gpu: None,
             gpu_error: None,
             look_name: String::new(),

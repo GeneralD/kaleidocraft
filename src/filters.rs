@@ -43,6 +43,11 @@ impl Filter {
         self.shader.is_some()
     }
 
+    /// A filter that flickers says so at the start of its description.
+    pub fn flashes(&self) -> bool {
+        self.description.starts_with("Flashing")
+    }
+
     /// Run over a packed RGB picture; the "None" entry leaves it alone.
     pub fn apply(&self, gpu: &mut Gpu, rgb: &mut Vec<u8>, w: usize, h: usize, time: f32) -> Result<(), String> {
         let Some(src) = &self.shader else { return Ok(()) };
@@ -114,6 +119,13 @@ mod tests {
             assert!(!f.name.is_empty() && !f.description.is_empty(), "{}", f.id);
             assert!(CATEGORIES.iter().any(|c| c.0 == f.category), "{}", f.id);
         }
+    }
+
+    #[test]
+    fn the_filters_that_flash_say_so_on_their_first_line() {
+        let mut flashing: Vec<String> = builtins().filter(Filter::flashes).map(|f| f.id).collect();
+        flashing.sort();
+        assert_eq!(flashing, ["old-film", "strobe-negative"]);
     }
 
     #[test]

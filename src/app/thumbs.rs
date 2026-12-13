@@ -58,13 +58,15 @@ fn small_copy(frame: &camera::Frame) -> (usize, usize, Vec<u8>, Instant) {
 
 impl App {
     pub(super) fn draw_thumbs(&mut self, ctx: &egui::Context) {
-        let mut wanted = std::mem::take(&mut self.wanted);
+        let (mut wanted, mut moving) = (std::mem::take(&mut self.wanted), std::mem::take(&mut self.moving));
         // A favorite has a card in two places.
-        wanted.sort_unstable();
-        wanted.dedup();
+        [&mut wanted, &mut moving].into_iter().for_each(|cards| {
+            cards.sort_unstable();
+            cards.dedup();
+        });
         let missing: Vec<usize> = wanted.iter().copied().filter(|i| !self.thumbs.contains_key(i)).collect();
         // Without a camera the sample picture never changes, and under Reduce motion the pictures hold still.
-        let mut stale: Vec<(Instant, usize)> = wanted
+        let mut stale: Vec<(Instant, usize)> = moving
             .iter()
             .filter(|_| self.cam.is_some() && !self.settings.reduce_motion)
             .filter_map(|i| self.thumbs.get(i).map(|(_, at)| (*at, *i)))
