@@ -17,7 +17,7 @@ pub(super) fn wordmark(size: f32) -> LayoutJob {
     job
 }
 
-/// The chameleon of the app icon, cut to its rounded tile. Empty if the picture cannot be read.
+/// The octopus of the app icon, cut to its rounded tile. Empty if the picture cannot be read.
 pub(super) fn logo(ctx: &egui::Context) -> egui::TextureHandle {
     let image = image::load_from_memory(include_bytes!("../../assets/icon/icon.png"))
         .map(|icon| {
