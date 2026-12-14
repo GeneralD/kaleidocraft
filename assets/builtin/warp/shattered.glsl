@@ -17,5 +17,5 @@ vec3 effect(vec2 uv) {
     }
     vec2 shift = (vec2(hash(shard + 7.0), hash(shard + 13.0)) - 0.5) * 0.03;
     vec3 c = cam(uv + shift) * (0.9 + 0.2 * hash(shard + 3.0));
-    return mix(c, vec3(0.95), smoothstep(0.06, 0.0, next - near) * 0.7);
+    return mix(c, vec3(0.95), (1.0 - smoothstep(0.0, 0.06, next - near)) * 0.7);
 }

@@ -9,7 +9,7 @@ vec3 effect(vec2 uv) {
         vec2 at = fract(p) - (vec2(hash(id + n), hash(id + n + 9.0)) * 0.5 + 0.25);
         float a = time * (1.0 + hash(id)) * 2.0 + hash(id + 4.0) * 6.28;
         at = mat2(cos(a), sin(a), -sin(a), cos(a)) * at;
-        float petal = smoothstep(0.14, 0.1, length(at * vec2(1.0, 2.2))) * step(0.55, hash(id + n * 3.0));
+        float petal = (1.0 - smoothstep(0.1, 0.14, length(at * vec2(1.0, 2.2)))) * step(0.55, hash(id + n * 3.0));
         c = mix(c, vec3(1.0, 0.75, 0.82) * (0.85 + 0.3 * at.x / 0.14), petal * 0.9);
     }
     return c;

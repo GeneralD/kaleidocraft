@@ -9,7 +9,7 @@ vec3 effect(vec2 uv) {
         float n = float(i);
         vec2 ghost = s - s * n * 0.45;
         float r = 0.03 + 0.025 * mod(n, 3.0);
-        light += hsv(n * 0.17, 0.6, 1.0) * smoothstep(r, r * 0.7, distance(q, ghost)) * 0.16;
+        light += hsv(n * 0.17, 0.6, 1.0) * (1.0 - smoothstep(r * 0.7, r, distance(q, ghost))) * 0.16;
     }
     return 1.0 - (1.0 - c) * (1.0 - clamp(light, 0.0, 1.0));
 }

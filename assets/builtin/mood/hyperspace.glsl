@@ -10,8 +10,8 @@ vec3 effect(vec2 uv) {
         float s = hash(vec2(slice, n));
         float at = fract(s * 7.0 + time * (0.3 + s * 0.5));
         float far = at * at * 0.9;
-        float streak = smoothstep(far - 0.08 * at, far, r) * smoothstep(far + 0.01, far, r);
-        float thin = smoothstep(0.15, 0.0, abs(fract(turn + n * 0.37) - 0.5));
+        float streak = smoothstep(far - 0.08 * at, far, r) * (1.0 - smoothstep(far, far + 0.01, r));
+        float thin = 1.0 - smoothstep(0.0, 0.15, abs(fract(turn + n * 0.37) - 0.5));
         c += vec3(0.8, 0.9, 1.0) * streak * thin * step(0.4, s) * at * 1.5;
     }
     return c;

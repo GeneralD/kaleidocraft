@@ -10,7 +10,7 @@ vec3 effect(vec2 uv) {
         float k = length(d) / r;
         if (k < 1.0) {
             vec3 film = hsv(k * 0.8 + n * 0.13 + atan(d.y, d.x) * 0.15, 0.55, 1.0);
-            c = mix(c, film, pow(k, 4.0) * 0.6) + vec3(smoothstep(0.3, 0.0, distance(d / r, vec2(-0.4, 0.4)))) * 0.7;
+            c = mix(c, film, pow(k, 4.0) * 0.6) + vec3((1.0 - smoothstep(0.0, 0.3, distance(d / r, vec2(-0.4, 0.4))))) * 0.7;
         }
     }
     return c;

@@ -8,5 +8,5 @@ vec3 effect(vec2 uv) {
     vec2 g = dot(a, a) < dot(b, b) ? a : b;
     vec3 c = cam((p - g) / scale);
     float rim = max(abs(g.x), dot(abs(g), vec2(0.5, 0.866)));
-    return c * smoothstep(0.5, 0.42, rim);
+    return c * (1.0 - smoothstep(0.42, 0.5, rim));
 }

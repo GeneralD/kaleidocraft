@@ -15,7 +15,7 @@ vec3 effect(vec2 uv) {
             float a = float(i) * 0.3927 + hash(vec2(k, n)) * 6.28;
             vec2 spark = middle + vec2(cos(a), sin(a)) * age * 0.22 * (0.8 + 0.4 * hash(vec2(float(i), k))) - vec2(0.0, age * age * 0.08);
             float d = length(q - spark);
-            c += colour * fade * (smoothstep(0.012, 0.0, d) * 1.5 + smoothstep(0.05, 0.0, d) * 0.15);
+            c += colour * fade * ((1.0 - smoothstep(0.0, 0.012, d)) * 1.5 + (1.0 - smoothstep(0.0, 0.05, d)) * 0.15);
         }
     }
     return c;

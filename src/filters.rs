@@ -107,6 +107,28 @@ pub fn load_all() -> Vec<Filter> {
 mod tests {
     use super::*;
 
+    /// Calls to `smoothstep` whose edges are numbers and not in rising order: GLSL leaves
+    /// their result undefined, so drivers may draw them differently.
+    fn backwards_smoothsteps(source: &str) -> usize {
+        source
+            .split("smoothstep(")
+            .skip(1)
+            .filter(|call| {
+                let mut edges = call.splitn(3, ',').take(2).map(|edge| edge.trim().parse::<f32>());
+                matches!((edges.next(), edges.next()), (Some(Ok(low)), Some(Ok(high))) if low >= high)
+            })
+            .count()
+    }
+
+    #[test]
+    fn no_smoothstep_runs_backwards() {
+        assert_eq!(backwards_smoothsteps("a = smoothstep(0.2, 0.1, x) + smoothstep(0.1, 0.2, y) + smoothstep(w, 0.1, z);"), 1);
+        for (_, id, source) in BUILTINS {
+            assert_eq!(backwards_smoothsteps(source), 0, "{id}");
+        }
+        assert_eq!(backwards_smoothsteps(PRELUDE), 0);
+    }
+
     #[test]
     fn every_built_in_is_complete_and_uniquely_named() {
         let all: Vec<Filter> = builtins().collect();
