@@ -7,7 +7,7 @@ mod own;
 mod plane;
 
 use own::is_bare_name;
-pub use own::{choose_picture, decoded, keep_bytes, keep_picture, own_dir, own_pictures, remove_picture};
+pub use own::{choose_picture, decoded, filled, keep_bytes, keep_picture, own_dir, own_pictures, remove_picture};
 
 use crate::gpu::{Gpu, Layer, Params};
 use crate::vision::{Analysis, Analyzer, Face, Needs, Picture, Point};

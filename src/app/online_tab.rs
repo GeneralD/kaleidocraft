@@ -39,8 +39,9 @@ pub(super) struct Online {
     error: Option<String>,
     /// `None`: there is no small picture to show. A missing entry is still on its way.
     previews: HashMap<String, Option<egui::TextureHandle>>,
-    /// The picture being fetched and the background there was when it was picked.
-    taking: Option<(String, Background)>,
+    /// The picture being fetched, and the background there was when it was picked; `None` once
+    /// the person has chosen a background since.
+    taking: Option<(String, Option<Background>)>,
     /// Counts the searches, so that answers to an earlier one are dropped.
     search: Arc<AtomicUsize>,
     send: Sender<Answer>,
@@ -59,7 +60,7 @@ impl Default for Online {
 /// The small picture of a card, cut to its shape. Runs off the window's thread.
 fn small(found: &Found) -> Result<egui::ColorImage, String> {
     let picture = effects::decoded(&online::preview(found)?)?;
-    let cut = picture.resize_to_fill(PREVIEW_PIXELS[0] as u32, PREVIEW_PIXELS[1] as u32, image::imageops::FilterType::Triangle).to_rgb8();
+    let cut = effects::filled(&picture, PREVIEW_PIXELS[0] as u32, PREVIEW_PIXELS[1] as u32);
     Ok(egui::ColorImage::from_rgb(PREVIEW_PIXELS, cut.as_raw()))
 }
 
@@ -125,7 +126,7 @@ impl Online {
     }
 
     fn take(&mut self, ctx: &egui::Context, found: Found, before: Background) {
-        self.taking = Some((found.id.clone(), before));
+        self.taking = Some((found.id.clone(), Some(before)));
         let (send, ctx) = (self.send.clone(), ctx.clone());
         std::thread::spawn(move || {
             let saved = online::picture(&found).and_then(|bytes| effects::keep_bytes(&bytes, &tag(&found.id)));
@@ -155,7 +156,14 @@ impl Online {
     /// another one while it was on its way.
     fn picture_arrived(&mut self, name: &str, now: &Background) -> Option<Background> {
         let (_, before) = self.taking.take()?;
-        (before == *now).then(|| Background::Own(name.to_string()))
+        (before.as_ref() == Some(now)).then(|| Background::Own(name.to_string()))
+    }
+
+    /// The person chose a background: a picture still on its way must not replace it.
+    pub(super) fn chosen_meanwhile(&mut self) {
+        if let Some((_, before)) = self.taking.as_mut() {
+            *before = None;
+        }
     }
 
     /// Whether anything asked for has not come yet.
@@ -198,6 +206,7 @@ impl App {
                 // As on the other cards, a click on the background in use takes it off.
                 let own = Background::Own(name);
                 self.settings.effects.background = if now == own { Background::Keep } else { own };
+                self.online.chosen_meanwhile();
                 self.unsaved = true;
             }
             // One picture at a time.
@@ -306,11 +315,15 @@ mod tests {
 
     #[test]
     fn a_saved_picture_is_used_unless_another_was_chosen_meanwhile() {
-        let mut online = Online { taking: Some(("a".into(), Background::Keep)), ..Online::default() };
+        let mut online = Online { taking: Some(("a".into(), Some(Background::Keep))), ..Online::default() };
         assert_eq!(online.picture_arrived("own-1.jpg", &Background::Keep), Some(Background::Own("own-1.jpg".into())));
-        online.taking = Some(("b".into(), Background::Keep));
+        online.taking = Some(("b".into(), Some(Background::Keep)));
         assert_eq!(online.picture_arrived("own-2.jpg", &Background::Blur), None);
         assert!(online.taking.is_none());
+        // Chosen and then undone: the same background as before, yet a choice was made.
+        online.taking = Some(("c".into(), Some(Background::Keep)));
+        online.chosen_meanwhile();
+        assert_eq!(online.picture_arrived("own-3.jpg", &Background::Keep), None);
     }
 
     #[test]

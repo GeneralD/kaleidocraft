@@ -1,5 +1,6 @@
 //! The pictures the person added, from a file or from the net, kept next to the settings file.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Where they are kept.
@@ -54,7 +55,7 @@ pub fn decoded(bytes: &[u8]) -> Result<image::DynamicImage, String> {
 }
 
 fn keep(picture: image::DynamicImage, tag: &str) -> Result<String, String> {
-    let small = picture.resize_to_fill(1280, 720, image::imageops::FilterType::Triangle).to_rgb8();
+    let small = filled(&picture, 1280, 720);
     std::fs::create_dir_all(own_dir()).map_err(|e| format!("Can't make the folder: {e}"))?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let name = format!("own-{stamp}{tag}.jpg");
@@ -62,10 +63,27 @@ fn keep(picture: image::DynamicImage, tag: &str) -> Result<String, String> {
     Ok(name)
 }
 
+/// The middle of `picture` in the shape asked for, at that size. It is cut before it is scaled:
+/// scaling first would need gigabytes for a picture that is very long and thin.
+pub fn filled(picture: &image::DynamicImage, width: u32, height: u32) -> image::RgbImage {
+    let (w, h) = (u64::from(picture.width()), u64::from(picture.height()));
+    let (across, down) = (u64::from(width), u64::from(height));
+    let cut_w = (h * across / down).clamp(1, w.max(1)) as u32;
+    let cut_h = (w * down / across).clamp(1, h.max(1)) as u32;
+    let cut = picture.crop_imm((picture.width() - cut_w) / 2, (picture.height() - cut_h) / 2, cut_w, cut_h);
+    cut.resize_exact(width, height, image::imageops::FilterType::Triangle).to_rgb8()
+}
+
 /// Write beside `to` and move into place, so that a half-written picture is never listed.
 fn write_whole(picture: &image::RgbImage, to: &Path) -> Result<(), image::ImageError> {
     let part = to.with_extension("part");
-    let written = picture.save_with_format(&part, image::ImageFormat::Jpeg).and_then(|()| Ok(std::fs::rename(&part, to)?));
+    let written = (|| {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&part)?);
+        picture.write_to(&mut out, image::ImageFormat::Jpeg)?;
+        // Dropping the writer would swallow a failure to write the last piece.
+        out.flush()?;
+        Ok(std::fs::rename(&part, to)?)
+    })();
     if written.is_err() {
         // There may be nothing to remove; the first error is the one to report.
         std::fs::remove_file(&part).ok();
@@ -88,6 +106,16 @@ pub fn remove_picture(name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_thin_picture_is_cut_before_it_is_scaled() {
+        let thin = image::DynamicImage::ImageRgb8(image::RgbImage::new(12_000, 1));
+        assert_eq!(filled(&thin, 1280, 720).dimensions(), (1280, 720));
+        // The middle is what is kept: red at both sides of a wide picture does not show.
+        let wide = image::RgbImage::from_fn(400, 90, |x, _| image::Rgb(if (100..300).contains(&x) { [0, 255, 0] } else { [255, 0, 0] }));
+        let cut = filled(&image::DynamicImage::ImageRgb8(wide), 160, 90);
+        assert_eq!((cut.get_pixel(0, 45).0, cut.get_pixel(159, 45).0), ([0, 255, 0], [0, 255, 0]));
+    }
 
     #[test]
     fn a_picture_is_written_whole_or_not_at_all() -> Result<(), Box<dyn std::error::Error>> {

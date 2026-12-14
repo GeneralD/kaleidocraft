@@ -135,6 +135,7 @@ impl App {
                         // A click on the background already in use takes it off again.
                         let off = self.settings.effects.background == *choice;
                         self.settings.effects.background = if off { Background::Keep } else { choice.clone() };
+                        self.online.chosen_meanwhile();
                         self.unsaved = true;
                     }
                     Some(Picked::Heart) => {
