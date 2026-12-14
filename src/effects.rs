@@ -53,11 +53,14 @@ impl From<Stored> for Background {
             Stored::Island => scene("tropical-island").unwrap_or(Background::Blur),
             Stored::Sunset => scene("sunset-beach").unwrap_or(Background::Blur),
             Stored::Scene(id) => scene(&id).unwrap_or(Background::Blur),
-            Stored::Own(name) if own_dir().join(&name).is_file() => Background::Own(name),
+            Stored::Own(name) if is_bare_name(&name) && own_dir().join(&name).is_file() => Background::Own(name),
             Stored::Own(_) | Stored::File(_) => Background::Blur,
         }
     }
 }
+
+/// A name from a settings file edited by hand must not reach outside `own_dir`.
+fn is_bare_name(name: &str) -> bool { std::path::Path::new(name).file_name() == Some(name.as_ref()) }
 
 /// Pictures the person added are kept here, next to the settings file.
 pub fn own_dir() -> std::path::PathBuf {
@@ -94,8 +97,7 @@ pub fn keep_picture(from: &std::path::Path) -> Result<String, String> {
 /// Throw away a picture the person added; one that is gone already is not an error. The file the
 /// person chose it from is not touched.
 pub fn remove_picture(name: &str) -> Result<(), String> {
-    // The name can come from a settings file edited by hand: it must not reach outside the folder.
-    if std::path::Path::new(name).file_name() != Some(name.as_ref()) {
+    if !is_bare_name(name) {
         return Err(format!("Not one of your pictures: {name}"));
     }
     match std::fs::remove_file(own_dir().join(name)) {
@@ -246,14 +248,12 @@ pub struct Studio {
 }
 
 impl Studio {
-    /// What Vision last saw (faces, whether there is a person outline), once everything asked
-    /// for has been answered.
+    /// What Vision last saw (faces, whether there is a person outline), once everything asked for has been answered.
     pub fn status(&self) -> Option<Result<(usize, bool), String>> {
         self.seen.clone()
     }
 
-    /// Around the brows and jaw of the first face drawn last: left, top, right, bottom as
-    /// parts of the picture.
+    /// Around the brows and jaw of the first face drawn last: left, top, right, bottom as parts of the picture.
     pub fn face_box(&self) -> Option<[f32; 4]> {
         let face = self.shown.first()?;
         let points = face.contour.iter().chain(&face.left_brow).chain(&face.right_brow);

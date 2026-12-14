@@ -146,6 +146,13 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_name_that_is_a_path_is_not_read() -> Result<(), serde_json::Error> {
+        let stored = serde_json::json!({ "Own": concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml") });
+        assert!(serde_json::from_value::<crate::effects::Background>(stored)? == crate::effects::Background::Blur);
+        Ok(())
+    }
+
+    #[test]
     fn only_a_bare_file_name_is_removed() {
         assert!(effects::remove_picture("/tmp/elsewhere.jpg").is_err());
         assert!(effects::remove_picture("../settings.json").is_err());
