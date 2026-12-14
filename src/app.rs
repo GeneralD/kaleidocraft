@@ -11,6 +11,7 @@ mod delete;
 mod face_tab;
 mod gallery;
 mod look_thumbs;
+mod online_tab;
 mod pages;
 mod run;
 mod shot;
@@ -94,6 +95,8 @@ pub struct App {
     look_thumbs: look_thumbs::LookThumbs,
     /// Kind of scene chosen on the Background tab; `None` shows all.
     scene_kind: Option<&'static str>,
+    /// What was looked for on the net, under that tab's "Online" chip.
+    online: online_tab::Online,
     /// The sample portrait with the chosen effects, shown while no camera runs.
     stand_in: Option<camera::Frame>,
     stand_in_at: Option<Instant>,
@@ -169,6 +172,7 @@ impl App {
             look_name: String::new(),
             background_thumbs: HashMap::new(),
             scene_kind: None,
+            online: Default::default(),
             look_thumbs: Default::default(),
             stand_in: None,
             stand_in_at: None,

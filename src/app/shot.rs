@@ -3,7 +3,8 @@
 //!
 //! What it shows can be chosen with environment variables: `KALEIDOCRAFT_TAB`
 //! (face/background), `KALEIDOCRAFT_CATEGORY` (or `recent`; a kind of scene on the Background
-//! tab; `adjust` or `mine` on the Face tab), `KALEIDOCRAFT_FILTER=id[,id]`,
+//! tab, or `online`; `adjust` or `mine` on the Face tab), `KALEIDOCRAFT_SEARCH=<words>` (search
+//! online for them), `KALEIDOCRAFT_FILTER=id[,id]`,
 //! `KALEIDOCRAFT_EFFECTS=<look>,subtle|smooth,blur|<scene id>` (a look is its name in lower
 //! case with `-` for spaces), `KALEIDOCRAFT_MY_LOOKS=a,b*` (show saved looks, `*` = favorite),
 //! `KALEIDOCRAFT_FAVORITES=<filter id, look name or scene id>`,
@@ -14,6 +15,7 @@
 
 use super::background_tab::kinds;
 use super::face_tab::FaceSection;
+use super::online_tab::ONLINE_KIND;
 use super::{App, Tab, stand_in};
 use crate::effects::looks::{SavedLook, TOUCH_UPS, ready_made};
 use crate::effects::{self, Background, Effects};
@@ -124,7 +126,7 @@ impl App {
             _ => Tab::Filters,
         };
         let category = var("KALEIDOCRAFT_CATEGORY");
-        self.scene_kind = kinds().map(|k| k.0).find(|k| *k == category);
+        self.scene_kind = kinds().map(|k| k.0).chain([ONLINE_KIND]).find(|k| *k == category);
         self.face_section = match category.as_str() {
             "adjust" => FaceSection::Adjust,
             "mine" => FaceSection::Mine,
@@ -174,7 +176,13 @@ impl App {
         if self.frames == 5 && std::env::var_os("KALEIDOCRAFT_DEBUG_FILTERS").is_some() {
             self.check_filters();
         }
+        if self.frames == 2
+            && let Ok(words) = std::env::var("KALEIDOCRAFT_SEARCH")
+        {
+            self.online.type_and_start(ctx, words);
+        }
         let detected = self.settings.effects.is_off() || self.studio.status().is_some();
+        let fetched = !self.online.busy();
         let Some(shot) = self.shot.as_mut() else { return };
         // Before a camera is started there is no picture to feed: the window shows its sample.
         if !shot.idle {
@@ -183,7 +191,7 @@ impl App {
                 *slot = Some(camera::Frame { width, height, rgb });
             }
         }
-        if shot.ready_at.is_none() && self.frames >= FRAMES && (detected || self.frames >= LONGEST_WAIT) {
+        if shot.ready_at.is_none() && self.frames >= FRAMES && ((fetched && detected) || self.frames >= LONGEST_WAIT) {
             shot.ready_at = Some(self.frames);
         }
         // A few frames after the answer, so the picture on screen includes it.

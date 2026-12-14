@@ -3,6 +3,7 @@
 use super::cards::{Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
 use super::delete::Doomed;
 use super::gallery::{chip, heading, list};
+use super::online_tab::ONLINE_KIND;
 use super::{App, Tab, stand_in};
 use crate::effects::{self, Background};
 use crate::icons;
@@ -169,6 +170,10 @@ impl App {
                     self.to_top = Some(Tab::Background);
                 }
             }
+            if chip(ui, Some(icons::GLOBE), "Online", self.scene_kind == Some(ONLINE_KIND), 12.0) {
+                self.scene_kind = Some(ONLINE_KIND);
+                self.to_top = Some(Tab::Background);
+            }
         });
     }
 
@@ -199,6 +204,9 @@ impl App {
         self.expire_delete_question(ui);
         self.scene_kinds_row(ui);
         ui.add_space(8.0);
+        if self.scene_kind == Some(ONLINE_KIND) {
+            return self.online_panel(ui);
+        }
         list(Tab::Background, &mut self.to_top).show(ui, |ui| {
             self.effects_status(ui);
             let mut budget = NEW_PER_FRAME;

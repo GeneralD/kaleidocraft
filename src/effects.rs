@@ -3,7 +3,11 @@
 
 mod facemap;
 pub mod looks;
+mod own;
 mod plane;
+
+use own::is_bare_name;
+pub use own::{choose_picture, decoded, keep_bytes, keep_picture, own_dir, own_pictures, remove_picture};
 
 use crate::gpu::{Gpu, Layer, Params};
 use crate::vision::{Analysis, Analyzer, Face, Needs, Picture, Point};
@@ -56,53 +60,6 @@ impl From<Stored> for Background {
             Stored::Own(name) if is_bare_name(&name) && own_dir().join(&name).is_file() => Background::Own(name),
             Stored::Own(_) | Stored::File(_) => Background::Blur,
         }
-    }
-}
-
-/// A name from a settings file edited by hand must not reach outside `own_dir`.
-fn is_bare_name(name: &str) -> bool { std::path::Path::new(name).file_name() == Some(name.as_ref()) }
-
-/// Pictures the person added are kept here, next to the settings file.
-pub fn own_dir() -> std::path::PathBuf {
-    dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("kaleidocraft").join("backgrounds")
-}
-
-/// The file names of the pictures the person added, oldest first.
-pub fn own_pictures() -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(own_dir())
-        .map(|dir| dir.filter_map(|entry| entry.ok()).map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.ends_with(".jpg")).collect())
-        .unwrap_or_default();
-    names.sort();
-    names
-}
-
-/// Ask for a picture with the macOS file dialog; `None` when it was cancelled.
-pub fn choose_picture() -> Option<std::path::PathBuf> {
-    let script = r#"POSIX path of (choose file with prompt "Choose a picture for the background" of type {"public.image"})"#;
-    let out = std::process::Command::new("osascript").args(["-e", script]).output().ok()?;
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && !path.is_empty()).then(|| std::path::PathBuf::from(path))
-}
-
-/// Copy a picture into `own_dir()` as a 1280×720 JPEG; returns its file name.
-pub fn keep_picture(from: &std::path::Path) -> Result<String, String> {
-    let small = image::open(from).map_err(|e| format!("Can't read that picture: {e}"))?.resize_to_fill(1280, 720, image::imageops::FilterType::Triangle).to_rgb8();
-    std::fs::create_dir_all(own_dir()).map_err(|e| format!("Can't make the folder: {e}"))?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    let name = format!("own-{stamp}.jpg");
-    small.save(own_dir().join(&name)).map_err(|e| format!("Can't save the picture: {e}"))?;
-    Ok(name)
-}
-
-/// Throw away a picture the person added; one that is gone already is not an error. The file the
-/// person chose it from is not touched.
-pub fn remove_picture(name: &str) -> Result<(), String> {
-    if !is_bare_name(name) {
-        return Err(format!("Not one of your pictures: {name}"));
-    }
-    match std::fs::remove_file(own_dir().join(name)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Can't delete the picture: {e}")),
-        _ => Ok(()),
     }
 }
 
