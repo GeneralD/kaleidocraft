@@ -132,8 +132,8 @@ mod tests {
     #[test]
     fn every_built_in_is_complete_and_uniquely_named() {
         let all: Vec<Filter> = builtins().collect();
-        // The README promises 149 filters.
-        assert_eq!(all.len(), 149);
+        let promised = format!("**{} GPU filters**", all.len());
+        assert!(include_str!("../README.md").contains(&promised), "the README does not say {promised}");
         let mut ids: Vec<&str> = all.iter().map(|f| f.id.as_str()).collect();
         ids.sort_unstable();
         ids.dedup();
