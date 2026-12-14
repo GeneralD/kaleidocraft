@@ -110,7 +110,8 @@ mod tests {
     #[test]
     fn every_built_in_is_complete_and_uniquely_named() {
         let all: Vec<Filter> = builtins().collect();
-        assert!(all.len() >= 100, "{}", all.len());
+        // The README promises 149 filters.
+        assert_eq!(all.len(), 149);
         let mut ids: Vec<&str> = all.iter().map(|f| f.id.as_str()).collect();
         ids.sort_unstable();
         ids.dedup();

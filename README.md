@@ -24,7 +24,7 @@ macOS may ask for camera access again after an upgrade.
 
 ## Features
 
-- **113 GPU filters** in six categories (Color, Film, Glitch, Art, Warp, Mood),
+- **149 GPU filters** in six categories (Color, Film, Glitch, Art, Warp, Mood),
   previewed live on each card. Search by name (<kbd>⌘</kbd> + <kbd>F</kbd>), mark
   favorites, and give a favorite a <kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>9</kbd>
   shortcut. <kbd>⌘</kbd> + <kbd>Return</kbd> takes a photo and <kbd>⌘</kbd> +
