@@ -106,9 +106,12 @@ impl Online {
         self.error = None;
         let (words, send, ctx, current) = (self.asked.clone(), self.send.clone(), ctx.clone(), self.search.clone());
         let search = current.load(Ordering::SeqCst);
+        // A later page can bring a picture again; its small copy is here already.
+        let mut known: HashSet<String> = self.found.iter().map(|f| f.id.clone()).collect();
         std::thread::spawn(move || {
             let page = online::search(&words, number);
-            let results = page.as_ref().map(|p| p.data.clone()).unwrap_or_default();
+            let mut results = page.as_ref().map(|p| p.data.clone()).unwrap_or_default();
+            results.retain(|f| known.insert(f.id.clone()));
             let tell = |answer| {
                 // The window may be gone by now; then there is nobody to tell.
                 let _ = send.send(answer);

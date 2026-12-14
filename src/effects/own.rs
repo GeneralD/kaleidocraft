@@ -58,8 +58,19 @@ fn keep(picture: image::DynamicImage, tag: &str) -> Result<String, String> {
     std::fs::create_dir_all(own_dir()).map_err(|e| format!("Can't make the folder: {e}"))?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let name = format!("own-{stamp}{tag}.jpg");
-    small.save(own_dir().join(&name)).map_err(|e| format!("Can't save the picture: {e}"))?;
+    write_whole(&small, &own_dir().join(&name)).map_err(|e| format!("Can't save the picture: {e}"))?;
     Ok(name)
+}
+
+/// Write beside `to` and move into place, so that a half-written picture is never listed.
+fn write_whole(picture: &image::RgbImage, to: &Path) -> Result<(), image::ImageError> {
+    let part = to.with_extension("part");
+    let written = picture.save_with_format(&part, image::ImageFormat::Jpeg).and_then(|()| Ok(std::fs::rename(&part, to)?));
+    if written.is_err() {
+        // There may be nothing to remove; the first error is the one to report.
+        std::fs::remove_file(&part).ok();
+    }
+    written
 }
 
 /// Throw away a picture the person added; one that is gone already is not an error. The file the
@@ -71,5 +82,26 @@ pub fn remove_picture(name: &str) -> Result<(), String> {
     match std::fs::remove_file(own_dir().join(name)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Can't delete the picture: {e}")),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_is_written_whole_or_not_at_all() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kaleidocraft-own-{}", std::process::id()));
+        // A folder where the picture should go makes the last step fail.
+        let taken = dir.join("taken.jpg");
+        std::fs::create_dir_all(&taken)?;
+        let picture = image::RgbImage::new(4, 4);
+        assert!(write_whole(&picture, &taken).is_err());
+        write_whole(&picture, &dir.join("fine.jpg"))?;
+        let mut left: Vec<_> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+        left.sort();
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(left, ["fine.jpg", "taken.jpg"]);
+        Ok(())
     }
 }
