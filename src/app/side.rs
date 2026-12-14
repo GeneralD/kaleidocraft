@@ -293,6 +293,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn the_cross_beside_the_background_takes_it_off() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        window.state_mut().settings.effects.background = Background::Blur;
+        window.step();
+        window.get_by_label("Take off the background").click();
+        window.step();
+        assert_eq!(window.state().settings.effects.background, Background::Keep);
+    }
 
     #[test]
     fn a_mac_without_obs_is_told_quietly() {

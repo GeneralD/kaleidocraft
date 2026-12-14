@@ -5,7 +5,7 @@ use super::cards::{Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
 use super::gallery::list;
 use super::{App, Tab};
 use crate::effects::{self, Background};
-use crate::online::{self, Found, Page};
+use crate::online::{Found, Page, Server};
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -46,6 +46,8 @@ pub(super) struct Online {
     search: Arc<AtomicUsize>,
     send: Sender<Answer>,
     answers: Receiver<Answer>,
+    /// Who is asked.
+    pub(super) server: Server,
 }
 
 impl Default for Online {
@@ -53,13 +55,13 @@ impl Default for Online {
         let (send, answers) = channel();
         let (words, asked, error) = Default::default();
         let (found, previews, search) = Default::default();
-        Online { words, asked, found, page: 0, pages: 0, searching: false, error, previews, taking: None, search, send, answers }
+        Online { words, asked, found, page: 0, pages: 0, searching: false, error, previews, taking: None, search, send, answers, server: Server::wallhaven() }
     }
 }
 
 /// The small picture of a card, cut to its shape. Runs off the window's thread.
-fn small(found: &Found) -> Result<egui::ColorImage, String> {
-    let picture = effects::decoded(&online::preview(found)?)?;
+fn small(server: &Server, found: &Found) -> Result<egui::ColorImage, String> {
+    let picture = effects::decoded(&server.preview(found)?)?;
     let cut = effects::filled(&picture, PREVIEW_PIXELS[0] as u32, PREVIEW_PIXELS[1] as u32);
     Ok(egui::ColorImage::from_rgb(PREVIEW_PIXELS, cut.as_raw()))
 }
@@ -105,12 +107,12 @@ impl Online {
     fn request(&mut self, ctx: &egui::Context, number: usize) {
         self.searching = true;
         self.error = None;
-        let (words, send, ctx, current) = (self.asked.clone(), self.send.clone(), ctx.clone(), self.search.clone());
+        let (words, send, ctx, current, server) = (self.asked.clone(), self.send.clone(), ctx.clone(), self.search.clone(), self.server.clone());
         let search = current.load(Ordering::SeqCst);
         // A later page can bring a picture again; its small copy is here already.
         let mut known: HashSet<String> = self.found.iter().map(|f| f.id.clone()).collect();
         std::thread::spawn(move || {
-            let page = online::search(&words, number);
+            let page = server.search(&words, number);
             let mut results = page.as_ref().map(|p| p.data.clone()).unwrap_or_default();
             results.retain(|f| known.insert(f.id.clone()));
             let tell = |answer| {
@@ -121,15 +123,15 @@ impl Online {
             tell(Answer::Page(search, number, page));
             // One after another, to stay well within what the server allows.
             let still_wanted = results.iter().take_while(|_| current.load(Ordering::SeqCst) == search);
-            still_wanted.for_each(|found| tell(Answer::Preview(search, found.id.clone(), small(found))));
+            still_wanted.for_each(|found| tell(Answer::Preview(search, found.id.clone(), small(&server, found))));
         });
     }
 
     fn take(&mut self, ctx: &egui::Context, found: Found, before: Background) {
         self.taking = Some((found.id.clone(), Some(before)));
-        let (send, ctx) = (self.send.clone(), ctx.clone());
+        let (send, ctx, server) = (self.send.clone(), ctx.clone(), self.server.clone());
         std::thread::spawn(move || {
-            let saved = online::picture(&found).and_then(|bytes| effects::keep_bytes(&bytes, &tag(&found.id)));
+            let saved = server.picture(&found).and_then(|bytes| effects::keep_bytes(&bytes, &tag(&found.id)));
             let _ = send.send(Answer::Picture(saved));
             ctx.request_repaint();
         });
@@ -293,7 +295,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::online::{Meta, Thumbs};
+    use crate::online::{Meta, Thumbs, stand_in};
+    use crate::settings::Settings;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use std::time::Duration;
 
     fn found(id: &str) -> Found {
         Found { id: id.into(), path: String::new(), resolution: "1920x1080".into(), thumbs: Thumbs { original: String::new() }, category: "general".into(), purity: "sfw".into() }
@@ -337,6 +343,141 @@ mod tests {
     #[test]
     fn a_picture_is_named_by_its_size() {
         assert_eq!(card_name(&found("a")), "1920 × 1080");
+    }
+
+    /// The window asking `server`, drawn as under the Online chip.
+    fn online_window(server: Server) -> Harness<'static, App> {
+        let mut window = crate::app::test_window(|ui, app| {
+            app.online_answers(ui.ctx());
+            app.online_panel(ui);
+        });
+        window.state_mut().online.server = server;
+        window
+    }
+
+    /// Draws until `done` holds; `false` after five seconds without.
+    fn until(window: &mut Harness<'_, App>, done: impl Fn(&App) -> bool) -> bool {
+        (0..500).any(|_| {
+            window.step();
+            done(window.state()) || {
+                std::thread::sleep(Duration::from_millis(10));
+                false
+            }
+        })
+    }
+
+    /// Two pages for any search, `first` and then `second`; every picture opens, "slow" ones after
+    /// a while, "nopic" ones have no small copy, and a search for "broken" fails.
+    fn pictures(first: &'static [&'static str], second: &'static [&'static str]) -> std::io::Result<Server> {
+        stand_in::server(move |server, path| {
+            let listed = |ids: &[&str]| stand_in::page(&ids.iter().map(|id| stand_in::found(server, id)).collect::<Vec<_>>(), 2);
+            match path {
+                _ if path.contains("q=broken") => (404, vec![]),
+                _ if path.starts_with("/api") && path.contains("page=2") => (200, listed(second)),
+                _ if path.starts_with("/api") => (200, listed(first)),
+                _ if path.starts_with("/th/") && path.contains("nopic") => (404, vec![]),
+                _ if path.contains("slow") => {
+                    std::thread::sleep(Duration::from_millis(500));
+                    (200, stand_in::jpeg(64, 36))
+                }
+                _ => (200, stand_in::jpeg(64, 36)),
+            }
+        })
+    }
+
+    fn cards(window: &Harness<'_, App>) -> usize {
+        window.query_all_by_label("1920 × 1080").count()
+    }
+
+    fn click_card(window: &mut Harness<'_, App>, n: usize) -> Result<(), String> {
+        window.get_all_by_label("1920 × 1080").nth(n).ok_or(format!("card {n}"))?.click();
+        window.step();
+        Ok(())
+    }
+
+    #[test]
+    fn a_search_lists_pictures_page_by_page_and_a_click_keeps_one() -> Result<(), Box<dyn std::error::Error>> {
+        let mut window = online_window(pictures(&["sea1", "sea2slow"], &["sea3nopic"])?);
+        window.state_mut().online.words = "sea".into();
+        window.step();
+        window.get_by_label("Search").click();
+        assert!(until(&mut window, |app| app.online.found.len() == 2 && !app.online.busy()));
+        assert!(window.state().online.previews.values().all(Option::is_some));
+        assert_eq!(cards(&window), 2);
+        window.get_by_label("More results").click();
+        assert!(until(&mut window, |app| app.online.found.len() == 3 && !app.online.busy()));
+        assert!(window.state().online.previews.get("sea3nopic").is_some_and(Option::is_none));
+        window.step();
+        assert!(window.query_by_label("More results").is_none(), "the last page is listed");
+        // The first card is saved and used; a second click takes it off again.
+        click_card(&mut window, 0)?;
+        assert!(until(&mut window, |app| app.online.taking.is_none()));
+        let used = window.state().settings.effects.background.clone();
+        assert!(matches!(&used, Background::Own(name) if name.ends_with("-wh-sea1.jpg")), "{used:?}");
+        assert!(window.state().messages.texts().contains(&"Saved to My pictures"));
+        click_card(&mut window, 0)?;
+        assert_eq!(window.state().settings.effects.background, Background::Keep);
+        // One picture at a time; and one chosen while another is saved stays in use.
+        click_card(&mut window, 1)?;
+        click_card(&mut window, 2)?;
+        assert!(window.state().messages.texts().contains(&"Still saving the last picture"));
+        click_card(&mut window, 0)?;
+        assert!(until(&mut window, |app| app.online.taking.is_none()));
+        assert!(matches!(&window.state().settings.effects.background, Background::Own(name) if name.ends_with("-wh-sea1.jpg")));
+        assert!(effects::own_pictures().iter().any(|name| name.ends_with("-wh-sea2slow.jpg")));
+        for name in effects::own_pictures().iter().filter(|name| name.contains("-wh-sea")) {
+            effects::remove_picture(name)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_page_offers_the_next_and_the_last_says_nothing_was_found() -> Result<(), Box<dyn std::error::Error>> {
+        let mut window = online_window(pictures(&[], &[])?);
+        window.state_mut().online.words = "  empty ".into();
+        window.step();
+        window.get_by_label("Search").click();
+        window.step();
+        assert!(window.state().online.searching);
+        assert!(until(&mut window, |app| !app.online.searching));
+        window.step();
+        assert!(window.query_by_label_contains("Nothing found").is_none());
+        window.get_by_label("More results").click();
+        assert!(until(&mut window, |app| app.online.page == 2));
+        window.step();
+        window.get_by_label("Nothing found for “empty”.");
+        Ok(())
+    }
+
+    #[test]
+    fn enter_in_the_field_searches_and_a_failure_is_shown() -> Result<(), Box<dyn std::error::Error>> {
+        let mut window = online_window(pictures(&[], &[])?);
+        // Nothing is asked while the field is blank.
+        window.get_by_label("Search").click();
+        window.step();
+        assert!(window.state().online.asked.is_empty());
+        window.state_mut().online.words = "broken".into();
+        window.get_by_role(egui::accesskit::Role::TextInput).focus();
+        window.step();
+        window.key_press(egui::Key::Enter);
+        window.step();
+        assert!(until(&mut window, |app| app.online.error.is_some()));
+        window.step();
+        window.get_by_label("The picture server answered 404.");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_save_is_said_and_late_small_pictures_are_dropped() -> Result<(), Box<dyn std::error::Error>> {
+        let ctx = egui::Context::default();
+        let mut app = App::with(&ctx, Settings::default(), None);
+        app.online.taking = Some(("a".into(), Some(Background::Keep)));
+        app.online.send.send(Answer::Picture(Err("disk full".into())))?;
+        app.online.send.send(Answer::Preview(7, "old".into(), Err("late".into())))?;
+        app.online_answers(&ctx);
+        assert!(app.online.taking.is_none() && app.online.previews.is_empty());
+        assert_eq!(app.messages.texts(), ["disk full"]);
+        Ok(())
     }
 
     #[test]

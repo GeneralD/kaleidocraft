@@ -33,6 +33,8 @@ pub(super) struct Shot {
     ready_at: Option<u32>,
     /// Show the window as it is before a camera is started.
     idle: bool,
+    /// Words to search online for, once the window is up.
+    search: Option<String>,
 }
 
 impl Shot {
@@ -102,7 +104,8 @@ impl App {
     pub(super) fn prepare_shot(&mut self, path: String) {
         let var = |name: &str| std::env::var(name).unwrap_or_default();
         let idle = std::env::var_os("KALEIDOCRAFT_IDLE").is_some();
-        self.shot = Some(Shot { path, source: source_picture(), ready_at: None, idle });
+        let search = std::env::var("KALEIDOCRAFT_SEARCH").ok();
+        self.shot = Some(Shot { path, source: source_picture(), ready_at: None, idle, search });
         self.cam_error = std::env::var("KALEIDOCRAFT_CAMERA_ERROR").ok().filter(|_| idle);
         if !idle {
             self.cam_status = "Camera started!".into();
@@ -177,7 +180,7 @@ impl App {
             self.check_filters();
         }
         if self.frames == 2
-            && let Ok(words) = std::env::var("KALEIDOCRAFT_SEARCH")
+            && let Some(words) = self.shot.as_mut().and_then(|shot| shot.search.take())
         {
             self.online.type_and_start(ctx, words);
         }
@@ -219,5 +222,32 @@ impl App {
             ctx2.send_viewport_cmd(egui::ViewportCommand::Close);
             ctx2.request_repaint();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::online::stand_in;
+
+    #[test]
+    fn a_screenshot_searches_for_its_words_once_the_window_is_up() -> Result<(), Box<dyn std::error::Error>> {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.prepare_shot(std::env::temp_dir().join("kaleidocraft-shot.png").to_string_lossy().into_owned());
+        let (send, asked) = std::sync::mpsc::channel();
+        app.online.server = stand_in::server(move |_, path| {
+            send.send(path.to_string()).ok();
+            (200, stand_in::page(&[], 1))
+        })?;
+        app.shot.as_mut().ok_or("a screenshot")?.search = Some("calm lake".into());
+        let ctx = egui::Context::default();
+        app.frames = 1;
+        app.drive_shot(&ctx);
+        assert!(asked.try_recv().is_err(), "not before the window is up");
+        app.frames = 2;
+        app.drive_shot(&ctx);
+        assert!(asked.recv_timeout(std::time::Duration::from_secs(5))?.contains("q=calm%20lake"));
+        assert!(app.shot.as_ref().is_some_and(|shot| shot.search.is_none()), "asked once");
+        Ok(())
     }
 }

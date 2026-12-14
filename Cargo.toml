@@ -38,3 +38,10 @@ objc2-core-video = "0.3"
 objc2-foundation = "0.3"
 objc2-vision = "0.3.2"
 winit = "0.30.13"
+
+# cargo-llvm-cov sets `coverage` while it measures.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
+
+[dev-dependencies]
+egui_kittest = "0.38.0"

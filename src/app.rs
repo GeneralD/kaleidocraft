@@ -130,10 +130,14 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<String>) -> Self {
-        theme::install_fonts(&cc.egui_ctx);
-        let logo = brand::logo(&cc.egui_ctx);
-        let settings = Settings::load();
-        theme::apply(&cc.egui_ctx, &settings.theme);
+        App::with(&cc.egui_ctx, Settings::load(), screenshot)
+    }
+
+    /// The window with `settings`, drawn in `ctx`.
+    fn with(ctx: &egui::Context, settings: Settings, screenshot: Option<String>) -> Self {
+        theme::install_fonts(ctx);
+        let logo = brand::logo(ctx);
+        theme::apply(ctx, &settings.theme);
         let list = filters::load_all();
         let show_onboarding = settings.show_onboarding && screenshot.is_none();
         let (tx, rx) = channel();
@@ -289,6 +293,13 @@ impl App {
         self.filter_idx = 0;
         self.say("App state was reset");
     }
+}
+
+/// The window in a test harness, drawn by `draw`.
+#[cfg(test)]
+fn test_window(draw: impl FnMut(&mut egui::Ui, &mut App) + 'static) -> egui_kittest::Harness<'static, App> {
+    let app = App::with(&egui::Context::default(), Settings::default(), None);
+    egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 1400.0)).with_context_setup(theme::install_fonts).build_ui_state(draw, app)
 }
 
 /// `open` ends with a failure when it cannot show the file (one moved away, say): that is said too.

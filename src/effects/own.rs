@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 /// Where they are kept.
 pub fn own_dir() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("kaleidocraft").join("backgrounds")
+    // The tests keep theirs apart from the person's.
+    let base = if cfg!(test) { std::env::temp_dir().join(format!("kaleidocraft-test-{}", std::process::id())) } else { dirs::config_dir().unwrap_or_else(std::env::temp_dir) };
+    base.join("kaleidocraft").join("backgrounds")
 }
 
 /// A name from a settings file edited by hand must not reach outside `own_dir`.
@@ -25,7 +27,11 @@ pub fn own_pictures() -> Vec<String> {
 /// Ask for a picture with the macOS file dialog; `None` when it was cancelled.
 pub fn choose_picture() -> Option<PathBuf> {
     let script = r#"POSIX path of (choose file with prompt "Choose a picture for the background" of type {"public.image"})"#;
-    let out = std::process::Command::new("osascript").args(["-e", script]).output().ok()?;
+    chosen(&std::process::Command::new("osascript").args(["-e", script]).output().ok()?)
+}
+
+/// The path the dialog printed, unless it was cancelled.
+fn chosen(out: &std::process::Output) -> Option<PathBuf> {
     let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
 }
@@ -130,6 +136,72 @@ mod tests {
         left.sort();
         std::fs::remove_dir_all(&dir)?;
         assert_eq!(left, ["fine.jpg", "taken.jpg"]);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_dialog_chooses_nothing() {
+        use std::os::unix::process::ExitStatusExt;
+        let said = |code, stdout: &str| chosen(&std::process::Output { status: std::process::ExitStatus::from_raw(code << 8), stdout: stdout.into(), stderr: vec![] });
+        assert_eq!(said(0, "/Users/a/b c.png\n"), Some(PathBuf::from("/Users/a/b c.png")));
+        assert_eq!(said(1, ""), None);
+        assert_eq!(said(0, "  \n"), None);
+    }
+
+    fn jpeg(width: u32, height: u32) -> Vec<u8> {
+        crate::online::stand_in::jpeg(width, height)
+    }
+
+    #[test]
+    fn a_kept_picture_is_listed_at_1280_by_720_until_it_is_removed() -> Result<(), Box<dyn std::error::Error>> {
+        let name = keep_bytes(&jpeg(64, 36), "-kept")?;
+        assert!(name.starts_with("own-") && name.ends_with("-kept.jpg"), "{name}");
+        assert!(own_pictures().contains(&name));
+        let kept = image::open(own_dir().join(&name))?;
+        assert_eq!((kept.width(), kept.height()), (1280, 720));
+        remove_picture(&name)?;
+        assert!(!own_pictures().contains(&name));
+        Ok(())
+    }
+
+    #[test]
+    fn a_picture_is_kept_from_its_file() -> Result<(), Box<dyn std::error::Error>> {
+        let file = std::env::temp_dir().join(format!("kaleidocraft-from-{}.jpg", std::process::id()));
+        std::fs::write(&file, jpeg(30, 40))?;
+        let name = keep_picture(&file);
+        std::fs::remove_file(&file)?;
+        remove_picture(&name?)?;
+        assert!(keep_picture(&file).expect_err("gone").starts_with("Can't read that picture"));
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_not_a_picture_or_far_too_big_is_not_kept() -> Result<(), Box<dyn std::error::Error>> {
+        assert!(keep_bytes(b"not a picture", "-junk").expect_err("junk").starts_with("Can't read that picture"));
+        let mut wide = std::io::Cursor::new(Vec::new());
+        image::GrayImage::new(12_001, 1).write_to(&mut wide, image::ImageFormat::Png)?;
+        assert!(decoded(wide.get_ref()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn only_pictures_are_listed_and_in_order() -> Result<(), Box<dyn std::error::Error>> {
+        std::fs::create_dir_all(own_dir())?;
+        std::fs::write(own_dir().join("notes.txt"), "x")?;
+        let listed = own_pictures();
+        std::fs::remove_file(own_dir().join("notes.txt"))?;
+        assert!(listed.iter().all(|name| name.ends_with(".jpg")) && listed.is_sorted());
+        Ok(())
+    }
+
+    #[test]
+    fn what_cannot_be_deleted_is_said() -> Result<(), Box<dyn std::error::Error>> {
+        // A folder is not removed like a file.
+        std::fs::create_dir_all(own_dir().join("a-folder"))?;
+        let said = remove_picture("a-folder");
+        std::fs::remove_dir(own_dir().join("a-folder"))?;
+        assert!(said.expect_err("a folder").starts_with("Can't delete the picture"));
         Ok(())
     }
 }
