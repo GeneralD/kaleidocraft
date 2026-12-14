@@ -9,7 +9,7 @@ vec3 effect(vec2 uv) {
             vec2 at = id + vec2(hash(id), hash(id + 3.0));
             vec3 paint = cam(at * cell / uImageSize);
             paint = mix(vec3(luma(paint)), paint, 1.35);
-            c = mix(c, paint, smoothstep(0.85, 0.6, distance(p, at)));
+            c = mix(c, paint, (1.0 - smoothstep(0.6, 0.85, distance(p, at))));
         }
     }
     return c;

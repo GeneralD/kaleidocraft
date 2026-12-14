@@ -9,7 +9,7 @@ vec3 effect(vec2 uv) {
         vec2 d = fract(p) - 0.5 - (vec2(hash(id + n), hash(id + n + 5.0)) - 0.5) * 0.4;
         float a = hash(id + 11.0) * 6.28 + time * (hash(id) - 0.5) * 3.0 * 0.0;
         d = mat2(cos(a), sin(a), -sin(a), cos(a)) * d;
-        float m = smoothstep(0.3, 0.0, length(d)) * (0.6 + 0.4 * sin(time * 3.0 + hash(id) * 20.0)) * step(0.55, hash(id + n * 7.0));
+        float m = (1.0 - smoothstep(0.0, 0.3, length(d))) * (0.6 + 0.4 * sin(time * 3.0 + hash(id) * 20.0)) * step(0.55, hash(id + n * 7.0));
         c = mix(c, vec3(1.0, 0.9, 0.35), clamp(m, 0.0, 1.0));
     }
     return c;
