@@ -199,15 +199,21 @@ impl App {
         }
     }
 
+    /// Every background the person picks goes through here, so a picture still on its way
+    /// never replaces it.
+    pub(super) fn choose_background(&mut self, chosen: Background) {
+        self.settings.effects.background = chosen;
+        self.online.chosen_meanwhile();
+        self.unsaved = true;
+    }
+
     fn pick(&mut self, ctx: &egui::Context, found: Found, kept: Option<String>) {
         let now = self.settings.effects.background.clone();
         match kept {
             Some(name) => {
                 // As on the other cards, a click on the background in use takes it off.
                 let own = Background::Own(name);
-                self.settings.effects.background = if now == own { Background::Keep } else { own };
-                self.online.chosen_meanwhile();
-                self.unsaved = true;
+                self.choose_background(if now == own { Background::Keep } else { own });
             }
             // One picture at a time.
             None if self.online.taking.is_none() => self.online.take(ctx, found, now),
@@ -288,7 +294,7 @@ mod tests {
     use crate::online::{Meta, Thumbs};
 
     fn found(id: &str) -> Found {
-        Found { id: id.into(), path: String::new(), resolution: "1920x1080".into(), thumbs: Thumbs { original: String::new() } }
+        Found { id: id.into(), path: String::new(), resolution: "1920x1080".into(), thumbs: Thumbs { original: String::new() }, category: "general".into(), purity: "sfw".into() }
     }
 
     fn page(ids: &[&str]) -> Result<Page, String> {

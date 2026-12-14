@@ -185,8 +185,7 @@ impl App {
             self.filter_extras(ui, &f.id);
         }
         if self.layer_row(ui, icons::MOUNTAINS, "Background", &background_name(&fx.background), fx.background != Background::Keep, Tab::Background) {
-            self.settings.effects.background = Background::Keep;
-            self.unsaved = true;
+            self.choose_background(Background::Keep);
         }
         if self.layer_row(ui, icons::SMILEY, "Face", &self.face_label(&fx), fx.touches_face(), Tab::Face) {
             self.wear(Effects::default());

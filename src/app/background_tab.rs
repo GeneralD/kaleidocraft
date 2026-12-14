@@ -134,9 +134,7 @@ impl App {
                     Some(Picked::Use) => {
                         // A click on the background already in use takes it off again.
                         let off = self.settings.effects.background == *choice;
-                        self.settings.effects.background = if off { Background::Keep } else { choice.clone() };
-                        self.online.chosen_meanwhile();
-                        self.unsaved = true;
+                        self.choose_background(if off { Background::Keep } else { choice.clone() });
                     }
                     Some(Picked::Heart) => {
                         let list = &mut self.settings.favorite_backgrounds;
@@ -190,12 +188,11 @@ impl App {
         let Some(path) = effects::choose_picture() else { return };
         match effects::keep_picture(&path) {
             Ok(name) => {
-                self.settings.effects.background = Background::Own(name);
+                self.choose_background(Background::Own(name));
                 // Under a kind of scene the new picture would be out of sight.
                 if self.scene_kind.is_some() {
                     self.scene_kind = Some(OWN_KIND.0);
                 }
-                self.unsaved = true;
             }
             Err(e) => self.say_error(e),
         }

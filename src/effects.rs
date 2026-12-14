@@ -351,7 +351,9 @@ mod tests {
             let p = background_picture(&Background::Scene((*id).into()))?.ok_or("no picture")?;
             assert_eq!((p.width, p.height), (1280, 720), "{id}");
         }
-        assert!(SCENES.len() >= 24, "{}", SCENES.len());
+        // The README promises 48 scenes, 12 of each kind.
+        assert_eq!(SCENES.len(), 48);
+        assert!(SCENES.iter().all(|(kind, ..)| SCENES.iter().filter(|s| s.0 == *kind).count() == 12));
         Ok(())
     }
 }

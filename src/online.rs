@@ -23,6 +23,12 @@ pub struct Found {
     /// Width and height, as in "1920x1080".
     pub resolution: String,
     pub thumbs: Thumbs,
+    /// "general", "anime" or "people"; missing counts as none of them.
+    #[serde(default)]
+    pub category: String,
+    /// "sfw", "sketchy" or "nsfw"; missing counts as none of them.
+    #[serde(default)]
+    pub purity: String,
 }
 
 #[derive(Deserialize, Clone, PartialEq, Debug)]
@@ -38,11 +44,17 @@ impl Found {
         Some((width.parse().ok()?, height.parse().ok()?))
     }
 
-    /// The answer is not taken on trust: the id goes into a file name, and only Wallhaven's own
-    /// picture servers are asked for pictures.
+    /// Wide (16:9, give or take 1%) and at least 1920×1080, as asked for.
+    fn wide_enough(&self) -> bool {
+        self.size().is_some_and(|(w, h)| w >= 1920 && h >= 1080 && (u64::from(w) * 9).abs_diff(u64::from(h) * 16) * 100 <= u64::from(h) * 16)
+    }
+
+    /// The answer is not taken on trust: the id goes into a file name, only Wallhaven's own
+    /// picture servers are asked for pictures, and what the search asked for is checked again.
     fn sound(&self) -> bool {
         let id = !self.id.is_empty() && self.id.len() <= 16 && self.id.bytes().all(|b| b.is_ascii_alphanumeric());
-        id && self.size().is_some() && self.path.starts_with("https://w.wallhaven.cc/") && self.thumbs.original.starts_with("https://th.wallhaven.cc/")
+        let asked = self.category == "general" && self.purity == "sfw" && self.wide_enough();
+        id && asked && self.path.starts_with("https://w.wallhaven.cc/") && self.thumbs.original.starts_with("https://th.wallhaven.cc/")
     }
 }
 
@@ -126,7 +138,12 @@ mod tests {
 
     /// One entry of an answer.
     fn entry(id: &str, path: &str, resolution: &str, small: &str) -> String {
-        format!(r#"{{"id":"{id}","path":"{path}","resolution":"{resolution}","purity":"sfw","thumbs":{{"large":"l","original":"{small}"}}}}"#)
+        sorted_entry(id, path, resolution, small, r#""category":"general","purity":"sfw","#)
+    }
+
+    /// One entry with its own category and purity fields (`kind` ends in a comma, or is empty).
+    fn sorted_entry(id: &str, path: &str, resolution: &str, small: &str, kind: &str) -> String {
+        format!(r#"{{"id":"{id}","path":"{path}","resolution":"{resolution}",{kind}"thumbs":{{"large":"l","original":"{small}"}}}}"#)
     }
 
     #[test]
@@ -138,10 +155,16 @@ mod tests {
             entry("c", "https://example.com/a.jpg", "1920x1080", small),
             entry("d", full, "1920x1080", "https://th.wallhaven.cc.example.com/a.jpg"),
             entry("e", full, "very large", small),
+            sorted_entry("f", full, "1920x1080", small, r#""category":"anime","purity":"sfw","#),
+            sorted_entry("g", full, "1920x1080", small, r#""category":"general","purity":"sketchy","#),
+            sorted_entry("h", full, "1920x1080", small, ""),
+            entry("i", full, "1280x720", small),
+            entry("j", full, "2560x1920", small),
+            entry("k2", full, "3840x2160", small),
         ];
         let read = page(format!(r#"{{"data":[{}],"meta":{{"last_page":7,"total":150}}}}"#, entries.join(",")).as_bytes())?;
         assert_eq!(read.meta.last_page, 7);
-        assert_eq!(read.data.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["a1"]);
+        assert_eq!(read.data.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["a1", "k2"]);
         assert_eq!(read.data[0].size(), Some((1920, 1080)));
         Ok(())
     }
