@@ -30,10 +30,9 @@ impl App {
         self.cam_denied = false;
         self.stand_in = None;
         self.cam = Some(camera::start(self.settings.camera_index, self.cam_tx.clone(), self.cam_shared.clone(), ctx.clone()));
-        // The virtual camera has no switch: it is on whenever the camera is. It is not opened
-        // before that, because closing a connection to it also stops what OBS itself sends.
-        if self.vcam.as_ref().is_none_or(|v| v.state().is_closed()) {
-            self.connect_virtual_camera(ctx);
+        // A connection to the virtual camera that did not work out is made again.
+        if self.vcam.as_ref().is_some_and(|v| v.state().is_closed()) {
+            self.vcam = None;
         }
     }
 
@@ -191,6 +190,15 @@ impl App {
         match &mut self.cam_tex {
             Some(t) => t.set(img, egui::TextureOptions::LINEAR),
             None => self.cam_tex = Some(ctx.load_texture("camera", img, egui::TextureOptions::LINEAR)),
+        }
+    }
+
+    /// The virtual camera has no switch: the first picture of the camera opens it. Not before:
+    /// a camera that is refused would leave meeting apps with no picture at all, and closing a
+    /// connection also stops what OBS itself sends.
+    pub(super) fn open_virtual_camera(&mut self, ctx: &egui::Context) {
+        if self.vcam.is_none() && self.shot.is_none() && self.cam.is_some() && self.full.is_some() {
+            self.connect_virtual_camera(ctx);
         }
     }
 

@@ -110,7 +110,9 @@ impl App {
             if camera_button(ui, icons::STOP, "Stop camera").clicked() {
                 self.stop_camera();
             }
-            ui.add(egui::Label::new(RichText::new(&self.cam_status).size(12.0).color(if self.cam_trouble { pal().bad } else { pal().muted })).wrap());
+            // Always one line, so that a message coming or going does not move what is under it.
+            let status = RichText::new(&self.cam_status).size(12.0).color(if self.cam_trouble { pal().bad } else { pal().muted });
+            ui.add(egui::Label::new(status).truncate());
         } else {
             let again = self.cam_error.is_some() || self.cam_denied;
             let label = if again { "Try again" } else { "Start camera" };

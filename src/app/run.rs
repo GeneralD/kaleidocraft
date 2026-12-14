@@ -163,6 +163,7 @@ impl eframe::App for App {
             }
         }
         self.pump();
+        self.open_virtual_camera(ctx);
         self.menu_bar_window(ctx);
         ctx.request_repaint_after(Duration::from_millis(500));
     }

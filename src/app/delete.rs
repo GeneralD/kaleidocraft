@@ -18,8 +18,8 @@ pub(super) enum Doomed {
     Picture(String),
 }
 
-/// Take a deleted picture out of everything that names it. Where it was in use the room stays
-/// hidden, not shown as it is: other people may be watching.
+/// Take a deleted picture out of everything that names it. Where it was in use the room is
+/// blurred, not shown sharp: other people may be watching.
 fn forget_picture(settings: &mut Settings, name: &str) {
     let gone = Background::Own(name.to_string());
     settings.favorite_backgrounds.retain(|kept| *kept != gone);
@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_picture_leaves_the_room_hidden_and_no_favorite_behind() {
+    fn a_deleted_picture_leaves_the_room_blurred_and_no_favorite_behind() {
         let mut settings = settings_using("a.jpg");
         forget_picture(&mut settings, "a.jpg");
         assert_eq!(settings.effects.background, Background::Blur);
@@ -143,5 +143,11 @@ mod tests {
     #[test]
     fn removing_a_picture_that_is_gone_is_not_an_error() {
         assert_eq!(effects::remove_picture("never-added.jpg"), Ok(()));
+    }
+
+    #[test]
+    fn only_a_bare_file_name_is_removed() {
+        assert!(effects::remove_picture("/tmp/elsewhere.jpg").is_err());
+        assert!(effects::remove_picture("../settings.json").is_err());
     }
 }

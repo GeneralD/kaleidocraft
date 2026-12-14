@@ -33,7 +33,7 @@ macOS may ask for camera access again after an upgrade.
 - **Background**: keep the room, blur it, or replace it with one of 24 built-in
   scenes (nature, city, room, fantasy) or a picture of your own. Your pictures are
   also listed under **My pictures**, where the cross on a card deletes one (click
-  twice; the original file stays where it is).
+  twice; the original file stays where it is; a picture in use gives way to Blur).
 - **Face**: touch-ups (smooth skin, brighten, dark circles, bright eyes) and
   make-up (lips, blush, eyeshadow, eyeliner, lashes, brows, each with its own
   colour), 12 one-click looks, and your own saved looks.
@@ -43,7 +43,8 @@ macOS may ask for camera access again after an upgrade.
   encoded with `ffmpeg` (H.264, no sound).
 - **Virtual camera**: whenever the camera is running, the filtered picture also
   goes to OBS Virtual Camera, so Zoom, Meet, Teams and others can use it. There
-  is no switch to turn on.
+  is no switch to turn on. After you stop the camera, the others see black until
+  you quit the app.
 - **Menu bar mode**: hide the Dock icon and keep the app in the menu bar. While
   its menu is open, <kbd>⌘</kbd> + <kbd>O</kbd> shows the window, <kbd>⌘</kbd> +
   <kbd>,</kbd> opens Settings and <kbd>⌘</kbd> + <kbd>Q</kbd> quits.

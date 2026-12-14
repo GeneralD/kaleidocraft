@@ -94,6 +94,10 @@ pub fn keep_picture(from: &std::path::Path) -> Result<String, String> {
 /// Throw away a picture the person added; one that is gone already is not an error. The file the
 /// person chose it from is not touched.
 pub fn remove_picture(name: &str) -> Result<(), String> {
+    // The name can come from a settings file edited by hand: it must not reach outside the folder.
+    if std::path::Path::new(name).file_name() != Some(name.as_ref()) {
+        return Err(format!("Not one of your pictures: {name}"));
+    }
     match std::fs::remove_file(own_dir().join(name)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Can't delete the picture: {e}")),
         _ => Ok(()),
