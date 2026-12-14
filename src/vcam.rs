@@ -104,6 +104,14 @@ fn next_picture(shared: &Shared) -> Option<Picture> {
     slot.picture.take()
 }
 
+/// A skipped camera picture is replaced by the next one. Nothing follows the black one, so it goes
+/// back to wait, unless a newer picture has arrived meanwhile.
+fn wait_again(shared: &Shared, picture: Picture) {
+    if (picture.width, picture.height) == (1, 1) {
+        locked(&shared.slot).picture.get_or_insert(picture);
+    }
+}
+
 fn run(shared: &Shared, changed: &dyn Fn()) {
     let set = |state: State| {
         *locked(&shared.state) = state;
@@ -116,9 +124,13 @@ fn run(shared: &Shared, changed: &dyn Fn()) {
         Ok(Some(mut sink)) => {
             set(State::Live);
             while let Some(picture) = next_picture(shared) {
-                if let Err(e) = sink.send(&picture) {
-                    set(State::Failed(e));
-                    return;
+                match sink.send(&picture) {
+                    Ok(true) => {}
+                    Ok(false) => wait_again(shared, picture),
+                    Err(e) => {
+                        set(State::Failed(e));
+                        return;
+                    }
                 }
             }
         }
@@ -413,16 +425,17 @@ mod mac {
             Ok(Some(Sink { device, stream, queue, pool }))
         }
 
-        pub(super) fn send(&mut self, picture: &Picture) -> Result<(), String> {
+        /// Whether the picture was taken; `false` when the queue stayed full.
+        pub(super) fn send(&mut self, picture: &Picture) -> Result<bool, String> {
             // The queue is tiny; give the camera a moment to take the previous frame, else skip this one.
             for _ in 0..20 {
                 // SAFETY: the queue is live.
                 if unsafe { CMSimpleQueueGetCount(self.queue.0) < CMSimpleQueueGetCapacity(self.queue.0) } {
-                    return enqueue(&self.queue, sample(&self.pool, picture)?);
+                    return enqueue(&self.queue, sample(&self.pool, picture)?).map(|()| true);
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
-            Ok(())
+            Ok(false)
         }
     }
 
@@ -489,6 +502,16 @@ mod tests {
     fn only_a_connection_that_did_not_work_out_is_opened_again() {
         assert!(State::Missing.is_closed() && State::Failed("x".into()).is_closed());
         assert!(!State::Starting.is_closed() && !State::Live.is_closed());
+    }
+
+    #[test]
+    fn a_skipped_black_picture_waits_to_be_sent() {
+        let shared = Shared { slot: Mutex::default(), wake: Condvar::new(), state: Mutex::new(State::Live) };
+        let width_waiting = || locked(&shared.slot).picture.as_ref().map(|p| p.width);
+        wait_again(&shared, Picture { width: 2, height: 1, rgb: vec![0; 6] });
+        assert_eq!(width_waiting(), None);
+        wait_again(&shared, Picture { width: 1, height: 1, rgb: vec![0; 3] });
+        assert_eq!(width_waiting(), Some(1));
     }
 
     /// A wide output cuts the top and bottom of a tall picture and swaps red and blue.

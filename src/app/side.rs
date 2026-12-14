@@ -268,8 +268,8 @@ impl App {
             ui.add(egui::Label::new(RichText::new(text).size(12.0).color(colour)).wrap()).on_hover_text(hint);
         });
         if state.is_some_and(|s| s.is_closed()) && ui.button("Try again").clicked() {
-            let ctx = ui.ctx().clone();
-            self.connect_virtual_camera(&ctx);
+            // Opened again by the next picture of the camera, not from here.
+            self.vcam = None;
         }
     }
 
