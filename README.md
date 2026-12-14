@@ -30,10 +30,14 @@ macOS may ask for camera access again after an upgrade.
   shortcut. <kbd>⌘</kbd> + <kbd>Return</kbd> takes a photo and <kbd>⌘</kbd> +
   <kbd>R</kbd> starts and stops a recording. <kbd>⌘</kbd> + <kbd>,</kbd> opens
   Settings.
-- **Background**: keep the room, blur it, or replace it with one of 24 built-in
+- **Background**: keep the room, blur it, or replace it with one of 48 built-in
   scenes (nature, city, room, fantasy) or a picture of your own. Your pictures are
   also listed under **My pictures**, where the cross on a card deletes one (click
   twice; the original file stays where it is; a picture in use gives way to Blur).
+  Under **Online** you can search [Wallhaven](https://wallhaven.cc) for wide
+  pictures of at least 1920×1080; the one you pick is saved to My pictures. Only
+  its "general" pictures marked safe for work are listed. Each picture belongs to
+  its owner, so check before using one for more than your own background.
 - **Face**: touch-ups (smooth skin, brighten, dark circles, bright eyes) and
   make-up (lips, blush, eyeshadow, eyeliner, lashes, brows, each with its own
   colour), 12 one-click looks, and your own saved looks.
@@ -48,7 +52,10 @@ macOS may ask for camera access again after an upgrade.
 - **Menu bar mode**: hide the Dock icon and keep the app in the menu bar. While
   its menu is open, <kbd>⌘</kbd> + <kbd>O</kbd> shows the window, <kbd>⌘</kbd> +
   <kbd>,</kbd> opens Settings and <kbd>⌘</kbd> + <kbd>Q</kbd> quits.
-- **Private by design**: no network connections. Face and person detection run
+- **Private by design**: the app goes on the network only when you search under
+  **Online**: your search words and the pictures you look at go to and from
+  wallhaven.cc. Camera pictures never leave your Mac through the app itself (the
+  apps that use the virtual camera see them), and face and person detection run
   on the device with Apple's Vision framework.
 
 | Filters | Backgrounds |
@@ -115,7 +122,7 @@ KALEIDOCRAFT_DEBUG_FILTERS=1 cargo run --release -- --screenshot /tmp/kaleidocra
 
 ## Credits
 
-- The sample portrait, the 24 background scenes and the icon drawing were
+- The sample portrait, the 48 background scenes and the icon drawing were
   generated with [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo)
   (Apache-2.0). The portrait shows a person who does not exist.
 - Fonts: Orbitron, Inter, M PLUS 1p and Kalam, under the SIL Open Font License

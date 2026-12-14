@@ -63,6 +63,12 @@ pub(super) struct Messages {
 }
 
 impl Messages {
+    /// Every message waiting, errors first.
+    #[cfg(test)]
+    pub(super) fn texts(&self) -> Vec<&str> {
+        self.errors.iter().chain(self.passing.iter().map(|(toast, _)| toast)).map(|toast| toast.text.as_str()).collect()
+    }
+
     pub(super) fn push(&mut self, toast: Toast) {
         match toast.sticky {
             false => self.passing = Some((toast, Instant::now())),

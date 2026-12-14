@@ -3,6 +3,7 @@
 use super::cards::{Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
 use super::delete::Doomed;
 use super::gallery::{chip, heading, list};
+use super::online_tab::ONLINE_KIND;
 use super::{App, Tab, stand_in};
 use crate::effects::{self, Background};
 use crate::icons;
@@ -133,8 +134,7 @@ impl App {
                     Some(Picked::Use) => {
                         // A click on the background already in use takes it off again.
                         let off = self.settings.effects.background == *choice;
-                        self.settings.effects.background = if off { Background::Keep } else { choice.clone() };
-                        self.unsaved = true;
+                        self.choose_background(if off { Background::Keep } else { choice.clone() });
                     }
                     Some(Picked::Heart) => {
                         let list = &mut self.settings.favorite_backgrounds;
@@ -169,6 +169,10 @@ impl App {
                     self.to_top = Some(Tab::Background);
                 }
             }
+            if chip(ui, Some(icons::GLOBE), "Online", self.scene_kind == Some(ONLINE_KIND), 12.0) {
+                self.scene_kind = Some(ONLINE_KIND);
+                self.to_top = Some(Tab::Background);
+            }
         });
     }
 
@@ -182,14 +186,17 @@ impl App {
 
     fn add_own_picture(&mut self) {
         let Some(path) = effects::choose_picture() else { return };
-        match effects::keep_picture(&path) {
+        self.use_own_picture(&path);
+    }
+
+    fn use_own_picture(&mut self, path: &std::path::Path) {
+        match effects::keep_picture(path) {
             Ok(name) => {
-                self.settings.effects.background = Background::Own(name);
+                self.choose_background(Background::Own(name));
                 // Under a kind of scene the new picture would be out of sight.
                 if self.scene_kind.is_some() {
                     self.scene_kind = Some(OWN_KIND.0);
                 }
-                self.unsaved = true;
             }
             Err(e) => self.say_error(e),
         }
@@ -199,6 +206,9 @@ impl App {
         self.expire_delete_question(ui);
         self.scene_kinds_row(ui);
         ui.add_space(8.0);
+        if self.scene_kind == Some(ONLINE_KIND) {
+            return self.online_panel(ui);
+        }
         list(Tab::Background, &mut self.to_top).show(ui, |ui| {
             self.effects_status(ui);
             let mut budget = NEW_PER_FRAME;
@@ -225,6 +235,46 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn a_card_puts_its_background_on_and_a_second_click_takes_it_off() {
+        let mut window = crate::app::test_window(|ui, app| app.background_tab(ui));
+        for (click, after) in [("Blur", Background::Blur), ("Blur", Background::Keep)] {
+            window.get_by_label(click).click();
+            window.step();
+            assert_eq!(window.state().settings.effects.background, after);
+        }
+    }
+
+    #[test]
+    fn the_online_chip_opens_the_search() {
+        let mut window = crate::app::test_window(|ui, app| app.background_tab(ui));
+        window.get_by_label("Online").click();
+        window.step();
+        window.step();
+        assert_eq!(window.state().scene_kind, Some(ONLINE_KIND));
+        window.get_by_label("Search");
+    }
+
+    #[test]
+    fn an_added_picture_is_used_and_shown_with_the_others_of_its_kind() -> Result<(), Box<dyn std::error::Error>> {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.scene_kind = Some("nature");
+        let file = std::env::temp_dir().join(format!("kaleidocraft-added-{}.jpg", std::process::id()));
+        std::fs::write(&file, crate::online::stand_in::jpeg(32, 18))?;
+        app.use_own_picture(&file);
+        std::fs::remove_file(&file)?;
+        let Background::Own(name) = app.settings.effects.background.clone() else { return Err("no picture in use".into()) };
+        effects::remove_picture(&name)?;
+        assert_eq!((app.scene_kind, app.unsaved), (Some(OWN_KIND.0), true));
+        // Without a kind chosen, all are shown already.
+        app.scene_kind = None;
+        app.use_own_picture(&file);
+        assert!(app.messages.texts().iter().any(|text| text.starts_with("Can't read that picture")));
+        assert_eq!(app.scene_kind, None);
+        Ok(())
+    }
 
     #[test]
     fn a_kind_lists_its_own_scenes_only() {

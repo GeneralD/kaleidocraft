@@ -6,6 +6,7 @@ mod filters;
 mod gpu;
 mod icons;
 mod menu_bar;
+mod online;
 mod mailbox;
 mod recorder;
 mod settings;

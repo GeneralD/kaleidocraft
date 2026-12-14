@@ -3,7 +3,8 @@
 //!
 //! What it shows can be chosen with environment variables: `KALEIDOCRAFT_TAB`
 //! (face/background), `KALEIDOCRAFT_CATEGORY` (or `recent`; a kind of scene on the Background
-//! tab; `adjust` or `mine` on the Face tab), `KALEIDOCRAFT_FILTER=id[,id]`,
+//! tab, or `online`; `adjust` or `mine` on the Face tab), `KALEIDOCRAFT_SEARCH=<words>` (search
+//! online for them), `KALEIDOCRAFT_FILTER=id[,id]`,
 //! `KALEIDOCRAFT_EFFECTS=<look>,subtle|smooth,blur|<scene id>` (a look is its name in lower
 //! case with `-` for spaces), `KALEIDOCRAFT_MY_LOOKS=a,b*` (show saved looks, `*` = favorite),
 //! `KALEIDOCRAFT_FAVORITES=<filter id, look name or scene id>`,
@@ -14,6 +15,7 @@
 
 use super::background_tab::kinds;
 use super::face_tab::FaceSection;
+use super::online_tab::ONLINE_KIND;
 use super::{App, Tab, stand_in};
 use crate::effects::looks::{SavedLook, TOUCH_UPS, ready_made};
 use crate::effects::{self, Background, Effects};
@@ -31,6 +33,8 @@ pub(super) struct Shot {
     ready_at: Option<u32>,
     /// Show the window as it is before a camera is started.
     idle: bool,
+    /// Words to search online for, once the window is up.
+    search: Option<String>,
 }
 
 impl Shot {
@@ -100,7 +104,8 @@ impl App {
     pub(super) fn prepare_shot(&mut self, path: String) {
         let var = |name: &str| std::env::var(name).unwrap_or_default();
         let idle = std::env::var_os("KALEIDOCRAFT_IDLE").is_some();
-        self.shot = Some(Shot { path, source: source_picture(), ready_at: None, idle });
+        let search = std::env::var("KALEIDOCRAFT_SEARCH").ok();
+        self.shot = Some(Shot { path, source: source_picture(), ready_at: None, idle, search });
         self.cam_error = std::env::var("KALEIDOCRAFT_CAMERA_ERROR").ok().filter(|_| idle);
         if !idle {
             self.cam_status = "Camera started!".into();
@@ -124,7 +129,7 @@ impl App {
             _ => Tab::Filters,
         };
         let category = var("KALEIDOCRAFT_CATEGORY");
-        self.scene_kind = kinds().map(|k| k.0).find(|k| *k == category);
+        self.scene_kind = kinds().map(|k| k.0).chain([ONLINE_KIND]).find(|k| *k == category);
         self.face_section = match category.as_str() {
             "adjust" => FaceSection::Adjust,
             "mine" => FaceSection::Mine,
@@ -174,7 +179,13 @@ impl App {
         if self.frames == 5 && std::env::var_os("KALEIDOCRAFT_DEBUG_FILTERS").is_some() {
             self.check_filters();
         }
+        if self.frames == 2
+            && let Some(words) = self.shot.as_mut().and_then(|shot| shot.search.take())
+        {
+            self.online.type_and_start(ctx, words);
+        }
         let detected = self.settings.effects.is_off() || self.studio.status().is_some();
+        let fetched = !self.online.busy();
         let Some(shot) = self.shot.as_mut() else { return };
         // Before a camera is started there is no picture to feed: the window shows its sample.
         if !shot.idle {
@@ -183,7 +194,7 @@ impl App {
                 *slot = Some(camera::Frame { width, height, rgb });
             }
         }
-        if shot.ready_at.is_none() && self.frames >= FRAMES && (detected || self.frames >= LONGEST_WAIT) {
+        if shot.ready_at.is_none() && self.frames >= FRAMES && ((fetched && detected) || self.frames >= LONGEST_WAIT) {
             shot.ready_at = Some(self.frames);
         }
         // A few frames after the answer, so the picture on screen includes it.
@@ -211,5 +222,32 @@ impl App {
             ctx2.send_viewport_cmd(egui::ViewportCommand::Close);
             ctx2.request_repaint();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::online::stand_in;
+
+    #[test]
+    fn a_screenshot_searches_for_its_words_once_the_window_is_up() -> Result<(), Box<dyn std::error::Error>> {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.prepare_shot(std::env::temp_dir().join("kaleidocraft-shot.png").to_string_lossy().into_owned());
+        let (send, asked) = std::sync::mpsc::channel();
+        app.online.server = stand_in::server(move |_, path| {
+            send.send(path.to_string()).ok();
+            (200, stand_in::page(&[], 1))
+        })?;
+        app.shot.as_mut().ok_or("a screenshot")?.search = Some("calm lake".into());
+        let ctx = egui::Context::default();
+        app.frames = 1;
+        app.drive_shot(&ctx);
+        assert!(asked.try_recv().is_err(), "not before the window is up");
+        app.frames = 2;
+        app.drive_shot(&ctx);
+        assert!(asked.recv_timeout(std::time::Duration::from_secs(5))?.contains("q=calm%20lake"));
+        assert!(app.shot.as_ref().is_some_and(|shot| shot.search.is_none()), "asked once");
+        Ok(())
     }
 }
