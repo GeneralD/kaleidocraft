@@ -30,7 +30,7 @@ macOS may ask for camera access again after an upgrade.
   shortcut. <kbd>⌘</kbd> + <kbd>Return</kbd> takes a photo and <kbd>⌘</kbd> +
   <kbd>R</kbd> starts and stops a recording. <kbd>⌘</kbd> + <kbd>,</kbd> opens
   Settings.
-- **Background**: keep the room, blur it, or replace it with one of 24 built-in
+- **Background**: keep the room, blur it, or replace it with one of 48 built-in
   scenes (nature, city, room, fantasy) or a picture of your own. Your pictures are
   also listed under **My pictures**, where the cross on a card deletes one (click
   twice; the original file stays where it is; a picture in use gives way to Blur).
@@ -122,7 +122,7 @@ KALEIDOCRAFT_DEBUG_FILTERS=1 cargo run --release -- --screenshot /tmp/kaleidocra
 
 ## Credits
 
-- The sample portrait, the 24 background scenes and the icon drawing were
+- The sample portrait, the 48 background scenes and the icon drawing were
   generated with [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo)
   (Apache-2.0). The portrait shows a person who does not exist.
 - Fonts: Orbitron, Inter, M PLUS 1p and Kalam, under the SIL Open Font License
