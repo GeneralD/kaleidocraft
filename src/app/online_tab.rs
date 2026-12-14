@@ -275,12 +275,14 @@ impl App {
             if let Some(error) = &self.online.error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
-            let nothing = !self.online.asked.is_empty() && self.online.found.is_empty() && self.online.error.is_none();
+            // A page can come back empty once its pictures are checked, while later ones still hold some.
+            let more = self.online.page < self.online.pages.min(MOST_PAGES);
+            let nothing = !self.online.asked.is_empty() && self.online.found.is_empty() && self.online.error.is_none() && !more;
             if self.online.searching {
                 ui.spinner();
             } else if nothing {
                 ui.label(format!("Nothing found for “{}”.", self.online.asked));
-            } else if self.online.page < self.online.pages.min(MOST_PAGES) && !self.online.busy() && ui.button("More results").clicked() {
+            } else if more && !self.online.busy() && ui.button("More results").clicked() {
                 self.online.request(ui.ctx(), self.online.page + 1);
             }
             ui.add_space(12.0);
