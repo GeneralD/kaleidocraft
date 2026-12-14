@@ -1,0 +1,147 @@
+//! Deleting something the person made: the cross on its card asks first, a second click deletes.
+
+use super::App;
+use crate::effects::{self, Background};
+use crate::settings::Settings;
+use eframe::egui;
+use std::time::{Duration, Instant};
+
+/// How long a clicked delete cross waits for the second click.
+const QUESTION: Duration = Duration::from_secs(3);
+
+/// What a delete cross was clicked once for.
+#[derive(PartialEq, Debug)]
+pub(super) enum Doomed {
+    /// A saved look, by its place in the list.
+    Look(usize),
+    /// A picture the person added, by its file name.
+    Picture(String),
+}
+
+/// Take a deleted picture out of everything that names it. Where it was in use the room stays
+/// hidden, not shown as it is: other people may be watching.
+fn forget_picture(settings: &mut Settings, name: &str) {
+    let gone = Background::Own(name.to_string());
+    settings.favorite_backgrounds.retain(|kept| *kept != gone);
+    if settings.effects.background == gone {
+        settings.effects.background = Background::Blur;
+    }
+}
+
+/// A click on the cross of picture `name`: the first one only asks, the second one throws the
+/// file away with `remove`. `true` when the picture is gone.
+fn picture_clicked(
+    asked: &mut Option<Doomed>,
+    settings: &mut Settings,
+    name: &str,
+    remove: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<bool, String> {
+    let doomed = Doomed::Picture(name.to_string());
+    if asked.take().as_ref() != Some(&doomed) {
+        *asked = Some(doomed);
+        return Ok(false);
+    }
+    remove(name)?;
+    forget_picture(settings, name);
+    Ok(true)
+}
+
+impl App {
+    /// Take the question back once it has waited too long, or on Escape.
+    pub(super) fn expire_delete_question(&mut self, ui: &egui::Ui) {
+        if self.delete_asked.is_none() {
+            return;
+        }
+        if self.delete_asked_at.elapsed() > QUESTION
+            || ui.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.delete_asked = None;
+        } else {
+            ui.ctx().request_repaint_after(QUESTION);
+        }
+    }
+
+    /// The cross on the card of an added picture was clicked.
+    pub(super) fn delete_picture(&mut self, name: &str) {
+        match picture_clicked(
+            &mut self.delete_asked,
+            &mut self.settings,
+            name,
+            effects::remove_picture,
+        ) {
+            Ok(true) => {
+                self.background_thumbs.remove(name);
+                self.unsaved = true;
+            }
+            Ok(false) => self.delete_asked_at = Instant::now(),
+            Err(e) => self.say_error(e),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings_using(name: &str) -> Settings {
+        let own = Background::Own(name.to_string());
+        let mut settings = Settings {
+            favorite_backgrounds: vec![Background::Blur, own.clone()],
+            ..Settings::default()
+        };
+        settings.effects.background = own;
+        settings
+    }
+
+    #[test]
+    fn a_picture_is_deleted_only_on_the_second_click() {
+        let mut settings = settings_using("a.jpg");
+        // The question about something else does not count for this picture.
+        let mut asked = Some(Doomed::Picture("b.jpg".into()));
+        let never = |_: &str| Err("asked only".to_string());
+        assert_eq!(
+            picture_clicked(&mut asked, &mut settings, "a.jpg", never),
+            Ok(false)
+        );
+        assert_eq!(asked, Some(Doomed::Picture("a.jpg".into())));
+        assert_eq!(settings.effects.background, Background::Own("a.jpg".into()));
+        let mut removed = String::new();
+        let remove = |name: &str| {
+            removed = name.to_string();
+            Ok(())
+        };
+        assert_eq!(
+            picture_clicked(&mut asked, &mut settings, "a.jpg", remove),
+            Ok(true)
+        );
+        assert_eq!((removed.as_str(), asked), ("a.jpg", None));
+    }
+
+    #[test]
+    fn a_deleted_picture_leaves_the_room_hidden_and_no_favorite_behind() {
+        let mut settings = settings_using("a.jpg");
+        forget_picture(&mut settings, "a.jpg");
+        assert_eq!(settings.effects.background, Background::Blur);
+        assert_eq!(settings.favorite_backgrounds, [Background::Blur]);
+        // A picture that is not in use leaves the background alone.
+        settings.effects.background = Background::Keep;
+        forget_picture(&mut settings, "b.jpg");
+        assert_eq!(settings.effects.background, Background::Keep);
+    }
+
+    #[test]
+    fn a_picture_that_could_not_be_removed_stays() {
+        let mut settings = settings_using("a.jpg");
+        let mut asked = Some(Doomed::Picture("a.jpg".into()));
+        assert!(
+            picture_clicked(&mut asked, &mut settings, "a.jpg", |_| Err("locked".into())).is_err()
+        );
+        assert_eq!(settings.effects.background, Background::Own("a.jpg".into()));
+        assert_eq!(settings.favorite_backgrounds.len(), 2);
+    }
+
+    #[test]
+    fn removing_a_picture_that_is_gone_is_not_an_error() {
+        assert_eq!(effects::remove_picture("never-added.jpg"), Ok(()));
+    }
+}

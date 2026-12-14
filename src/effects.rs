@@ -91,6 +91,15 @@ pub fn keep_picture(from: &std::path::Path) -> Result<String, String> {
     Ok(name)
 }
 
+/// Throw away a picture the person added; one that is gone already is not an error. The file the
+/// person chose it from is not touched.
+pub fn remove_picture(name: &str) -> Result<(), String> {
+    match std::fs::remove_file(own_dir().join(name)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Can't delete the picture: {e}")),
+        _ => Ok(()),
+    }
+}
+
 /// Strengths run from 0 (off) to 1; colours are RGB.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]

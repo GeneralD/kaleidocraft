@@ -7,6 +7,7 @@ mod capture;
 mod cards;
 mod controls;
 mod culling;
+mod delete;
 mod face_tab;
 mod gallery;
 mod look_thumbs;
@@ -98,8 +99,8 @@ pub struct App {
     stand_in_at: Option<Instant>,
     /// Small pictures of the backgrounds, by name.
     background_thumbs: HashMap<String, Option<egui::TextureHandle>>,
-    /// The saved look whose delete cross was clicked once.
-    delete_asked: Option<usize>,
+    /// What a delete cross was clicked once for.
+    delete_asked: Option<delete::Doomed>,
     /// When that was: the question goes away again after a few seconds.
     delete_asked_at: Instant,
     /// The question on screen, if any.

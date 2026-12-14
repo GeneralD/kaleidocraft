@@ -2,6 +2,7 @@
 
 use super::cards::{Card, Picked, card, gap, grid, picture_area};
 use super::controls::named;
+use super::delete::Doomed;
 use super::gallery::{chip, empty_state, heading, list};
 use super::look_thumbs::PICTURE;
 use super::{Action, App, Tab, Toast};
@@ -10,12 +11,10 @@ use crate::effects::{Background, Effects};
 use crate::icons;
 use crate::theme::pal;
 use eframe::egui::{self, RichText};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Width of the column of slider names.
 const SLIDER_NAME: f32 = 96.0;
-/// How long a clicked delete cross waits for the second click.
-const DELETE_QUESTION: Duration = Duration::from_secs(3);
 
 /// The parts of the Face tab, shown one at a time.
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -84,13 +83,7 @@ impl App {
 
     /// Cards for the saved looks, oldest first; each has a heart and a delete cross.
     fn saved_cards(&mut self, ui: &mut egui::Ui, favorites_only: bool, cell: f32) {
-        if self.delete_asked.is_some() {
-            if self.delete_asked_at.elapsed() > DELETE_QUESTION || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.delete_asked = None;
-            } else {
-                ui.ctx().request_repaint_after(DELETE_QUESTION);
-            }
-        }
+        self.expire_delete_question(ui);
         let now = self.settings.effects.clone();
         let mut asked = None;
         for (i, look) in self.settings.saved_looks.iter().enumerate() {
@@ -104,7 +97,7 @@ impl App {
                     on: now.same_face(&look.effects),
                     favorite: Some(look.favorite),
                     picture: Some(face.as_ref().ok_or("…")),
-                    delete: Some(self.delete_asked == Some(i)),
+                    delete: Some(self.delete_asked == Some(Doomed::Look(i))),
                     ..Card::default()
                 },
                 cell,
@@ -123,7 +116,7 @@ impl App {
         } else if let Some(face) = picked_saved(&mut self.settings.saved_looks, &mut self.delete_asked, i, picked) {
             self.wear(face);
         }
-        if self.delete_asked == Some(i) {
+        if self.delete_asked == Some(Doomed::Look(i)) {
             self.delete_asked_at = Instant::now();
         }
         self.unsaved = true;
@@ -300,8 +293,8 @@ fn lost(before: &Effects, after: &Effects, saved: &[SavedLook]) -> bool {
 
 /// What a click on saved look `i` does to the list; returns the look to put on.
 /// Deleting takes a second click on the same look.
-fn picked_saved(looks: &mut Vec<SavedLook>, asked: &mut Option<usize>, i: usize, picked: Picked) -> Option<Effects> {
-    let confirmed = asked.take() == Some(i);
+fn picked_saved(looks: &mut Vec<SavedLook>, asked: &mut Option<Doomed>, i: usize, picked: Picked) -> Option<Effects> {
+    let confirmed = asked.take() == Some(Doomed::Look(i));
     let look = looks.get_mut(i)?;
     match picked {
         Picked::Use => return Some(look.effects.clone()),
@@ -309,7 +302,7 @@ fn picked_saved(looks: &mut Vec<SavedLook>, asked: &mut Option<usize>, i: usize,
         Picked::Delete if confirmed => {
             looks.remove(i);
         }
-        Picked::Delete => *asked = Some(i),
+        Picked::Delete => *asked = Some(Doomed::Look(i)),
     }
     None
 }
@@ -351,7 +344,7 @@ mod tests {
         picked_saved(&mut looks, &mut asked, 1, Picked::Heart);
         assert!(looks[1].favorite);
         picked_saved(&mut looks, &mut asked, 0, Picked::Delete);
-        assert_eq!((looks.len(), asked), (2, Some(0)));
+        assert_eq!((looks.len(), &asked), (2, &Some(Doomed::Look(0))));
         // Doing anything else takes the question back.
         assert!(picked_saved(&mut looks, &mut asked, 1, Picked::Use).is_some());
         picked_saved(&mut looks, &mut asked, 0, Picked::Delete);

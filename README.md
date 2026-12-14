@@ -31,7 +31,9 @@ macOS may ask for camera access again after an upgrade.
   <kbd>R</kbd> starts and stops a recording. <kbd>⌘</kbd> + <kbd>,</kbd> opens
   Settings.
 - **Background**: keep the room, blur it, or replace it with one of 24 built-in
-  scenes (nature, city, room, fantasy) or a picture of your own.
+  scenes (nature, city, room, fantasy) or a picture of your own. Your pictures are
+  also listed under **My pictures**, where the cross on a card deletes one (click
+  twice; the original file stays where it is).
 - **Face**: touch-ups (smooth skin, brighten, dark circles, bright eyes) and
   make-up (lips, blush, eyeshadow, eyeliner, lashes, brows, each with its own
   colour), 12 one-click looks, and your own saved looks.
