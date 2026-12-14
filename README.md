@@ -2,7 +2,7 @@
 
 ![macOS](https://img.shields.io/badge/macOS-12%2B-000000?logo=apple) ![Rust](https://img.shields.io/badge/Rust-1.96%2B-DEA584?logo=rust) ![UI](https://img.shields.io/badge/UI-egui-blue) ![GPU](https://img.shields.io/badge/filters-GLSL-5586A4) ![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue) ![Homebrew](https://img.shields.io/badge/brew-generald%2Ftap-FBB040?logo=homebrew&logoColor=white) [![coverage](https://codecov.io/gh/GeneralD/kaleidocraft/graph/badge.svg)](https://app.codecov.io/gh/GeneralD/kaleidocraft)
 
-<p align="center"><img src="assets/icon/icon.png" alt="KaleidoCraft app icon: a chameleon" width="160"></p>
+<p align="center"><img src="assets/icon/icon.png" alt="KaleidoCraft app icon: an octopus" width="160"> <a href="https://app.codecov.io/gh/GeneralD/kaleidocraft"><img src="https://codecov.io/gh/GeneralD/kaleidocraft/graphs/sunburst.svg" alt="Coverage sunburst" width="160"></a></p>
 
 **A desktop camera app for macOS** that layers a background, a face look and a
 filter over your camera picture, all on your own Mac. Take photos and videos with

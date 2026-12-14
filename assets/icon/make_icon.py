@@ -2,7 +2,7 @@
 """Cuts the drawing `art.png` to a rounded square and writes the app icons.
 
 `art.png` is an original drawing generated with AI (Z-Image-Turbo): an engraving-style
-chameleon on one flat colour.
+octopus on one flat colour.
 
 Writes icon.png (256 px, used for the window) and KaleidoCraft.icns next to this file.
 Needs rsvg-convert and iconutil.
