@@ -1,6 +1,7 @@
-//! The Background tab: favorites first, then keep the room, blur it, or show a built-in scene.
+//! The Background tab: favorites first, then keep the room, blur it, or show a picture.
 
 use super::cards::{Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
+use super::delete::Doomed;
 use super::gallery::{chip, heading, list};
 use super::{App, Tab, stand_in};
 use crate::effects::{self, Background};
@@ -8,7 +9,15 @@ use crate::icons;
 use eframe::egui;
 
 /// (folder under `assets/backgrounds/`, icon, label)
-pub(super) const SCENE_KINDS: [(&str, &str, &str); 4] = [("nature", icons::TREE, "Nature"), ("city", icons::BUILDINGS, "City"), ("room", icons::COUCH, "Room"), ("fantasy", icons::ROCKET, "Fantasy")];
+const SCENE_KINDS: [(&str, &str, &str); 4] = [("nature", icons::TREE, "Nature"), ("city", icons::BUILDINGS, "City"), ("room", icons::COUCH, "Room"), ("fantasy", icons::ROCKET, "Fantasy")];
+
+/// The kind of the person's own pictures; unlike the others it has no folder under `assets/`.
+const OWN_KIND: (&str, &str, &str) = ("mine", icons::IMAGES, "My pictures");
+
+/// Every kind the list can be narrowed to, as the chips show them.
+pub(super) fn kinds() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    SCENE_KINDS.into_iter().chain([OWN_KIND])
+}
 
 /// Small pictures decoded per frame, so that opening the tab does not stall.
 const NEW_PER_FRAME: usize = 3;
@@ -21,13 +30,14 @@ fn title(id: &str) -> String {
     id.split('-').map(capital).collect::<Vec<_>>().join(" ")
 }
 
-/// Whether `choice` is listed under the chosen kind: everything when none is chosen, else only the
-/// scenes of that kind.
+/// Whether `choice` is listed under the chosen kind: everything when none is chosen, else only what
+/// is of that kind.
 fn of_kind(choice: &Background, kind: Option<&str>) -> bool {
     match (kind, choice) {
         (None, _) => true,
+        (Some(kind), Background::Own(_)) => kind == OWN_KIND.0,
         (Some(kind), Background::Scene(id)) => effects::SCENES.iter().any(|(k, scene, _)| *k == kind && *scene == id.as_str()),
-        (Some(_), Background::Keep | Background::Blur | Background::Own(_)) => false,
+        (Some(_), Background::Keep | Background::Blur) => false,
     }
 }
 
@@ -101,15 +111,25 @@ impl App {
                 let thumb = self.background_thumb(&ctx, choice, budget);
                 let liked = self.settings.favorite_backgrounds.contains(choice);
                 let name = background_name(choice);
+                // Only the person's own pictures can be deleted.
+                let own = match choice {
+                    Background::Own(file) => Some(file),
+                    _ => None,
+                };
                 let c = Card {
                     name: &name,
                     on: self.settings.effects.background == *choice,
                     favorite: (*choice != Background::Keep).then_some(liked),
                     picture: Some(thumb.as_ref().map_err(|word| *word)),
                     picture_size,
-                    ..Card::default()
+                    delete: own.map(|file| self.delete_asked == Some(Doomed::Picture(file.clone()))),
                 };
-                match card(ui, egui::Id::unique(("background", section, choice)), c) {
+                let picked = card(ui, egui::Id::unique(("background", section, choice)), c);
+                // Doing anything else takes the delete question back.
+                if matches!(picked, Some(Picked::Use | Picked::Heart)) {
+                    self.delete_asked = None;
+                }
+                match picked {
                     Some(Picked::Use) => {
                         // A click on the background already in use takes it off again.
                         let off = self.settings.effects.background == *choice;
@@ -126,7 +146,12 @@ impl App {
                         }
                         self.unsaved = true;
                     }
-                    Some(Picked::Delete) | None => {}
+                    Some(Picked::Delete) => {
+                        if let Some(file) = own {
+                            self.delete_picture(file);
+                        }
+                    }
+                    None => {}
                 }
             }
         });
@@ -138,7 +163,7 @@ impl App {
                 self.scene_kind = None;
                 self.to_top = Some(Tab::Background);
             }
-            for (key, icon, label) in SCENE_KINDS {
+            for (key, icon, label) in kinds() {
                 if chip(ui, Some(icon), label, self.scene_kind == Some(key), 12.0) {
                     self.scene_kind = Some(key);
                     self.to_top = Some(Tab::Background);
@@ -160,6 +185,10 @@ impl App {
         match effects::keep_picture(&path) {
             Ok(name) => {
                 self.settings.effects.background = Background::Own(name);
+                // Under a kind of scene the new picture would be out of sight.
+                if self.scene_kind.is_some() {
+                    self.scene_kind = Some(OWN_KIND.0);
+                }
                 self.unsaved = true;
             }
             Err(e) => self.say_error(e),
@@ -167,6 +196,7 @@ impl App {
     }
 
     pub(super) fn background_tab(&mut self, ui: &mut egui::Ui) {
+        self.expire_delete_question(ui);
         self.scene_kinds_row(ui);
         ui.add_space(8.0);
         list(Tab::Background, &mut self.to_top).show(ui, |ui| {
@@ -184,7 +214,7 @@ impl App {
             let own = effects::own_pictures().into_iter().map(Background::Own);
             let scenes = effects::SCENES.iter().map(|(_, id, _)| Background::Scene((*id).to_string()));
             let shown: Vec<Background> = room.chain(own).chain(scenes).filter(|b| of_kind(b, kind)).collect();
-            let title = SCENE_KINDS.iter().find(|k| Some(k.0) == kind).map_or("ALL BACKGROUNDS".to_string(), |k| k.2.to_uppercase());
+            let title = kinds().find(|k| Some(k.0) == kind).map_or("ALL BACKGROUNDS".to_string(), |k| k.2.to_uppercase());
             heading(ui, None, &title, Some(shown.iter().filter(|b| **b != Background::Keep).count()));
             self.background_cards(ui, "all", &shown, true, &mut budget);
             ui.add_space(12.0);
@@ -202,5 +232,15 @@ mod tests {
         let scene = Background::Scene(id.to_string());
         assert!(of_kind(&scene, None) && of_kind(&scene, Some(kind)) && of_kind(&Background::Blur, None));
         assert!(!of_kind(&scene, Some("another")) && !of_kind(&Background::Blur, Some(kind)));
+    }
+
+    #[test]
+    fn the_persons_own_pictures_are_a_kind_of_their_own() {
+        let (scene_kind, id, _) = effects::SCENES[0];
+        let own = Background::Own("a.jpg".into());
+        assert!(of_kind(&own, None) && of_kind(&own, Some(OWN_KIND.0)));
+        assert!(!of_kind(&own, Some(scene_kind)));
+        assert!(!of_kind(&Background::Scene(id.to_string()), Some(OWN_KIND.0)) && !of_kind(&Background::Blur, Some(OWN_KIND.0)));
+        assert_eq!(kinds().last().map(|k| k.0), Some(OWN_KIND.0));
     }
 }

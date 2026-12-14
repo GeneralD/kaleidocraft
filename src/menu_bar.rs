@@ -1,5 +1,6 @@
 //! Menu-bar mode: the Dock icon is hidden, closing the window only hides it, and a 🦎 item in the
-//! menu bar shows the window again or quits. Only macOS has this; elsewhere the switch does nothing.
+//! menu bar shows the window again, opens Settings or quits. Only macOS has this; elsewhere the
+//! switch does nothing.
 
 use eframe::egui;
 use std::sync::OnceLock;
@@ -8,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 const NONE: u8 = 0;
 const SHOW: u8 = 1;
 const QUIT: u8 = 2;
+const SETTINGS: u8 = 3;
 
 /// What the menu-bar item asked for since the last frame.
 static REQUEST: AtomicU8 = AtomicU8::new(NONE);
@@ -19,6 +21,7 @@ static CONTEXT: OnceLock<egui::Context> = OnceLock::new();
 #[derive(Debug, PartialEq)]
 pub enum Request {
     Show,
+    Settings,
     Quit,
 }
 
@@ -26,6 +29,7 @@ pub enum Request {
 pub fn take_request() -> Option<Request> {
     match REQUEST.swap(NONE, Ordering::Relaxed) {
         SHOW => Some(Request::Show),
+        SETTINGS => Some(Request::Settings),
         QUIT => Some(Request::Quit),
         _ => None,
     }
@@ -55,14 +59,14 @@ pub fn set(_on: bool, _ctx: &egui::Context) {}
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{CONTEXT, QUIT, REQUEST, SHOW};
+    use super::{CONTEXT, QUIT, REQUEST, SETTINGS, SHOW};
     use eframe::egui;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObject, Sel};
     use objc2::AnyThread;
     use objc2::{MainThreadMarker, define_class, msg_send, sel};
     use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
-    use objc2_foundation::{NSData, NSSize, NSString, ns_string};
+    use objc2_foundation::{NSData, NSSize, NSString};
     use std::cell::OnceCell;
     use std::sync::atomic::Ordering;
 
@@ -75,6 +79,11 @@ mod mac {
             #[unsafe(method(showWindow:))]
             fn show_window(&self, _sender: Option<&AnyObject>) {
                 request(SHOW);
+            }
+
+            #[unsafe(method(showSettings:))]
+            fn show_settings(&self, _sender: Option<&AnyObject>) {
+                request(SETTINGS);
             }
 
             #[unsafe(method(quitApp:))]
@@ -132,9 +141,11 @@ mod mac {
     fn make_bar(mtm: MainThreadMarker) -> Bar {
         let target = MenuTarget::new();
         let menu = NSMenu::new(mtm);
-        add_item(&menu, mtm, "Show KaleidoCraft", sel!(showWindow:), &target);
+        // The keys work while the menu is open, each with Command.
+        add_item(&menu, mtm, "Show KaleidoCraft", "o", sel!(showWindow:), &target);
+        add_item(&menu, mtm, "Settings…", ",", sel!(showSettings:), &target);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
-        add_item(&menu, mtm, "Quit KaleidoCraft", sel!(quitApp:), &target);
+        add_item(&menu, mtm, "Quit KaleidoCraft", "q", sel!(quitApp:), &target);
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let (Some(button), Some(icon)) = (item.button(mtm), menu_icon()) {
             button.setImage(Some(&icon));
@@ -152,9 +163,23 @@ mod mac {
         Some(icon)
     }
 
-    fn add_item(menu: &NSMenu, mtm: MainThreadMarker, title: &str, action: Sel, target: &MenuTarget) {
-        let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str(title), Some(action), ns_string!("")) };
+    fn add_item(menu: &NSMenu, mtm: MainThreadMarker, title: &str, key: &str, action: Sel, target: &MenuTarget) {
+        let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str(title), Some(action), &NSString::from_str(key)) };
         unsafe { item.setTarget(Some(target)) };
         menu.addItem(&item);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_menu_asked_for_is_handed_over_once() {
+        for (asked, request) in [(SHOW, Request::Show), (SETTINGS, Request::Settings), (QUIT, Request::Quit)] {
+            REQUEST.store(asked, Ordering::Relaxed);
+            assert_eq!(take_request(), Some(request));
+            assert_eq!(take_request(), None);
+        }
     }
 }

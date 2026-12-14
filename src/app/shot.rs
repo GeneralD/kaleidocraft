@@ -12,7 +12,7 @@
 //! and `KALEIDOCRAFT_IDLE=1` (show the window as before a camera is started; with it,
 //! `KALEIDOCRAFT_CAMERA_ERROR=<text>` shows a failed start).
 
-use super::background_tab::SCENE_KINDS;
+use super::background_tab::kinds;
 use super::face_tab::FaceSection;
 use super::{App, Tab, stand_in};
 use crate::effects::looks::{SavedLook, TOUCH_UPS, ready_made};
@@ -124,7 +124,7 @@ impl App {
             _ => Tab::Filters,
         };
         let category = var("KALEIDOCRAFT_CATEGORY");
-        self.scene_kind = SCENE_KINDS.iter().map(|k| k.0).find(|k| *k == category);
+        self.scene_kind = kinds().map(|k| k.0).find(|k| *k == category);
         self.face_section = match category.as_str() {
             "adjust" => FaceSection::Adjust,
             "mine" => FaceSection::Mine,
@@ -169,7 +169,7 @@ impl App {
     pub(super) fn drive_shot(&mut self, ctx: &egui::Context) {
         ctx.request_repaint();
         if self.frames == 2 && std::env::var_os("KALEIDOCRAFT_VCAM").is_some() {
-            self.set_virtual_camera(true, ctx);
+            self.connect_virtual_camera(ctx);
         }
         if self.frames == 5 && std::env::var_os("KALEIDOCRAFT_DEBUG_FILTERS").is_some() {
             self.check_filters();

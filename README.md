@@ -28,9 +28,12 @@ macOS may ask for camera access again after an upgrade.
   previewed live on each card. Search by name (<kbd>⌘</kbd> + <kbd>F</kbd>), mark
   favorites, and give a favorite a <kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>9</kbd>
   shortcut. <kbd>⌘</kbd> + <kbd>Return</kbd> takes a photo and <kbd>⌘</kbd> +
-  <kbd>R</kbd> starts and stops a recording.
+  <kbd>R</kbd> starts and stops a recording. <kbd>⌘</kbd> + <kbd>,</kbd> opens
+  Settings.
 - **Background**: keep the room, blur it, or replace it with one of 24 built-in
-  scenes (nature, city, room, fantasy) or a picture of your own.
+  scenes (nature, city, room, fantasy) or a picture of your own. Your pictures are
+  also listed under **My pictures**, where the cross on a card deletes one (click
+  twice; the original file stays where it is; a picture in use gives way to Blur).
 - **Face**: touch-ups (smooth skin, brighten, dark circles, bright eyes) and
   make-up (lips, blush, eyeshadow, eyeliner, lashes, brows, each with its own
   colour), 12 one-click looks, and your own saved looks.
@@ -38,9 +41,13 @@ macOS may ask for camera access again after an upgrade.
   the filter to the whole result.
 - **Photos and videos**: photos go to `~/Pictures/KaleidoCraft Photo/`; videos are
   encoded with `ffmpeg` (H.264, no sound).
-- **Virtual camera**: feeds the filtered picture to OBS Virtual Camera, so Zoom,
-  Meet, Teams and others can use it.
-- **Menu bar mode**: hide the Dock icon and keep the app in the menu bar.
+- **Virtual camera**: whenever the camera is running, the filtered picture also
+  goes to OBS Virtual Camera, so Zoom, Meet, Teams and others can use it. There
+  is no switch to turn on. After you stop the camera, the others see black until
+  you quit the app.
+- **Menu bar mode**: hide the Dock icon and keep the app in the menu bar. While
+  its menu is open, <kbd>⌘</kbd> + <kbd>O</kbd> shows the window, <kbd>⌘</kbd> +
+  <kbd>,</kbd> opens Settings and <kbd>⌘</kbd> + <kbd>Q</kbd> quits.
 - **Private by design**: no network connections. Face and person detection run
   on the device with Apple's Vision framework.
 
@@ -60,7 +67,9 @@ camera.
 - Optional: [ffmpeg](https://ffmpeg.org/) for video recording
   (`brew install ffmpeg`).
 - Optional: [OBS Studio](https://obsproject.com/) for the virtual camera. Start
-  its virtual camera once so the device exists. This path is experimental.
+  its virtual camera once so the device exists, then stop it: do not run it at
+  the same time as KaleidoCraft, as the two pictures mix and quitting KaleidoCraft
+  stops what OBS sends. This path is experimental.
 
 ## Build and run
 

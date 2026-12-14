@@ -30,6 +30,10 @@ impl App {
         self.cam_denied = false;
         self.stand_in = None;
         self.cam = Some(camera::start(self.settings.camera_index, self.cam_tx.clone(), self.cam_shared.clone(), ctx.clone()));
+        // A connection to the virtual camera that did not work out is made again.
+        if self.vcam.as_ref().is_some_and(|v| v.state().is_closed()) {
+            self.vcam = None;
+        }
     }
 
     pub(super) fn stop_camera(&mut self) {
@@ -189,12 +193,20 @@ impl App {
         }
     }
 
-    pub(super) fn set_virtual_camera(&mut self, on: bool, ctx: &egui::Context) {
-        self.vcam = None;
-        if on {
-            let ctx = ctx.clone();
-            self.vcam = Some(vcam::VirtualCamera::start(move || ctx.request_repaint()));
+    /// The virtual camera has no switch: the first picture of the camera opens it. Not before:
+    /// a camera that is refused would leave meeting apps with no picture at all, and closing a
+    /// connection also stops what OBS itself sends.
+    pub(super) fn open_virtual_camera(&mut self, ctx: &egui::Context) {
+        if self.vcam.is_none() && self.shot.is_none() && self.cam.is_some() && self.full.is_some() {
+            self.connect_virtual_camera(ctx);
         }
+    }
+
+    /// Open the virtual camera, in place of a connection that did not work out.
+    pub(super) fn connect_virtual_camera(&mut self, ctx: &egui::Context) {
+        self.vcam = None;
+        let ctx = ctx.clone();
+        self.vcam = Some(vcam::VirtualCamera::start(move || ctx.request_repaint()));
     }
 
     pub(super) fn toggle_recording(&mut self) {

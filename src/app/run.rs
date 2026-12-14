@@ -18,6 +18,12 @@ fn pressed_with_command(ctx: &egui::Context, key: egui::Key) -> bool {
     })
 }
 
+/// Put the window on the screen and in front.
+fn bring_forward(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+}
+
 /// The frame on which what starts with the app is started: the window is up by then.
 pub(super) const CAPTURE_AT_FRAME: u32 = 30;
 
@@ -37,8 +43,7 @@ impl App {
         if self.frames == 3 {
             menu_bar::set(self.settings.menu_bar_only, ctx);
             if !self.settings.menu_bar_only {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                bring_forward(ctx);
             }
         }
         // Not while the welcome page is up: "Get started" asks for the camera then.
@@ -52,17 +57,19 @@ impl App {
         if self.settings.auto_start_camera {
             self.start_camera(ctx);
         }
-        if self.settings.virtual_camera {
-            self.set_virtual_camera(true, ctx);
-        }
     }
 
-    /// Menu-bar mode: closing the window only hides it, and the menu-bar item shows or quits.
-    fn menu_bar_window(&self, ctx: &egui::Context) {
+    /// Menu-bar mode: closing the window only hides it, and the menu-bar item shows, opens
+    /// Settings or quits.
+    fn menu_bar_window(&mut self, ctx: &egui::Context) {
         match menu_bar::take_request() {
-            Some(menu_bar::Request::Show) => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            Some(menu_bar::Request::Show) => bring_forward(ctx),
+            Some(menu_bar::Request::Settings) => {
+                // The welcome page is finished first.
+                if self.page != Page::Onboarding {
+                    self.page = Page::Settings;
+                }
+                bring_forward(ctx);
             }
             Some(menu_bar::Request::Quit) => {
                 menu_bar::begin_quit();
@@ -81,13 +88,15 @@ impl App {
     pub(super) fn apply_menu_bar_mode(&self, ctx: &egui::Context) {
         menu_bar::set(self.settings.menu_bar_only, ctx);
         if !self.settings.menu_bar_only {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            bring_forward(ctx);
         }
     }
 
     fn hotkeys(&mut self, ctx: &egui::Context) {
         use egui::Key::*;
+        if pressed_with_command(ctx, Comma) {
+            self.page = Page::Settings;
+        }
         if pressed_with_command(ctx, F) {
             ctx.memory_mut(|m| m.request_focus(search_id()));
         }
@@ -154,6 +163,7 @@ impl eframe::App for App {
             }
         }
         self.pump();
+        self.open_virtual_camera(ctx);
         self.menu_bar_window(ctx);
         ctx.request_repaint_after(Duration::from_millis(500));
     }
