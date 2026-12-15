@@ -129,7 +129,7 @@ impl App {
         ui.add(egui::Label::new(RichText::new("Allow this app in System Settings → Privacy & Security → Camera, then try again.").size(12.0).color(pal().bad)).wrap());
         if ui.button("Open camera settings").clicked() {
             let page = if cfg!(target_os = "macos") { "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera" } else { "ms-settings:privacy-webcam" };
-            if let Err(e) = open::that(page) {
+            if let Err(e) = super::open_in_os(page) {
                 self.say_error(format!("Can't open the camera settings: {e}"));
             }
         }

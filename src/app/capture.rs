@@ -271,4 +271,155 @@ mod tests {
         assert_eq!(unused_path(&dir, "photo_1", "jpg"), dir.join("photo_1-3.jpg"));
         std::fs::remove_dir_all(&dir)
     }
+    use crate::effects::Effects;
+
+    fn test_app() -> crate::app::App {
+        crate::app::test_window(|_, _| {}).into_state()
+    }
+
+    fn frame(w: usize, h: usize) -> camera::Frame {
+        camera::Frame { width: w, height: h, rgb: vec![128u8; w * h * 3] }
+    }
+
+    fn offer(app: &mut crate::app::App, f: camera::Frame) {
+        *app.cam_shared.raw.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+    }
+
+    #[test]
+    fn camera_messages_are_acted_on() {
+        let mut app = test_app();
+        let send = |app: &mut crate::app::App, m: camera::CamMsg| {
+            app.cam_tx.send(m).ok();
+            app.pump();
+        };
+        send(&mut app, camera::CamMsg::Status("running".into()));
+        assert_eq!(app.cam_status, "running");
+        assert!(!app.cam_trouble);
+        send(&mut app, camera::CamMsg::Trouble("silent".into()));
+        assert!(app.cam_trouble && app.cam_status == "silent");
+        send(&mut app, camera::CamMsg::Denied);
+        assert!(app.cam_denied && app.cam.is_none());
+        send(&mut app, camera::CamMsg::Failed("boom".into()));
+        assert_eq!(app.cam_error.as_deref(), Some("boom"));
+        assert_eq!(app.cam_status, "Camera not started");
+    }
+
+    #[test]
+    fn a_frame_is_processed_into_the_photo_slot_and_the_preview() {
+        let mut app = test_app();
+        offer(&mut app, frame(8, 8));
+        app.pump();
+        assert!(app.full.is_some(), "the newest frame is kept for photos");
+        assert!(app.preview_dirty);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        app.update_preview(&ctx);
+        assert!(app.cam_tex.is_some(), "the preview texture is made");
+        assert!(!app.preview_dirty);
+    }
+
+    #[test]
+    fn without_a_camera_the_sample_portrait_stands_in() {
+        let mut app = test_app();
+        app.pump();
+        assert!(app.stand_in.is_some(), "the sample stands in");
+        assert!(app.full.is_none(), "but it never reaches the photo slot");
+    }
+
+    #[test]
+    fn effects_without_a_graphics_card_say_so_and_black_the_picture() {
+        let mut app = test_app();
+        app.settings.effects = Effects { background: Background::Blur, ..Default::default() };
+        let mut f = frame(4, 4);
+        app.apply_effects(&mut f);
+        assert!(app.effects_error.is_some(), "the missing card is said");
+        assert!(f.rgb.iter().all(|v| *v == 0), "the room is never shown by mistake");
+        // A kept background stays visible, error or not.
+        let mut app = test_app();
+        app.settings.effects = Effects { smooth: 0.5, ..Default::default() };
+        let mut f = frame(4, 4);
+        app.apply_effects(&mut f);
+        assert!(f.rgb.iter().any(|v| *v != 0), "no background to protect");
+    }
+
+    #[test]
+    fn the_error_is_said_once_not_every_frame() {
+        let mut app = test_app();
+        app.settings.effects = Effects { smooth: 0.5, ..Default::default() };
+        let mut f = frame(4, 4);
+        app.apply_effects(&mut f);
+        let said = app.messages.texts().len();
+        app.apply_effects(&mut f);
+        assert_eq!(app.messages.texts().len(), said, "same error, nothing new");
+    }
+
+    #[test]
+    fn a_photo_is_saved_and_the_flash_is_set() {
+        let mut app = test_app();
+        app.full = Some(frame(8, 8));
+        app.take_photo();
+        let dir = crate::app::pages::photo_dir();
+        let photos: Vec<_> = std::fs::read_dir(&dir).map(|d| d.filter_map(|e| e.ok()).collect()).unwrap_or_default();
+        assert_eq!(photos.len(), 1, "one photo in the folder");
+        assert!(app.flash_at.is_some());
+    }
+
+    #[test]
+    fn a_photo_without_a_picture_is_answered_in_words() {
+        let mut app = test_app();
+        app.take_photo();
+        assert!(app.messages.texts().iter().any(|t| t.contains("Start the camera")));
+    }
+
+    #[test]
+    fn the_photo_is_mirrored_when_the_preview_is() {
+        let mut app = test_app();
+        // Left half black, right half white: mirrored, the white starts on the left.
+        let mut rgb = vec![0u8; 8 * 8 * 3];
+        for y in 0..8 {
+            for x in 4..8 {
+                for c in 0..3 {
+                    rgb[(y * 8 + x) * 3 + c] = 255;
+                }
+            }
+        }
+        app.full = Some(camera::Frame { width: 8, height: 8, rgb });
+        app.settings.mirror_preview = true;
+        app.take_photo();
+        let dir = crate::app::pages::photo_dir();
+        let entry = std::fs::read_dir(&dir).ok().and_then(|mut d| d.next()).and_then(|e| e.ok());
+        let Some(entry) = entry else { panic!("no photo written") };
+        let img = image::open(entry.path()).map(|i| i.to_rgb8());
+        let Ok(img) = img else { panic!("not a picture") };
+        let (w, h) = (img.width(), img.height());
+        let mean = |xs: std::ops::Range<u32>| xs.map(|x| (0..h).map(|y| img.get_pixel(x, y).0[0] as u32).sum::<u32>()).sum::<u32>();
+        assert!(mean(0..w / 4) > mean(w * 3 / 4..w), "mirrored: the white half moved to the left");
+    }
+
+    #[test]
+    fn recording_without_a_picture_is_answered_in_words() {
+        let mut app = test_app();
+        app.toggle_recording();
+        assert!(app.messages.texts().iter().any(|t| t.contains("Start the camera")));
+    }
+
+    #[test]
+    fn stopping_the_camera_forgets_everything_it_made() {
+        let mut app = test_app();
+        offer(&mut app, frame(8, 8));
+        app.pump();
+        let ctx = egui::Context::default();
+        app.update_preview(&ctx);
+        app.stop_camera();
+        assert!(app.full.is_none() && app.cam_tex.is_none() && app.thumbs.is_empty());
+        assert_eq!(app.cam_status, "Camera not started");
+    }
+
+    #[test]
+    fn the_virtual_camera_is_not_opened_without_a_running_camera() {
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        app.open_virtual_camera(&ctx);
+        assert!(app.vcam.is_none());
+    }
 }

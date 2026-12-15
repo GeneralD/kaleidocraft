@@ -33,7 +33,9 @@ pub fn ffmpeg_path() -> Option<PathBuf> {
 }
 
 pub fn video_dir() -> PathBuf {
-    dirs::video_dir().unwrap_or_else(std::env::temp_dir).join("KaleidoCraft Video")
+    // The tests keep theirs apart from the person's.
+    let base = if cfg!(test) { std::env::temp_dir().join(format!("kaleidocraft-test-{}", std::process::id())) } else { dirs::video_dir().unwrap_or_else(std::env::temp_dir) };
+    base.join("KaleidoCraft Video")
 }
 
 fn encoder_args() -> Vec<&'static str> {

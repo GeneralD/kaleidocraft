@@ -17,7 +17,7 @@ use std::time::Instant;
 const SLIDER_NAME: f32 = 96.0;
 
 /// The parts of the Face tab, shown one at a time.
-#[derive(Clone, Copy, PartialEq, Default)]
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub(super) enum FaceSection {
     /// The ready-made looks and the favorites.
     #[default]
@@ -373,5 +373,219 @@ mod tests {
         assert_eq!(status_text(&fx, Some(Ok((0, false))), true).0, "");
         assert_eq!(status_text(&Effects::default(), None, true).0, "Face and background are left as they are.");
         assert!(status_text(&fx, Some(Err("boom".into())), true).1);
+    }
+    fn face_window() -> egui_kittest::Harness<'static, App> {
+        crate::app::test_window(|ui, app| app.face_tab(ui))
+    }
+
+    fn first_look() -> (String, Effects) {
+        ready_made(&Background::Keep).next().map(|(n, f)| (n.to_string(), f)).unwrap_or_else(|| ("?".into(), Effects::default()))
+    }
+
+    #[test]
+    fn the_sections_switch() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        window.step();
+        window.get_by_label("Adjust").click();
+        window.step();
+        assert_eq!(window.state().face_section, FaceSection::Adjust);
+        window.get_by_label("My looks").click();
+        window.step();
+        assert_eq!(window.state().face_section, FaceSection::Mine);
+        window.get_by_label("Looks").click();
+        window.step();
+        assert_eq!(window.state().face_section, FaceSection::Looks);
+        Ok(())
+    }
+
+    #[test]
+    fn a_look_card_puts_the_look_on_and_a_second_click_takes_it_off() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        window.step();
+        window.step();
+        let (name, look) = first_look();
+        window.get_by_label(name.as_str()).click();
+        window.step();
+        assert!(window.state().settings.effects.same_face(&look), "worn");
+        window.get_by_label(name.as_str()).click();
+        window.step();
+        assert!(!window.state().settings.effects.touches_face(), "off again");
+        Ok(())
+    }
+
+    #[test]
+    fn the_heart_marks_a_ready_made_look() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        window.step();
+        window.step();
+        let (name, _) = first_look();
+        window.get_by_label(format!("Add {name} to Favorites").as_str()).click();
+        window.step();
+        assert_eq!(window.state().settings.favorite_looks, [name.clone()]);
+        window.step();
+        window.step();
+        window.get_all_by_label(format!("Remove {name} from Favorites").as_str()).next().ok_or("a heart")?.click();
+        window.step();
+        assert!(window.state().settings.favorite_looks.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_bare_card_takes_everything_off() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        let (_, look) = first_look();
+        window.state_mut().settings.effects = look;
+        window.step();
+        window.step();
+        window.get_by_label("None").click();
+        window.step();
+        assert!(!window.state().settings.effects.touches_face());
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_hand_made_settings_offers_them_back() {
+        let mut window = face_window();
+        let (_, look) = first_look();
+        let hand = Effects { liner: 0.77, ..Default::default() };
+        window.state_mut().settings.effects = hand.clone();
+        window.state_mut().wear(look);
+        let texts = window.state().messages.texts();
+        assert!(texts.iter().any(|t| t.contains("replaced")), "{texts:?}");
+    }
+
+    #[test]
+    fn a_touch_up_chip_sets_its_three_sliders() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        window.state_mut().face_section = FaceSection::Adjust;
+        window.step();
+        let (label, [smooth, under_eye, bright_eyes]) = TOUCH_UPS[1];
+        window.get_by_label(label).click();
+        window.step();
+        let fx = &window.state().settings.effects;
+        assert_eq!((fx.smooth, fx.under_eye, fx.bright_eyes), (smooth, under_eye, bright_eyes));
+        Ok(())
+    }
+
+    #[test]
+    fn saving_is_offered_once_a_face_setting_is_on() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        window.state_mut().face_section = FaceSection::Adjust;
+        window.step();
+        let (_, look) = first_look();
+        window.state_mut().settings.effects = look;
+        window.state_mut().look_name = "mine".into();
+        window.step();
+        window.get_by_label("Save").click();
+        window.step();
+        assert_eq!(window.state().settings.saved_looks.len(), 1);
+        assert_eq!(window.state().settings.saved_looks[0].name, "mine");
+        assert!(window.state().look_name.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn enter_in_the_name_field_saves_too() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        window.state_mut().face_section = FaceSection::Adjust;
+        let (_, look) = first_look();
+        window.state_mut().settings.effects = look;
+        window.step();
+        let field = window.get_by_label("Saved look name");
+        field.click();
+        field.type_text("evening");
+        window.step();
+        window.input_mut().events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        window.step();
+        assert_eq!(window.state().settings.saved_looks.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_empty_mine_list_points_to_adjust() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        window.state_mut().face_section = FaceSection::Mine;
+        window.step();
+        window.get_by_label("Open Adjust").click();
+        window.step();
+        assert_eq!(window.state().face_section, FaceSection::Adjust);
+        Ok(())
+    }
+
+    #[test]
+    fn a_saved_look_is_worn_favorited_and_deleted_from_the_mine_list() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        let (_, look) = first_look();
+        window.state_mut().settings.saved_looks = vec![SavedLook { name: "mine".into(), effects: look.clone(), favorite: false }];
+        window.state_mut().face_section = FaceSection::Mine;
+        window.step();
+        window.step();
+        // Wear it.
+        window.get_by_label("mine").click();
+        window.step();
+        assert!(window.state().settings.effects.same_face(&look), "worn");
+        // Favorite it.
+        window.get_by_label("Add mine to Favorites").click();
+        window.step();
+        assert!(window.state().settings.saved_looks[0].favorite);
+        // Deleting takes two clicks on the cross.
+        window.get_by_label("Delete mine").click();
+        window.step();
+        assert_eq!(window.state().settings.saved_looks.len(), 1, "only asked so far");
+        window.get_by_label("Delete mine").click();
+        window.step();
+        assert!(window.state().settings.saved_looks.is_empty(), "gone");
+        Ok(())
+    }
+
+    #[test]
+    fn a_worn_saved_look_comes_off_on_a_second_click() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        let (_, look) = first_look();
+        window.state_mut().settings.saved_looks = vec![SavedLook { name: "mine".into(), effects: look.clone(), favorite: false }];
+        window.state_mut().face_section = FaceSection::Mine;
+        window.state_mut().settings.effects = look;
+        window.step();
+        window.step();
+        window.get_by_label("mine").click();
+        window.step();
+        assert!(!window.state().settings.effects.touches_face());
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_lost_is_named_and_nothing_else() {
+        let before = Effects { liner: 0.7, ..Default::default() };
+        let after = Effects::default();
+        assert!(lost(&before, &after, &[]));
+        assert!(!lost(&before, &before, &[]));
+    }
+
+    #[test]
+    fn the_status_line_covers_the_camera_states() {
+        let fx = Effects { liner: 0.7, ..Default::default() };
+        assert_eq!(status_text(&fx, None, false).0, "Shown on a sample picture. Start the camera to see yourself.");
+        assert_eq!(status_text(&fx, None, true).0, "Looking for you…");
+        assert_eq!(status_text(&Effects { background: Background::Blur, ..Default::default() }, Some(Ok((1, true))), true).0, "Following your outline.");
+    }
+
+    #[test]
+    fn an_effects_error_is_shown_as_one() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = face_window();
+        window.state_mut().effects_error = Some("vision broke".into());
+        window.step();
+        assert!(window.query_by_label("vision broke").is_some());
+        Ok(())
     }
 }

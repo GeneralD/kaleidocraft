@@ -53,7 +53,13 @@ impl Default for Settings {
 }
 
 fn path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("kaleidocraft").join("settings.json"))
+    // The tests keep theirs apart from the person's.
+    let base = if cfg!(test) {
+        Some(std::env::temp_dir().join(format!("kaleidocraft-test-{}", std::process::id())))
+    } else {
+        dirs::config_dir()
+    };
+    base.map(|d| d.join("kaleidocraft").join("settings.json"))
 }
 
 /// Read a settings file. One that cannot be understood is moved aside, not overwritten later,

@@ -2269,6 +2269,7 @@ dependencies = [
 name = "kaleidocraft"
 version = "0.4.2"
 dependencies = [
+ "accesskit",
  "dirs",
  "eframe",
  "egui",

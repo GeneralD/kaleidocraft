@@ -37,7 +37,7 @@ enum Tab {
     Face,
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Debug)]
 enum Page {
     Onboarding,
     Main,
@@ -221,14 +221,14 @@ impl App {
 
     /// Show a folder in the file manager, creating it first.
     fn reveal(&mut self, folder: &Path) {
-        if let Err(e) = std::fs::create_dir_all(folder).and_then(|()| open::that(folder)) {
+        if let Err(e) = std::fs::create_dir_all(folder).and_then(|()| open_in_os(folder)) {
             self.say_error(format!("Can't open {}: {e}", folder.display()));
         }
     }
 
     /// Point at a file in the file manager.
     fn show_file(&mut self, file: &Path) {
-        let shown = if cfg!(target_os = "macos") { std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().and_then(succeeded) } else { open::that(file.parent().unwrap_or(file)) };
+        let shown = if cfg!(target_os = "macos") && !cfg!(test) { std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().and_then(succeeded) } else { open_in_os(file.parent().unwrap_or(file)) };
         if let Err(e) = shown {
             self.say_error(format!("Can't show {}: {e}", file.display()));
         }
@@ -340,4 +340,10 @@ mod tests {
         assert_eq!(moved_hotkey(&mut keys, "sepia", None), None);
         assert_eq!(keys, [("mono".to_string(), 1)]);
     }
+}
+
+/// Open with the system opener. The tests only pretend, or every run would cover the screen
+/// with file-manager windows and browser tabs.
+pub(super) fn open_in_os<T: AsRef<std::ffi::OsStr> + ?Sized>(target: &T) -> std::io::Result<()> {
+    if cfg!(test) { Ok(()) } else { open::that(target) }
 }

@@ -45,3 +45,4 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
 
 [dev-dependencies]
 egui_kittest = "0.38.0"
+accesskit = "0.25.2"

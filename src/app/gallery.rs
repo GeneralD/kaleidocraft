@@ -346,4 +346,187 @@ mod tests {
         assert_eq!(to_top, None);
         Ok(())
     }
+    fn filters_window() -> egui_kittest::Harness<'static, App> {
+        crate::app::test_window(|ui, app| app.filters_tab(ui))
+    }
+
+    #[test]
+    fn searching_leaves_only_the_matches_and_the_empty_answer_offers_a_way_back() {
+        use egui_kittest::kittest::Queryable;
+        let mut window = crate::app::test_window(|ui, app| app.top_bar(ui));
+        window.step();
+        let field = window.get_by_label("Search filters");
+        field.click();
+        field.type_text("zzz-no-such-filter");
+        window.step();
+        assert_eq!(window.state().tab, Tab::Filters);
+        assert_eq!(window.state().to_top, Some(Tab::Filters));
+
+        let mut window = filters_window();
+        window.state_mut().search_text = "zzz-no-such-filter".into();
+        window.step();
+        window.get_by_label("Show all filters").click();
+        window.step();
+        assert!(window.state().search_text.is_empty() && window.state().category.is_none());
+    }
+
+    #[test]
+    fn the_cross_empties_the_search() {
+        use egui_kittest::kittest::Queryable;
+        let mut window = crate::app::test_window(|ui, app| app.top_bar(ui));
+        window.state_mut().search_text = "vhs".into();
+        window.step();
+        window.get_by_label("Clear search").click();
+        window.step();
+        assert!(window.state().search_text.is_empty());
+        assert_eq!(window.state().to_top, Some(Tab::Filters));
+    }
+
+    #[test]
+    fn the_gear_opens_the_preferences_and_the_lamp_flips_the_theme() {
+        use egui_kittest::kittest::Queryable;
+        let mut window = crate::app::test_window(|ui, app| app.top_bar(ui));
+        window.step();
+        window.get_by_label("Switch dark / light").click();
+        window.step();
+        assert_eq!(window.state().settings.theme, "light");
+        window.get_by_label("Settings").click();
+        window.step();
+        assert_eq!(window.state().page, Page::Settings);
+    }
+
+    #[test]
+    fn the_tabs_switch() {
+        use egui_kittest::kittest::Queryable;
+        let mut window = crate::app::test_window(|ui, app| app.tabs_row(ui));
+        window.step();
+        window.get_by_label("Background").click();
+        window.step();
+        assert_eq!(window.state().tab, Tab::Background);
+        window.get_by_label("Face").click();
+        window.step();
+        assert_eq!(window.state().tab, Tab::Face);
+    }
+
+    #[test]
+    fn a_category_chip_narrows_the_list_and_all_widens_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut window = filters_window();
+        window.step();
+        window.get_by_label("Film").click();
+        window.step();
+        assert_eq!(window.state().category, Some("film"));
+        window.get_by_label("All").click();
+        window.step();
+        assert_eq!(window.state().category, None);
+    }
+
+    #[test]
+    fn the_recent_list_keeps_the_order_it_was_opened_with() {
+        let mut window = filters_window();
+        let first = window.state().filters[1].id.clone();
+        let second = window.state().filters[2].id.clone();
+        window.state_mut().settings.recent_filters = vec![first, second];
+        window.step();
+        window.state_mut().show_category(Some("recent"));
+        window.step();
+        // The snapshot is taken once, when the category opens.
+        let snapshot = window.state().recent_shown.clone();
+        assert_eq!(snapshot, Some(window.state().settings.recent_filters.clone()));
+        // A change behind its back is not followed.
+        window.state_mut().settings.recent_filters.clear();
+        window.step();
+        assert_eq!(window.state().recent_shown, snapshot);
+    }
+
+    #[test]
+    fn a_card_pick_selects_the_filter_and_a_second_pick_turns_it_off() {
+        use egui_kittest::kittest::Queryable;
+        let mut window = filters_window();
+        window.step();
+        window.step();
+        let (name, description) = {
+            let f = &window.state().filters[1];
+            (f.name.clone(), f.description.clone())
+        };
+        let label = format!("{name}: {description}");
+        window.get_by_label(&label).click();
+        window.step();
+        assert_eq!(window.state().filter_idx, 1);
+        assert_eq!(window.state().settings.recent_filters.first().map(|s| s.as_str()), Some(window.state().filters[1].id.as_str()));
+        window.get_by_label(&label).click();
+        window.step();
+        assert_eq!(window.state().filter_idx, 0);
+    }
+
+    #[test]
+    fn the_heart_keeps_a_favorite_and_the_section_lists_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut window = filters_window();
+        window.step();
+        window.step();
+        let name = window.state().filters[1].name.clone();
+        window.get_by_label(format!("Add {name} to Favorites").as_str()).click();
+        window.step();
+        assert_eq!(window.state().settings.favorite_filters.len(), 1);
+        window.step();
+        window.step();
+        // The card is listed twice now (Favorites and All); either heart answers.
+        window.get_all_by_label(format!("Remove {name} from Favorites").as_str()).next().expect("a heart").click();
+        window.step();
+        assert!(window.state().settings.favorite_filters.is_empty());
+    }
+
+    #[test]
+    fn favorites_are_listed_above_the_rest() {
+        let mut window = filters_window();
+        let id = window.state().filters[3].id.clone();
+        window.state_mut().settings.favorite_filters = vec![id];
+        window.step();
+        let (listed, favorites) = window.state().listed();
+        assert_eq!(favorites.len(), 1);
+        assert!(listed.len() > 1);
+    }
+
+    #[test]
+    fn a_search_matches_id_name_and_description() {
+        let window = filters_window();
+        let f = window.state().filters[1].clone();
+        for query in [f.id.clone(), f.name.clone(), f.description.clone()] {
+            assert!(matches(&f, &query.to_lowercase()), "{query}");
+        }
+        assert!(!matches(&f, "zzz"));
+        assert!(matches(&f, ""));
+    }
+
+    #[test]
+    fn the_section_title_follows_the_listing() {
+        let mut window = filters_window();
+        assert_eq!(window.state().section_title(), "ALL FILTERS");
+        window.state_mut().search_text = "x".into();
+        assert_eq!(window.state().section_title(), "MATCHES");
+        window.state_mut().search_text.clear();
+        window.state_mut().category = Some("recent");
+        assert_eq!(window.state().section_title(), "RECENT");
+        window.state_mut().category = Some("film");
+        assert_eq!(window.state().section_title(), "FILM");
+    }
+
+    #[test]
+    fn an_empty_recent_list_says_what_it_is_for() {
+        use egui_kittest::kittest::Queryable;
+        let mut window = filters_window();
+        window.state_mut().category = Some("recent");
+        window.step();
+        assert!(window.query_by_label("Filters you pick will show up here.").is_some());
+    }
+
+    #[test]
+    fn a_gpu_error_is_shown_in_plain_text() {
+        use egui_kittest::kittest::Queryable;
+        let mut window = filters_window();
+        window.state_mut().gpu_error = Some("no GL".into());
+        window.step();
+        assert!(window.query_by_label_contains("Filters are off").is_some());
+    }
 }
