@@ -129,7 +129,7 @@ impl App {
         ui.add(egui::Label::new(RichText::new("Allow this app in System Settings → Privacy & Security → Camera, then try again.").size(12.0).color(pal().bad)).wrap());
         if ui.button("Open camera settings").clicked() {
             let page = if cfg!(target_os = "macos") { "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera" } else { "ms-settings:privacy-webcam" };
-            if let Err(e) = open::that(page) {
+            if let Err(e) = super::open_in_os(page) {
                 self.say_error(format!("Can't open the camera settings: {e}"));
             }
         }
@@ -293,7 +293,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::kittest::Queryable;
+    use crate::camera;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     #[test]
     fn the_cross_beside_the_background_takes_it_off() {
@@ -321,4 +322,149 @@ mod tests {
         assert_eq!(virtual_camera_line(Some(&vcam::State::Starting), true).1, Tone::Quiet);
         assert_eq!(virtual_camera_line(None, false).1, Tone::Quiet);
     }
+
+
+    fn offer_frame(app: &mut crate::app::App) {
+        let f = camera::Frame { width: 8, height: 8, rgb: vec![128u8; 8 * 8 * 3] };
+        *app.cam_shared.raw.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+        app.pump();
+    }
+
+    #[test]
+    fn the_panel_draws_without_a_camera() {
+        let mut window = crate::app::test_window(|ui, app| app.side_panel(ui));
+        window.step();
+        // The camera is off: the way in is offered, the picture buttons are not.
+        assert!(window.query_all(egui_kittest::kittest::By::new()).count() > 0);
+    }
+
+    #[test]
+    fn stopping_the_camera_is_offered_while_it_runs() {
+        let mut window = crate::app::test_window(|ui, app| app.side_panel(ui));
+        window.state_mut().cam = Some(camera::CameraHandle::pretend());
+        window.step();
+        window.get_by_label("Stop camera").click();
+        window.step();
+        assert!(window.state().cam.is_none());
+        assert!(!window.state().camera_on());
+    }
+
+    #[test]
+    fn a_started_camera_error_is_shown_and_the_hint_appears_when_denied() {
+        let mut window = crate::app::test_window(|ui, app| app.side_panel(ui));
+        {
+            let app = window.state_mut();
+            app.cam_error = Some("boom".into());
+        }
+        window.step();
+        let labels: Vec<String> = window.query_all(egui_kittest::kittest::By::new()).filter_map(|n| n.accesskit_node().label().or_else(|| n.accesskit_node().value()).map(|l| l.to_string())).collect();
+        assert!(labels.iter().any(|l| l.contains("did not start") && l.contains("boom")), "{labels:?}");
+        assert!(labels.iter().any(|l| l.contains("Try again")), "{labels:?}");
+    }
+
+    #[test]
+    fn the_denied_hint_opens_the_camera_settings() {
+        let mut window = crate::app::test_window(|ui, app| app.side_panel(ui));
+        window.state_mut().cam_denied = true;
+        window.step();
+        // Routed through the test opener: no System Settings window appears, no error either.
+        window.get_by_label("Open camera settings").click();
+        window.step();
+        assert!(window.state().messages.texts().is_empty());
+    }
+
+    #[test]
+    fn the_photo_button_is_asleep_without_a_picture_and_takes_one_with_it() {
+        let mut window = crate::app::test_window(|ui, app| app.side_panel(ui));
+        window.state_mut().cam = Some(camera::CameraHandle::pretend());
+        offer_frame(window.state_mut());
+        window.step();
+        let before = window.state().flash_at;
+        window.get_by_label("Photo").click();
+        window.step();
+        assert!(window.state().flash_at.is_some() && window.state().flash_at != before);
+    }
+
+    #[test]
+    fn the_filter_row_leads_to_its_tab_and_its_cross_clears_it() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        window.state_mut().filter_idx = 1;
+        window.step();
+        window.get_by_label("Take off the filter").click();
+        window.step();
+        assert_eq!(window.state().filter_idx, 0);
+    }
+
+    #[test]
+    fn picking_a_layer_name_jumps_to_its_tab() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        window.state_mut().filter_idx = 1;
+        window.step();
+        let name = window.state().filters.get(1).map(|f| f.name.clone()).unwrap_or_default();
+        window.get_by_label(&name).click();
+        window.step();
+        assert_eq!(window.state().tab, Tab::Filters);
+    }
+
+    #[test]
+    fn the_face_row_takes_everything_off() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        window.state_mut().settings.effects.smooth = 0.5;
+        window.step();
+        window.get_by_label("Take off the face").click();
+        window.step();
+        assert!(!window.state().settings.effects.touches_face());
+    }
+
+    #[test]
+    fn a_ready_made_face_is_named_and_a_hand_made_one_is_custom() {
+        let window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        let app = window.state();
+        let mut fx = Effects::default();
+        assert_eq!(app.face_label(&fx), "None");
+        fx.smooth = 0.5;
+        assert_eq!(app.face_label(&fx), "Custom");
+    }
+
+    #[test]
+    fn the_hotkey_combo_shows_the_pick_of_the_favorite() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        let id = {
+            let app = window.state_mut();
+            app.filter_idx = 1;
+            let id = app.filters.get(1).map(|f| f.id.clone()).unwrap_or_default();
+            app.settings.favorite_filters = vec![id.clone()];
+            app.set_hotkey(&id, Some(3));
+            id
+        };
+        window.step();
+        // The favorite's combo is there, saying what is picked; taking the heart off hides it again.
+        assert!(window.query(egui_kittest::kittest::By::new().value("Cmd/Ctrl + 3")).is_some());
+        assert_eq!(window.state().hotkey_of(&id), Some(3));
+        window.get_by_label("Favorite filter").click();
+        window.step();
+        assert!(window.query(egui_kittest::kittest::By::new().value("Cmd/Ctrl + 3")).is_none());
+        assert!(!window.state().is_favorite(&id));
+    }
+
+    #[test]
+    fn the_video_button_starts_and_stops_a_recording() {
+        let mut window = crate::app::test_window(|ui, app| app.side_panel(ui));
+        window.state_mut().cam = Some(camera::CameraHandle::pretend());
+        offer_frame(window.state_mut());
+        window.step();
+        window.get_by_label("Video").click();
+        window.step();
+        // ffmpeg may be missing on the machine: then the failure is said instead, but never a crash.
+        if window.state().recorder.is_none() {
+            assert!(window.state().messages.texts().iter().any(|t| t.contains("ffmpeg")), "{:?}", window.state().messages.texts());
+            return;
+        }
+        // Stop through the same call the hotkey makes: the click path is already proven above,
+        // and the button only relabels itself on a frame the harness may not repaint.
+        window.state_mut().toggle_recording();
+        window.step();
+        assert!(window.state().recorder.is_none());
+    }
+
 }

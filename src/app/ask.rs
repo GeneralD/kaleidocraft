@@ -5,7 +5,7 @@ use super::controls::focus_ring;
 use crate::theme::{pal, semibold};
 use eframe::egui::{self, RichText};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Ask {
     /// "Clear favorites and recents"
     Clear,
@@ -99,9 +99,73 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::counted;
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+
+    fn window_with(ask: Ask) -> egui_kittest::Harness<'static, App> {
+        let mut window = crate::app::test_window(|ui, app| app.show_question(ui.ctx()));
+        window.state_mut().asking = Some(ask);
+        window.state_mut().settings.favorite_filters = vec!["mono".into()];
+        window.state_mut().settings.recent_filters = vec!["vhs".into()];
+        window
+    }
 
     #[test]
+    fn a_cancelled_clear_keeps_everything() {
+        let mut window = window_with(Ask::Clear);
+        window.step();
+        window.step();
+        window.get_by_label("Cancel").click();
+        window.step();
+        assert_eq!(window.state().asking, None);
+        assert_eq!(window.state().settings.favorite_filters, ["mono"]);
+    }
+
+    #[test]
+    fn a_confirmed_clear_forgets_the_picks() {
+        let mut window = window_with(Ask::Clear);
+        window.step();
+        window.step();
+        window.get_by_label("Clear").click();
+        window.step();
+        assert_eq!(window.state().asking, None);
+        assert!(window.state().settings.favorite_filters.is_empty() && window.state().settings.recent_filters.is_empty());
+    }
+
+    #[test]
+    fn a_confirmed_reset_brings_back_the_defaults() {
+        let mut window = window_with(Ask::Reset);
+        window.step();
+        window.step();
+        window.get_by_label("Reset").click();
+        window.step();
+        assert_eq!(window.state().asking, None);
+        assert!(window.state().settings.favorite_filters.is_empty());
+        assert_eq!(window.state().settings.theme, "dark");
+    }
+
+    #[test]
+    fn esc_answers_no() {
+        let mut window = window_with(Ask::Clear);
+        window.step();
+        window.step();
+        window.input_mut().events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        window.step();
+        window.input_mut().events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() });
+        window.step();
+        assert_eq!(window.state().asking, None);
+        assert_eq!(window.state().settings.favorite_filters, ["mono"]);
+    }
+
+    #[test]
+    fn the_question_says_what_is_lost() {
+        let mut window = window_with(Ask::Clear);
+        window.step();
+        window.step();
+        assert!(window.query_by_label("1 favorite and 1 recent filter will be forgotten. Saved looks are kept.").is_some());
+    }
+
+#[test]
     fn only_what_there_is_gets_counted() {
         assert_eq!(counted(&[(3, "favorite"), (1, "recent filter"), (2, "hotkey")]).as_deref(), Some("3 favorites, 1 recent filter and 2 hotkeys"));
         assert_eq!(counted(&[(0, "favorite"), (1, "recent filter"), (0, "hotkey")]).as_deref(), Some("1 recent filter"));

@@ -37,7 +37,7 @@ enum Tab {
     Face,
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Debug)]
 enum Page {
     Onboarding,
     Main,
@@ -221,15 +221,14 @@ impl App {
 
     /// Show a folder in the file manager, creating it first.
     fn reveal(&mut self, folder: &Path) {
-        if let Err(e) = std::fs::create_dir_all(folder).and_then(|()| open::that(folder)) {
+        if let Err(e) = std::fs::create_dir_all(folder).and_then(|()| open_in_os(folder)) {
             self.say_error(format!("Can't open {}: {e}", folder.display()));
         }
     }
 
     /// Point at a file in the file manager.
     fn show_file(&mut self, file: &Path) {
-        let shown = if cfg!(target_os = "macos") { std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().and_then(succeeded) } else { open::that(file.parent().unwrap_or(file)) };
-        if let Err(e) = shown {
+        if let Err(e) = reveal_in_os(file) {
             self.say_error(format!("Can't show {}: {e}", file.display()));
         }
     }
@@ -317,7 +316,7 @@ fn moved_hotkey(hotkeys: &mut Vec<(String, u8)>, id: &str, key: Option<u8>) -> O
 
 #[cfg(test)]
 mod tests {
-    use super::{moved_hotkey, succeeded};
+    use super::{moved_hotkey, succeeded, test_window};
 
     #[cfg(unix)]
     #[test]
@@ -340,4 +339,37 @@ mod tests {
         assert_eq!(moved_hotkey(&mut keys, "sepia", None), None);
         assert_eq!(keys, [("mono".to_string(), 1)]);
     }
+
+    #[test]
+    fn showing_a_file_or_a_folder_never_bothers_the_file_manager_in_a_test() {
+        let mut app = test_window(|_, _| {}).into_state();
+        // Both calls answer quietly: in a test open_in_os is a no-op, but the paths are exercised.
+        app.show_file(std::path::Path::new("/tmp/probe.txt"));
+        app.reveal(std::path::Path::new("/tmp"));
+        assert!(app.messages.texts().is_empty(), "nothing to complain about: {:?}", app.messages.texts());
+    }
+}
+
+/// Open with the system opener. The tests only pretend, or every run would cover the screen
+/// with file-manager windows and browser tabs.
+/// On a mac the file itself is pointed at; anywhere else its folder is good enough.
+/// The tests never bother the file manager at all, so only their side is ever built.
+#[cfg(all(target_os = "macos", not(test)))]
+fn reveal_in_os(file: &Path) -> std::io::Result<()> {
+    std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().and_then(succeeded)
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn reveal_in_os(file: &Path) -> std::io::Result<()> {
+    open_in_os(file.parent().unwrap_or(file))
+}
+
+#[cfg(test)]
+pub(super) fn open_in_os<T: AsRef<std::ffi::OsStr> + ?Sized>(_: &T) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(test))]
+pub(super) fn open_in_os<T: AsRef<std::ffi::OsStr> + ?Sized>(target: &T) -> std::io::Result<()> {
+    open::that(target)
 }

@@ -215,4 +215,56 @@ mod tests {
         assert_eq!(texts(&messages), (vec!["disk full"], None));
         Ok(())
     }
+
+
+
+
+
+    /// Run `messages` through frames driven by the given key events per frame, returning the
+    /// action the last frame answered.
+    fn driven(messages: &mut Messages, frames: Vec<Vec<egui::Event>>) -> Option<Action> {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        let tab_enter = |frames: &mut Vec<Vec<egui::Event>>| {
+            for _ in 0..2 {
+                frames.extend([vec![key(egui::Key::Tab, true)], vec![key(egui::Key::Tab, false)]]);
+            }
+            frames.extend([vec![key(egui::Key::Enter, true)], vec![key(egui::Key::Enter, false)]]);
+        };
+        let mut frames = frames;
+        tab_enter(&mut frames);
+        let mut chosen = None;
+        frames.into_iter().enumerate().for_each(|(n, events)| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+            let mut output = ctx.run_ui(egui::RawInput { events, screen_rect, time: Some(n as f64 / 10.0), ..Default::default() }, |ui| {
+                if let Some(action) = messages.show(ui.ctx(), 0.0) {
+                    chosen = Some(action);
+                }
+            });
+            output.textures_delta.clear();
+        });
+        chosen
+    }
+
+    #[test]
+    fn the_action_button_of_a_message_answers_its_action() {
+        let mut messages = Messages::default();
+        let face = effects::Effects { smooth: 0.7, ..Default::default() };
+        messages.push(Toast::info("Replaced").with(Action::Wear(face)));
+        match driven(&mut messages, vec![]) {
+            Some(Action::Wear(face)) => assert_eq!(face.smooth, 0.7),
+            _ => panic!("the Wear action answers"),
+        }
+    }
+
+    #[test]
+    fn the_copy_button_of_an_error_answers_its_command() {
+        let mut messages = Messages::default();
+        messages.push(Toast::error("no ffmpeg").with(Action::Copy("brew install ffmpeg")));
+        match driven(&mut messages, vec![]) {
+            Some(Action::Copy(command)) => assert_eq!(command, "brew install ffmpeg"),
+            _ => panic!("the Copy action answers"),
+        }
+    }
 }

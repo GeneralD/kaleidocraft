@@ -112,9 +112,13 @@ fn bytes_of(v: &[f32]) -> Vec<u8> {
 
 fn flavour_of(gl: &glow::Context) -> Flavour {
     let v = gl.version();
-    if v.is_embedded {
+    flavour_pick(v.is_embedded, v.major, v.minor)
+}
+
+fn flavour_pick(is_embedded: bool, major: u32, minor: u32) -> Flavour {
+    if is_embedded {
         Flavour::Es
-    } else if v.major > 3 || (v.major == 3 && v.minor >= 2) {
+    } else if major > 3 || (major == 3 && minor >= 2) {
         Flavour::Core
     } else {
         Flavour::Legacy
@@ -419,6 +423,72 @@ unsafe fn set_uniform(gl: &glow::Context, u: &UniformInfo, w: f32, h: f32, time:
     }
 }
 
+/// A headless OpenGL context for the tests: CGL makes one without a window, and on Apple
+/// silicon the driver symbols are exported, so `dlsym` finds them (there is no
+/// `CGLGetProcAddress` there any more). The context is leaked on purpose: `Gpu` drops GL
+/// objects whenever it goes, and a destroyed context would make that crash.
+#[cfg(test)]
+pub(crate) mod testgl {
+    use std::ffi::{c_char, c_void};
+    use std::sync::Arc;
+
+    #[link(name = "OpenGL", kind = "framework")]
+    unsafe extern "C" {
+        fn CGLChoosePixelFormat(attribs: *const i32, pix: *mut *mut c_void, npix: *mut i32) -> i32;
+        fn CGLCreateContext(pix: *mut c_void, share: *mut c_void, ctx: *mut *mut c_void) -> i32;
+        fn CGLSetCurrentContext(ctx: *mut c_void) -> i32;
+        fn CGLDestroyPixelFormat(pix: *mut c_void) -> i32;
+    }
+    unsafe extern "C" {
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+
+    /// kCGLPFAOpenGLProfile, kCGLOGLPVersion_3_2_Core, kCGLPFAAccelerated.
+    const ACCELERATED: [i32; 4] = [99, 0x3200, 73, 0];
+    /// The same without the acceleration demand, for machines with no graphics card to spare.
+    const PLAIN: [i32; 3] = [99, 0x3200, 0];
+
+    fn pixel_format(attribs: &[i32]) -> Option<*mut c_void> {
+        let mut pix = std::ptr::null_mut();
+        let mut npix = 0;
+        unsafe { (CGLChoosePixelFormat(attribs.as_ptr(), &mut pix, &mut npix) == 0 && !pix.is_null()).then_some(pix) }
+    }
+
+    /// Make the context of this test thread and hand out its glow wrapper. `None` where the
+    /// machine has no OpenGL at all, so a test can bow out instead of failing a computer that
+    /// is simply without a graphics driver.
+    pub(crate) fn context() -> Option<Arc<eframe::glow::Context>> {
+        unsafe {
+            let pix = pixel_format(&ACCELERATED).or_else(|| pixel_format(&PLAIN))?;
+            let mut ctx = std::ptr::null_mut();
+            if CGLCreateContext(pix, std::ptr::null_mut(), &mut ctx) != 0 || ctx.is_null() {
+                return None;
+            }
+            CGLDestroyPixelFormat(pix);
+            if CGLSetCurrentContext(ctx) != 0 {
+                return None;
+            }
+            // RTLD_DEFAULT: every image already linked, OpenGL.framework among them.
+            let gl = eframe::glow::Context::from_loader_function(|s| {
+                let name = std::ffi::CString::new(s).unwrap_or_default();
+                dlsym((-2isize) as *mut c_void, name.as_ptr())
+            });
+            Some(Arc::new(gl))
+        }
+    }
+
+    /// A gpu for the tests: `None` only when the machine cannot make a GL context at all.
+    /// A context that then fails to initialise is a regression — it panics rather than skipping,
+    /// or a broken pipeline would read as a green suite that never drew anything.
+    pub(crate) fn gpu() -> Option<super::Gpu> {
+        let gl = context()?;
+        match super::Gpu::new(gl) {
+            Ok(g) => Some(g),
+            Err(e) => panic!("a created GL context initialises the gpu: {e}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,5 +523,125 @@ mod tests {
     fn own_version_line_is_dropped() {
         let s = build_source("#version 300 es\nvoid main(){}", Stage::Fragment, Flavour::Core);
         assert_eq!(s.matches("#version").count(), 1);
+    }
+
+    /// A shader that paints one colour, for looking at what `render` makes.
+    const SOLID: &str = "
+#ifdef VERTEX_SHADER
+attribute vec4 position;
+void main(){gl_Position=position;}
+#endif
+#ifdef FRAGMENT_SHADER
+uniform float u_red;
+void main(){gl_FragColor=vec4(u_red,0.0,0.0,1.0);}
+#endif
+";
+
+    fn gpu() -> Option<Gpu> {
+        testgl::gpu()
+    }
+
+    #[test]
+    fn the_card_compiles_and_paints() {
+        let Some(mut gpu) = gpu() else { return };
+        gpu.compile("solid", SOLID).expect("compiles");
+        let mut out = vec![];
+        let rgb = vec![9u8; 4 * 4 * 3];
+        gpu.render("solid", &rgb, 4, 4, 0.0, &Params::new(), &mut out).expect("renders");
+        assert_eq!(out.len(), 4 * 4 * 3);
+        // u_red was not given: the float default of 1.0 paints fully red.
+        assert!(out.chunks_exact(3).all(|px| px[0] > 250 && px[1] < 5 && px[2] < 5), "{:?}", &out[..12]);
+    }
+
+    #[test]
+    fn a_setting_reaches_its_uniform() {
+        let Some(mut gpu) = gpu() else { return };
+        gpu.compile("solid", SOLID).expect("compiles");
+        let mut out = vec![];
+        let rgb = vec![9u8; 2 * 2 * 3];
+        let params = Params::from([("u_red".to_string(), vec![0.0])]);
+        gpu.render("solid", &rgb, 2, 2, 0.0, &params, &mut out).expect("renders");
+        assert!(out.chunks_exact(3).all(|px| px[0] < 5), "{:?}", &out[..6]);
+    }
+
+    #[test]
+    fn a_broken_shader_says_which_stage() {
+        let Some(mut gpu) = gpu() else { return };
+        let err = gpu.compile("broken", "not a shader at all").expect_err("must not compile");
+        assert!(err.contains("shader"), "{err}");
+        // The complaint is kept: asking again answers the same without a second compile.
+        assert!(gpu.compile("broken", "not a shader at all").is_err());
+    }
+
+    #[test]
+    fn rendering_what_was_never_compiled_is_an_error_not_a_crash() {
+        let Some(mut gpu) = gpu() else { return };
+        let mut out = vec![];
+        assert!(gpu.render("nothing", &[0; 12], 2, 2, 0.0, &Params::new(), &mut out).is_err());
+        assert!(gpu.render("solid", &[0; 3], 2, 2, 0.0, &Params::new(), &mut out).is_err());
+        gpu.compile("solid", SOLID).expect("compiles");
+        assert!(gpu.render("solid", &[], 0, 0, 0.0, &Params::new(), &mut out).expect_err("empty").contains("empty picture"));
+    }
+
+    #[test]
+    fn forgetting_compiles_fresh() {
+        let Some(mut gpu) = gpu() else { return };
+        gpu.compile("solid", SOLID).expect("compiles");
+        gpu.forget_all();
+        gpu.compile("solid", SOLID).expect("compiles again");
+    }
+
+    #[test]
+    fn layers_take_what_fits_and_empty_the_rest() {
+        let Some(mut gpu) = gpu() else { return };
+        gpu.set_layer(Layer::Face, 2, 2, 1, &[128u8; 4]);
+        gpu.set_layer(Layer::Person, 2, 2, 3, &[128u8; 12]);
+        gpu.set_layer(Layer::Back, 2, 2, 4, &[128u8; 16]);
+        // A picture that does not add up must not crash either: the layer is emptied.
+        gpu.set_layer(Layer::Eyes, 2, 2, 1, &[128u8; 3]);
+        gpu.set_layer(Layer::Lashes, 0, 0, 1, &[]);
+    }
+
+    #[test]
+    fn time_and_size_reach_their_uniforms() {
+        const CLOCK: &str = "
+#ifdef VERTEX_SHADER
+attribute vec4 position;
+void main(){gl_Position=position;}
+#endif
+#ifdef FRAGMENT_SHADER
+uniform float iTime;
+uniform vec2 u_resolutionSize;
+uniform vec4 u_tintColor;
+uniform mat4 u_matrix;
+void main(){gl_FragColor=vec4(iTime,u_resolutionSize.x/8.0,u_tintColor.z,1.0);}
+#endif
+";
+        let Some(mut gpu) = gpu() else { return };
+        gpu.compile("clock", CLOCK).expect("compiles");
+        let mut out = vec![];
+        let rgb = vec![0u8; 8 * 4 * 3];
+        gpu.render("clock", &rgb, 8, 4, 0.5, &Params::new(), &mut out).expect("renders");
+        let px = &out[..3];
+        assert!((px[0] as i32 - 127).abs() < 4, "time 0.5 ~ 127, got {}", px[0]);
+        assert!((px[1] as i32 - 255).abs() < 4, "width 8/8 = 1.0, got {}", px[1]);
+        assert!((px[2] as i32 - 255).abs() < 4, "colour default is white, got {}", px[2]);
+    }
+
+    #[test]
+    fn time_names_and_framebuffer_translation() {
+        assert!(is_time_name("time") && is_time_name("iTime") && is_time_name("u_time") && is_time_name("uTime"));
+        assert!(!is_time_name("u_timeout"));
+        assert!(glow_fbo(0).is_none());
+        assert!(glow_fbo(7).is_some());
+    }
+
+    #[test]
+    fn the_flavour_follows_the_version() {
+        assert_eq!(flavour_pick(true, 2, 0), Flavour::Es);
+        assert_eq!(flavour_pick(false, 4, 1), Flavour::Core);
+        assert_eq!(flavour_pick(false, 3, 2), Flavour::Core);
+        assert_eq!(flavour_pick(false, 3, 1), Flavour::Legacy);
+        assert_eq!(flavour_pick(false, 2, 1), Flavour::Legacy);
     }
 }

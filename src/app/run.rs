@@ -209,6 +209,7 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera;
 
     #[test]
     fn a_held_shortcut_counts_once() {
@@ -224,5 +225,101 @@ mod tests {
             })
             .collect();
         assert_eq!(counted, [true, false]);
+    }
+
+    fn with_input(events: Vec<egui::Event>, act: impl FnOnce(&egui::Context)) {
+        let ctx = egui::Context::default();
+        let mut act = Some(act);
+        ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            if let Some(act) = act.take() {
+                act(ui.ctx());
+            }
+        })
+        .textures_delta
+        .clear();
+    }
+
+    fn cmd(key: egui::Key) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }
+    }
+
+    /// The key events of one shortcut, with the modifier state the input carries beside them.
+    fn pressing(key: egui::Key) -> Vec<egui::Event> {
+        vec![egui::Event::ModifiersChanged(egui::Modifiers::COMMAND), cmd(key)]
+    }
+
+    #[test]
+    fn the_comma_opens_the_settings() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Main;
+        with_input(pressing(egui::Key::Comma), |ctx| app.hotkeys(ctx));
+        assert_eq!(app.page, Page::Settings);
+    }
+
+    #[test]
+    fn enter_takes_a_photo_only_when_the_camera_is_ready() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Main;
+        with_input(pressing(egui::Key::Enter), |ctx| app.hotkeys(ctx));
+        assert!(app.flash_at.is_none(), "without a picture nothing happens");
+        app.cam = Some(camera::CameraHandle::pretend());
+        app.full = Some(camera::Frame { width: 4, height: 4, rgb: vec![9u8; 4 * 4 * 3] });
+        with_input(pressing(egui::Key::Enter), |ctx| app.hotkeys(ctx));
+        assert!(app.flash_at.is_some(), "with a picture the photo is taken");
+    }
+
+    #[test]
+    fn a_hotkey_digit_picks_its_filter() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Main;
+        let id = app.filters.get(2).map(|f| f.id.clone()).unwrap_or_default();
+        app.set_hotkey(&id, Some(5));
+        with_input(pressing(egui::Key::Num5), |ctx| app.hotkeys(ctx));
+        assert_eq!(app.filter_idx, 2);
+        with_input(pressing(egui::Key::Num9), |ctx| app.hotkeys(ctx));
+        assert_eq!(app.filter_idx, 2, "an unassigned digit changes nothing");
+    }
+
+    #[test]
+    fn r_starts_a_recording_or_nothing_without_a_picture() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Main;
+        with_input(pressing(egui::Key::R), |ctx| app.hotkeys(ctx));
+        assert!(app.recorder.is_none());
+    }
+
+    #[test]
+    fn the_side_grows_with_the_window_within_reason() {
+        assert_eq!(side_width(100.0), 300.0);
+        assert_eq!(side_width(10000.0), 520.0);
+        let middle = side_width(1200.0);
+        assert!(middle > 300.0 && middle < 520.0);
+    }
+
+    #[test]
+    fn the_whole_main_page_draws() {
+        let mut window = crate::app::test_window(|ui, app| app.main_page(ui));
+        window.state_mut().page = Page::Main;
+        window.step();
+        window.step();
+        // The three tabs of the central panel are all drawn one after another.
+        for tab in [Tab::Filters, Tab::Background, Tab::Face] {
+            window.state_mut().tab = tab;
+            window.step();
+        }
+    }
+
+    #[test]
+    fn startup_waits_for_the_welcome_page_before_the_camera() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Onboarding;
+        app.settings.auto_start_camera = true;
+        let ctx = egui::Context::default();
+        app.frames = CAPTURE_AT_FRAME;
+        let before = app.cam.is_some();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.startup(ui.ctx());
+        }).textures_delta.clear();
+        assert_eq!(app.cam.is_some(), before, "on the welcome page the camera is not started yet");
     }
 }

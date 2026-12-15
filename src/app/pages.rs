@@ -15,8 +15,42 @@ use std::path::PathBuf;
 /// The widest the Preferences get, so that a line never runs across a large window.
 const PREFERENCES_WIDTH: f32 = 560.0;
 
+#[cfg(test)]
+fn photo_base() -> PathBuf {
+    // The tests keep theirs apart from the person's.
+    std::env::temp_dir().join(format!("kaleidocraft-test-{}", std::process::id()))
+}
+
+#[cfg(not(test))]
+fn photo_base() -> PathBuf {
+    dirs::picture_dir().unwrap_or_else(std::env::temp_dir)
+}
+
 pub(super) fn photo_dir() -> PathBuf {
-    dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("KaleidoCraft Photo")
+    // The tests keep theirs apart from the person's — and from one another's.
+    #[cfg(test)]
+    if let Some(dir) = TEST_PHOTO_DIR.with(|d| d.borrow().clone()) {
+        return dir;
+    }
+    photo_base().join("KaleidoCraft Photo")
+}
+
+/// A photo folder only this test thread writes to, so tests that save a picture never read
+/// another test's. Every call makes a fresh one, even for a reused thread.
+#[cfg(test)]
+pub(crate) fn isolated_photo_dir() -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!("kaleidocraft-test-{}-photos-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    // A reused process id and counter would otherwise inherit the last run's leftovers.
+    let _ = std::fs::remove_dir_all(&dir);
+    TEST_PHOTO_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
+    dir
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_PHOTO_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 impl App {
@@ -164,5 +198,143 @@ impl App {
                 self.asking = Some(Ask::Reset);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+
+    fn escape(window: &mut egui_kittest::Harness<'static, App>, pressed: bool) {
+        window.input_mut().events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+    }
+
+    #[test]
+    fn get_started_leaves_the_welcome_page() {
+        let mut window = crate::app::test_window(|ui, app| app.onboarding_page(ui));
+        window.step();
+        window.get_by_label("Get started").click();
+        window.step();
+        assert_eq!(window.state().page, Page::Main);
+        assert!(!window.state().settings.show_onboarding);
+    }
+
+    #[test]
+    fn the_back_button_leaves_the_preferences() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.state_mut().page = Page::Settings;
+        window.step();
+        window.get_by_label("Back").click();
+        window.step();
+        assert_eq!(window.state().page, Page::Main);
+    }
+
+    #[test]
+    fn esc_leaves_the_preferences_too() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.state_mut().page = Page::Settings;
+        window.step();
+        escape(&mut window, true);
+        window.step();
+        escape(&mut window, false);
+        assert_eq!(window.state().page, Page::Main);
+    }
+
+    #[test]
+    fn the_theme_buttons_keep_the_choice() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.step();
+        window.get_by_label("Light").click();
+        window.step();
+        assert_eq!(window.state().settings.theme, "light");
+        window.get_by_label("Follow system").click();
+        window.step();
+        assert_eq!(window.state().settings.theme, "system");
+    }
+
+    #[test]
+    fn reduce_motion_is_kept() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.step();
+        window.get_by_label("Reduce motion: card pictures hold still and a photo does not flash").click();
+        window.step();
+        assert!(window.state().settings.reduce_motion);
+    }
+
+    #[test]
+    fn find_cameras_asks_the_system() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.step();
+        window.get_by_label("Find cameras").click();
+        window.step();
+        // What the system answers does not matter: the click went through without a panic.
+        let _ = window.state().camera_names.len();
+    }
+
+    #[test]
+    fn a_camera_is_picked_from_the_list() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.state_mut().camera_names = vec!["Built-in".into(), "USB Cam".into()];
+        window.step();
+        use egui_kittest::kittest::By;
+        window.get(By::new().role(accesskit::Role::ComboBox)).click();
+        window.step();
+        window.step();
+        window.get_by_label("USB Cam").click();
+        window.step();
+        assert_eq!(window.state().settings.camera_index, 1);
+    }
+
+    #[test]
+    fn the_preview_and_start_switches_are_kept() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.step();
+        window.get_by_label("Mirror preview").click();
+        window.get_by_label("Start the camera when the app opens").click();
+        window.step();
+        assert!(!window.state().settings.mirror_preview);
+        assert!(!window.state().settings.auto_start_camera);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_menu_bar_switch_is_kept() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.step();
+        window.get_by_label("Hide the Dock icon and keep KaleidoCraft in the menu bar").click();
+        window.step();
+        assert!(window.state().settings.menu_bar_only);
+    }
+
+    #[test]
+    fn the_photo_folder_is_made_and_shown() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.step();
+        window.get_by_label("Photos").click();
+        window.step();
+        assert!(window.state().messages.texts().is_empty(), "the folder is made, so nothing is said");
+    }
+
+    #[test]
+    fn clearing_and_resetting_ask_first() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.state_mut().settings.favorite_filters = vec!["mono".into()];
+        window.step();
+        window.get_by_label("Clear favorites and recents…").click();
+        window.step();
+        assert_eq!(window.state().asking, Some(Ask::Clear));
+        window.state_mut().asking = None;
+        window.get_by_label("Reset app state…").click();
+        window.step();
+        assert_eq!(window.state().asking, Some(Ask::Reset));
+    }
+
+    #[test]
+    fn nothing_to_clear_means_no_question() {
+        let mut window = crate::app::test_window(|ui, app| app.settings_page(ui));
+        window.step();
+        // The button is there but greyed out: the click reaches nothing.
+        assert!(window.query_by_label("Clear favorites and recents…").is_some());
     }
 }

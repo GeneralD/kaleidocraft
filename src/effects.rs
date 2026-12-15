@@ -219,6 +219,13 @@ impl Studio {
         (around[0] < around[2]).then_some(around)
     }
 
+    /// Whether a face or person search is alive. The tests watch this: `apply` with the effects
+    /// off must drop both, and asking for a touch-up must start at least the face one.
+    #[cfg(test)]
+    fn searching(&self) -> bool {
+        self.faces.is_some() || self.person.is_some()
+    }
+
     /// Something else drew on the graphics card: draw the make-up maps again next time.
     pub fn forget_maps(&mut self) {
         self.mapped = None;
@@ -355,5 +362,104 @@ mod tests {
         assert_eq!(SCENES.len(), 48);
         assert!(SCENES.iter().all(|(kind, ..)| SCENES.iter().filter(|s| s.0 == *kind).count() == 12));
         Ok(())
+    }
+
+    fn test_gpu() -> Option<Gpu> {
+        crate::gpu::testgl::gpu()
+    }
+
+    fn gray_frame(w: usize, h: usize) -> Vec<u8> {
+        vec![128u8; w * h * 3]
+    }
+
+    #[test]
+    fn effects_off_leaves_the_picture_and_stops_watching() {
+        let Some(mut gpu) = test_gpu() else { return };
+        let mut studio = Studio::default();
+        let mut rgb = gray_frame(8, 8);
+        // First run something that watches, or there is no watcher to stop and the test proves nothing.
+        let on = Effects { smooth: 0.6, ..Default::default() };
+        studio.apply(&mut gpu, &mut rgb, 8, 8, &on).expect("the touch-up pipeline runs");
+        assert!(studio.searching(), "the watcher is up while an effect needs it");
+        let before = rgb.clone();
+        studio.apply(&mut gpu, &mut rgb, 8, 8, &Effects::default()).expect("off effects always work");
+        assert!(!studio.searching(), "the watcher is dropped once nothing needs it");
+        assert!(studio.status().is_none(), "and its answers go with it");
+        assert_eq!(rgb, before, "nothing more is drawn");
+    }
+
+    #[test]
+    fn a_face_touch_up_runs_and_the_search_answers() {
+        let Some(mut gpu) = test_gpu() else { return };
+        let mut studio = Studio::default();
+        let fx = Effects { smooth: 0.6, ..Default::default() };
+        let mut rgb = gray_frame(32, 32);
+        // The face search is a background thread: keep drawing until it has answered, but not forever.
+        let mut answered = false;
+        for _ in 0..500 {
+            studio.apply(&mut gpu, &mut rgb, 32, 32, &fx).expect("the touch-up pipeline runs");
+            if studio.status().is_some() {
+                answered = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(answered, "the face search answered");
+        let status = studio.status().expect("status");
+        assert!(status.is_ok(), "the search itself works: {status:?}");
+    }
+
+    #[test]
+    fn a_blurred_background_runs_the_person_search() {
+        let Some(mut gpu) = test_gpu() else { return };
+        let mut studio = Studio::default();
+        let fx = Effects { background: Background::Blur, ..Default::default() };
+        let mut rgb = gray_frame(32, 32);
+        let mut answered = false;
+        for _ in 0..500 {
+            studio.apply(&mut gpu, &mut rgb, 32, 32, &fx).expect("the blur pipeline runs");
+            if matches!(studio.status(), Some(Ok(_))) {
+                answered = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(answered, "the person search answered");
+    }
+
+    #[test]
+    fn the_scene_background_loads_once_and_the_params_follow_the_mode() {
+        let ps = params(&Effects { background: Background::Blur, ..Default::default() }, (16, 9), (16, 9));
+        assert_eq!(ps.get("uMode"), Some(&vec![1.0]));
+        assert_eq!(ps.get("uBackScale"), Some(&vec![1.0, 1.0]));
+        let ps = params(&Effects::default(), (16, 9), (32, 9));
+        assert_eq!(ps.get("uMode"), Some(&vec![0.0]));
+        // A wider background is scaled down on its width, the height filling the frame.
+        assert_eq!(ps.get("uBackScale"), Some(&vec![0.5, 1.0]));
+        let wide = Effects { smooth: 2.5, lip_colour: [255, 0, 0], ..Default::default() };
+        let ps = params(&wide, (8, 8), (8, 8));
+        assert_eq!(ps.get("uSmooth"), Some(&vec![1.0]), "strengths are clamped");
+        assert_eq!(ps.get("uLipColor"), Some(&vec![1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_keep_background_needs_no_picture() {
+        let picture = background_picture(&Background::Keep);
+        assert!(matches!(picture, Ok(None)));
+    }
+
+    #[test]
+    fn the_small_copy_is_a_small_copy() {
+        let rgb: Vec<u8> = (0..64 * 64 * 3).map(|i| (i % 251) as u8).collect();
+        let small = small_copy(&rgb, 64, 64);
+        assert!(small.width <= 64 && small.height <= 64, "never bigger");
+        assert_eq!(small.rgb.len(), small.width * small.height * 3);
+    }
+
+    #[test]
+    fn forgetting_the_maps_draws_them_again() {
+        let mut studio = Studio::default();
+        studio.forget_maps();
+        assert!(studio.mapped.is_none());
     }
 }

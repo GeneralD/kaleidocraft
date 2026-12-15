@@ -118,4 +118,62 @@ mod tests {
         let [x, y, w, h] = crop_around([0.0, 0.0, 1.0, 1.0], 1280, 720);
         assert!(x + w <= 1280 && y + h <= 720);
     }
+
+    #[test]
+    fn the_crop_keeps_the_face_inside_the_picture() {
+        // A face in the middle: the crop is around it, in the card's shape.
+        let [x, y, w, h] = crop_around([0.4, 0.3, 0.6, 0.6], 100, 100);
+        assert!(x + w <= 100 && y + h <= 100, "inside");
+        assert!(w > 0 && h > 0);
+        // A face at the edge: the crop does not leave the picture.
+        let [x, y, w, h] = crop_around([0.0, 0.0, 0.1, 0.1], 100, 100);
+        assert!(x == 0 && y == 0, "clamped to the corner");
+        assert!(x + w <= 100 && y + h <= 100);
+    }
+
+    #[test]
+    fn the_cut_is_the_card_size_or_nothing_when_it_does_not_fit() {
+        let rgb = vec![128u8; 100 * 100 * 3];
+        let img = cut(&rgb, 100, [10, 10, 40, 40]).expect("a fitting crop cuts");
+        assert_eq!(img.resolution(), PIXELS);
+        assert!(cut(&rgb, 100, [90, 90, 40, 40]).is_none(), "what sticks out is nothing");
+    }
+
+    #[test]
+    fn a_wanted_look_is_queued_once_and_then_found() {
+        let mut thumbs = LookThumbs::default();
+        let face = Effects { smooth: 0.5, ..Default::default() };
+        assert!(thumbs.get(&face).is_none(), "not drawn yet");
+        assert_eq!(thumbs.wanted.len(), 1);
+    }
+
+    #[test]
+    fn the_portrait_cards_are_drawn_once_the_face_is_found() {
+        let Some(gpu) = crate::gpu::testgl::gpu() else { return };
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.gpu = Some(gpu);
+        let face = Effects { smooth: 0.5, ..Default::default() };
+        let bare = Effects::default();
+        let ctx = egui::Context::default();
+        // The cards are asked for every frame, like the gallery does, until the face search answers.
+        let mut drawn = false;
+        for _ in 0..500 {
+            let _ = app.look_thumbs.get(&face);
+            let _ = app.look_thumbs.get(&bare);
+            app.draw_look_thumbs(&ctx);
+            if app.look_thumbs.failed {
+                break;
+            }
+            if app.look_thumbs.drawn.contains_key(&key(&face)) {
+                drawn = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(drawn, "the card is drawn once the face is found (failed: {})", app.look_thumbs.failed);
+        assert!(app.look_thumbs.crop.is_some(), "where the face is is kept");
+        // And the second time the picture is there at once, nothing queued.
+        assert!(app.look_thumbs.get(&face).is_some());
+        assert!(app.look_thumbs.wanted.is_empty());
+    }
 }
