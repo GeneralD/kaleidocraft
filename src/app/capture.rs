@@ -161,9 +161,15 @@ impl App {
         }
         self.feed_decoy_recording(&frame);
         let to_send = self.decoy.picture_to_send(&frame);
-        if let (Some(rgb), Some(v)) = (to_send, &self.vcam) {
-            v.push(&rgb, frame.width, frame.height);
+        if let (Some(rgb), Some(v)) = (&to_send, &self.vcam) {
+            v.push(rgb, frame.width, frame.height);
         }
+        // The fade from a clip is what the others see, so it is what the preview shows.
+        let mixed = match to_send {
+            Some(std::borrow::Cow::Owned(rgb)) => Some(camera::Frame { width: frame.width, height: frame.height, rgb }),
+            _ => None,
+        };
+        self.decoy.keep_mixed(mixed);
         self.full = Some(frame);
         self.preview_dirty = true;
     }
@@ -191,7 +197,8 @@ impl App {
         if !std::mem::take(&mut self.preview_dirty) {
             return;
         }
-        let Some(frame) = self.full.as_ref().or(self.stand_in.as_ref()) else { return };
+        // While a clip is sent (or fades back to live) the preview shows what the others see.
+        let Some(frame) = self.decoy.on_air().or(self.full.as_ref()).or(self.stand_in.as_ref()) else { return };
         let img = camera::make_preview(frame);
         match &mut self.cam_tex {
             Some(t) => t.set(img, egui::TextureOptions::LINEAR),

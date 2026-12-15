@@ -21,7 +21,7 @@ const FLASH: Duration = Duration::from_millis(250);
 /// The red of "recording": white text on it is easy to read.
 const RECORDING: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
 /// The amber of "a clip is being sent": white text on it is easy to read.
-const DECOY: Color32 = Color32::from_rgb(0xB4, 0x53, 0x09);
+const DECOY: Color32 = super::cards::ON_AIR;
 
 /// A dark pill with white text in a corner of the preview.
 fn badge(painter: &egui::Painter, corner: egui::Rect, fill: Color32, text: &str) {
@@ -75,7 +75,9 @@ impl App {
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, &self.cam_status, egui::FontId::proportional(14.0), Color32::from_gray(190));
             }
             Some(tex) => {
-                let (u0, u1) = if self.settings.mirror_preview { (1.0, 0.0) } else { (0.0, 1.0) };
+                // The mirror is for looking at yourself: the others see a clip the right way round.
+                let mirrored = self.settings.mirror_preview && self.decoy.on_air().is_none();
+                let (u0, u1) = if mirrored { (1.0, 0.0) } else { (0.0, 1.0) };
                 let uv = egui::Rect::from_min_max(egui::pos2(u0, 0.0), egui::pos2(u1, 1.0));
                 // As large as fits in the frame, keeping the picture's shape.
                 let size = tex.resolution_vec2();
@@ -86,13 +88,12 @@ impl App {
         let painter = ui.painter();
         painter.rect_stroke(rect, PREVIEW_CORNER, Stroke::new(1.5, pal().accent.gamma_multiply(0.55)), egui::StrokeKind::Inside);
         // So that nobody takes the sample portrait for their camera.
-        if self.full.is_none() && self.cam_tex.is_some() {
+        if self.full.is_none() && self.cam_tex.is_some() && self.decoy.on_air().is_none() {
             badge(painter, egui::Rect::from_min_size(rect.min + Vec2::splat(10.0), Vec2::new(68.0, 22.0)), Color32::from_black_alpha(170), "SAMPLE");
         }
         // The others see a clip while the preview stays live: say so, so nobody forgets it.
         if self.decoy_playing() {
-            let row = if self.full.is_none() && self.cam_tex.is_some() { 34.0 } else { 0.0 };
-            badge(painter, egui::Rect::from_min_size(rect.min + Vec2::new(10.0, 10.0 + row), Vec2::new(150.0, 22.0)), DECOY, "SENDING A DECOY");
+            badge(painter, egui::Rect::from_min_size(rect.min + Vec2::new(10.0, 10.0), Vec2::new(150.0, 22.0)), DECOY, "SENDING A DECOY");
         }
         let mut right_rows = 0.0;
         if let Some(recorder) = &self.recorder {
@@ -149,7 +150,8 @@ impl App {
         }
     }
 
-    /// Start a Decoy in one click, or the way to stop the one that plays.
+    /// The Decoy that is set: the way to send it, and the way to put it away so that it cannot be
+    /// sent by mistake. While one is sent, the way to stop it. With none set, the way to set one.
     fn decoy_row(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if self.decoy_playing() {
@@ -160,18 +162,34 @@ impl App {
             if named(filled(ui, DECOY, DECOY, 19.0, pill), label).on_hover_text("Back to the live picture (Cmd/Ctrl + D)").clicked() {
                 self.stop_decoy();
             }
-            ui.add(egui::Label::new(RichText::new("The others see a recorded clip. This preview is live.").size(12.0).color(pal().muted)).wrap());
+            ui.add(egui::Label::new(RichText::new("The others see a recorded clip, and so does this preview.").size(12.0).color(pal().muted)).wrap());
             return;
         }
-        let Some(clip) = self.decoy.default_clip().cloned() else { return };
-        let label = "Play Decoy";
-        let mark = icons::regular(icons::GHOST).size(18.0).color(pal().text);
-        let pill = egui::Button::new((mark, theme::semibold(RichText::new(label).size(14.0).color(pal().text)))).min_size(Vec2::new(ui.available_width(), 38.0));
-        let tip = format!("Send {} to the virtual camera (Cmd/Ctrl + D)", super::decoy_tab::card_name(&clip, chrono::Local::now()));
-        if named(filled(ui, pal().card, pal().line, 19.0, pill), label).on_hover_text(tip).clicked() {
-            self.play_decoy(&ctx, &clip.id);
-        }
-        let how = format!("{} · {}", super::decoy_tab::card_name(&clip, chrono::Local::now()), self.settings.decoy_mode.label());
+        let Some(clip) = self.decoy.armed_clip().cloned() else {
+            if self.decoy.store.clips().is_empty() {
+                return;
+            }
+            let ask = egui::Button::new((icons::regular(icons::GHOST).size(16.0).color(pal().muted), RichText::new("Set a Decoy…").size(13.0).color(pal().muted))).frame(false);
+            if named(ui.add(ask), "Set a Decoy").on_hover_text("Choose a clip on the Decoy tab. Nothing is sent until you press Play Decoy.").clicked() {
+                self.tab = Tab::Decoy;
+            }
+            return;
+        };
+        let name = super::decoy_tab::card_name(&clip, chrono::Local::now());
+        // The cross is laid down first from the right, so the pill takes exactly what is left.
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if icon_button(ui, icons::regular(icons::X), "Put the Decoy away").clicked() {
+                self.decoy.clear_armed();
+            }
+            let label = "Play Decoy";
+            let mark = icons::regular(icons::GHOST).size(18.0).color(pal().text);
+            let pill = egui::Button::new((mark, theme::semibold(RichText::new(label).size(14.0).color(pal().text)))).min_size(Vec2::new(ui.available_width(), 38.0));
+            let tip = format!("Send {name} to the virtual camera (Cmd/Ctrl + D)");
+            if named(filled(ui, pal().card, pal().line, 19.0, pill), label).on_hover_text(tip).clicked() {
+                self.play_decoy(&ctx, &clip.id);
+            }
+        });
+        let how = format!("Set: {name} · {} · not sent yet", self.settings.decoy_mode.label());
         ui.add(egui::Label::new(RichText::new(how).size(12.0).color(pal().muted)).truncate());
     }
 
@@ -353,9 +371,15 @@ mod tests {
         window
     }
 
+    fn set_the_clip(window: &mut egui_kittest::Harness<'static, crate::app::App>) {
+        let id = window.state().decoy.store.clips()[0].id.clone();
+        window.state_mut().decoy.set_armed(&id);
+    }
+
     #[test]
-    fn a_clip_is_started_from_the_side_and_stopped_from_the_same_place() {
+    fn a_set_clip_is_sent_from_the_side_and_stopped_from_the_same_place() {
         let mut window = side_with_a_clip("start-stop");
+        set_the_clip(&mut window);
         window.step();
         window.get_by_label("Play Decoy").click();
         window.step();
@@ -366,6 +390,24 @@ mod tests {
         assert!(!window.state().decoy_playing());
         window.step();
         window.get_by_label("Play Decoy");
+    }
+
+    #[test]
+    fn nothing_is_sent_until_a_clip_is_set_and_the_cross_puts_it_away() {
+        let mut window = side_with_a_clip("set-away");
+        window.step();
+        assert!(window.query_all_by_label("Play Decoy").next().is_none(), "a clip that was not set has no button to send it");
+        window.get_by_label("Set a Decoy").click();
+        window.step();
+        assert_eq!(window.state().tab, Tab::Decoy, "the way to set one leads to the tab");
+        set_the_clip(&mut window);
+        window.step();
+        window.get_by_label("Play Decoy");
+        window.get_by_label("Put the Decoy away").click();
+        window.step();
+        assert!(window.state().decoy.armed.is_none() && !window.state().decoy_playing());
+        window.step();
+        assert!(window.query_all_by_label("Play Decoy").next().is_none(), "put away, it cannot be sent by mistake");
     }
 
     #[test]

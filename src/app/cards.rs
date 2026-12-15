@@ -8,6 +8,8 @@ use crate::icons;
 use crate::theme::{self, pal};
 use eframe::egui::{self, Color32, FontId, Stroke, Vec2};
 
+/// The amber of "a clip is being sent": white text on it is easy to read.
+pub(super) const ON_AIR: Color32 = Color32::from_rgb(0xB4, 0x53, 0x09);
 pub(super) const HEART: Color32 = Color32::from_rgb(0xFF, 0x4D, 0x7D);
 const STAR: Color32 = Color32::from_rgb(0xE8, 0xA3, 0x00);
 /// The paper of an instant photo and the ink written on it; the paper stays light in both themes.
@@ -50,6 +52,8 @@ pub(super) struct Card<'a> {
     pub delete: Option<bool>,
     /// The mark that keeps the card is a star, not a heart.
     pub star: bool,
+    /// What the card shows is being sent right now.
+    pub live: bool,
 }
 
 /// What the button that keeps a card looks like.
@@ -224,6 +228,11 @@ pub(super) fn card(ui: &mut egui::Ui, id: egui::Id, c: Card) -> Option<Picked> {
                     // Painted, not added: adding would move the next card down.
                     let uv = cover(texture.resolution_vec2(), area.size());
                     egui::Image::new(egui::load::SizedTexture::new(texture.id(), area.size())).uv(uv).corner_radius(CORNER).paint_at(ui, area);
+                    if c.live {
+                        let pill = egui::Rect::from_min_size(area.left_bottom() + Vec2::new(6.0, -24.0), Vec2::new(58.0, 18.0));
+                        ui.painter().rect_filled(pill, 9.0, ON_AIR);
+                        corner_text(ui, pill, "ON AIR", FontId::proportional(11.0), Color32::WHITE);
+                    }
                 }
                 Err(word) => {
                     ui.painter().rect_filled(area, CORNER, pal().preview_bg);

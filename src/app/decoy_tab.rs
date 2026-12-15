@@ -166,11 +166,19 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             gap(ui);
             for clip in clips {
-                let thumb = self.clip_thumb(&ctx, &clip.id);
+                let armed = self.decoy.armed.as_deref() == Some(clip.id.as_str());
+                let playing = self.decoy.playing_id() == Some(clip.id.as_str());
+                // The set clip moves on its card, so that it can be looked at before it is sent.
+                let thumb = match armed {
+                    true => self.card_preview(&ctx, &clip.id),
+                    false => None,
+                }
+                .or_else(|| self.clip_thumb(&ctx, &clip.id));
                 let name = card_name(clip, now);
                 let c = Card {
                     name: &name,
-                    on: self.decoy.playing_id() == Some(clip.id.as_str()),
+                    on: armed,
+                    live: playing,
                     favorite: Some(clip.starred),
                     star: true,
                     picture: Some(thumb.as_ref().ok_or("No picture")),
@@ -183,10 +191,8 @@ impl App {
                     self.delete_asked = None;
                 }
                 match picked {
-                    Some(Picked::Use) if self.decoy.playing_id() == Some(clip.id.as_str()) => {
-                        self.stop_decoy()
-                    }
-                    Some(Picked::Use) => self.play_decoy(&ctx, &clip.id),
+                    // Choosing is not sending: that is the side panel's button.
+                    Some(Picked::Use) => self.decoy.set_armed(&clip.id),
                     Some(Picked::Heart) => self.star_clip(&clip.id),
                     Some(Picked::Delete) => self.delete_clip(&clip.id),
                     None => {}
@@ -219,7 +225,7 @@ impl App {
                 }
                 return;
             }
-            ui.add(egui::Label::new(RichText::new(format!("{} on disk · click a card to send it, again to stop · the star keeps a clip", size(total))).size(12.0).color(pal().muted)).wrap());
+            ui.add(egui::Label::new(RichText::new(format!("{} on disk · click a card to set it and see it move · send it from the side panel · the star keeps a clip", size(total))).size(12.0).color(pal().muted)).wrap());
             ui.add_space(8.0);
             self.decoy_cards(ui, &clips);
         });
@@ -317,6 +323,20 @@ mod tests {
         window.step();
         assert_eq!(window.state().settings.decoy_mode, PlayMode::Loop);
         window.get_by_label_contains("Starts again from the first picture");
+    }
+
+    #[test]
+    fn a_click_on_a_card_sets_the_clip_without_sending_it() {
+        let (mut window, clips) = tab_with_clips("click-sets");
+        window.step();
+        let name = card_name(&clips[0], Local::now());
+        window.get_by_label(&name).click();
+        window.step();
+        assert_eq!(window.state().decoy.armed.as_deref(), Some(clips[0].id.as_str()));
+        assert!(!window.state().decoy_playing(), "choosing is not sending");
+        window.get_by_label(&name).click();
+        window.step();
+        assert!(window.state().decoy.armed.is_none(), "the same card again puts it away");
     }
 
     #[test]

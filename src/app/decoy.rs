@@ -4,7 +4,7 @@
 use super::capture::unix_seconds;
 use super::delete::{Doomed, confirmed};
 use super::toasts::{Action, Toast};
-use super::{App, Tab};
+use super::{App, Page, Tab};
 use crate::camera::Frame;
 use crate::decoy::player::{Info, Player, State};
 use crate::decoy::segments::Video;
@@ -49,6 +49,12 @@ struct Fade {
     began: Instant,
 }
 
+/// The clip set as the Decoy, played on its card so that it can be looked at before it is sent.
+struct CardPreview {
+    id: String,
+    player: Player,
+}
+
 pub(super) struct Decoy {
     pub(super) store: Store,
     recording: Option<Recording>,
@@ -56,8 +62,18 @@ pub(super) struct Decoy {
     fade: Option<Fade>,
     /// The picture of the clip sent last, which the fade starts from.
     last_sent: Option<Frame>,
-    /// The clip played last, for the start in one stroke.
-    last_played: Option<String>,
+    /// How many pictures of the clip were sent so far.
+    sent_serial: u64,
+    /// The mix of the clip and the live picture while it fades, as the others see it.
+    mixed: Option<Frame>,
+    /// The clip that is set as the Decoy: only this one is sent when the side panel says so. A click
+    /// on a card sets it (and again takes it away); nothing is sent by that.
+    pub(super) armed: Option<String>,
+    /// The set clip, looked at on its card while nothing is sent.
+    card: Option<CardPreview>,
+    /// What the card of the set clip shows, and the number of the sent picture it came from.
+    card_tex: Option<egui::TextureHandle>,
+    card_serial: u64,
     saved: (Sender<Saved>, Receiver<Saved>),
     /// The small pictures on the cards, by clip.
     pub(super) textures: HashMap<String, Option<egui::TextureHandle>>,
@@ -75,7 +91,12 @@ impl Decoy {
             playing: None,
             fade: None,
             last_sent: None,
-            last_played: None,
+            sent_serial: 0,
+            mixed: None,
+            armed: None,
+            card: None,
+            card_tex: None,
+            card_serial: 0,
             saved: channel(),
             textures: HashMap::new(),
             menu_told: None,
@@ -92,15 +113,44 @@ impl Decoy {
         self.recording.as_ref().map(|r| r.began.elapsed().as_secs())
     }
 
-    /// The clip a start in one stroke plays: the one played last, else the newest with a star,
-    /// else the newest.
-    pub(super) fn default_clip(&self) -> Option<&Clip> {
-        let clips = self.store.clips();
-        self.last_played
-            .as_deref()
-            .and_then(|id| self.store.clip(id))
-            .or_else(|| clips.iter().find(|c| c.starred))
-            .or(clips.first())
+    /// The clip that is set as the Decoy.
+    pub(super) fn armed_clip(&self) -> Option<&Clip> {
+        self.armed.as_deref().and_then(|id| self.store.clip(id))
+    }
+
+    /// The picture the others see right now if it is not the live one: a clip, or the fade from it.
+    pub(super) fn on_air(&self) -> Option<&Frame> {
+        match self.playing {
+            Some(_) => self.last_sent.as_ref(),
+            None => self.mixed.as_ref(),
+        }
+    }
+
+    /// Set the clip `id` as the Decoy, or take it away if it is the one set.
+    pub(super) fn set_armed(&mut self, id: &str) {
+        let take_away = self.armed.as_deref() == Some(id);
+        self.armed = (!take_away).then(|| id.to_string());
+        self.card_tex = None;
+        self.card_serial = 0;
+    }
+
+    /// Nothing is set as the Decoy any more.
+    pub(super) fn clear_armed(&mut self) {
+        self.armed = None;
+        self.card_tex = None;
+        self.card_serial = 0;
+    }
+
+    /// Let go of the card's preview off the window thread (stopping it waits for ffmpeg).
+    fn drop_card_preview(&mut self) {
+        if let Some(card) = self.card.take() {
+            std::thread::spawn(move || drop(card));
+        }
+    }
+
+    /// What is sent when the mix of clip and live picture is made: kept, so the preview shows it.
+    pub(super) fn keep_mixed(&mut self, mixed: Option<Frame>) {
+        self.mixed = mixed;
     }
 
     /// The live picture is gone, so a fade back to it has nothing to fade to.
@@ -262,6 +312,15 @@ impl App {
         while let Ok(saved) = self.decoy.saved.1.try_recv() {
             self.keep_saved_clip(saved);
         }
+        // A clip that was pruned or deleted cannot stay set.
+        if self.decoy.armed.is_some() && self.decoy.armed_clip().is_none() {
+            self.decoy.clear_armed();
+        }
+        // The card's preview runs only while that card is seen and nothing is sent.
+        let seen = self.page == Page::Main && self.tab == Tab::Decoy;
+        if !(seen && self.decoy.armed.is_some()) || self.decoy.playing.is_some() {
+            self.decoy.drop_card_preview();
+        }
         let Some(playing) = &self.decoy.playing else {
             return;
         };
@@ -272,6 +331,9 @@ impl App {
                 v.push(&frame.rgb, frame.width, frame.height);
             }
             self.decoy.last_sent = Some(frame);
+            self.decoy.sent_serial += 1;
+            // The preview shows what is sent, not the camera.
+            self.preview_dirty = true;
         }
         if !self.keep_virtual_camera() {
             return;
@@ -306,6 +368,82 @@ impl App {
         }
     }
 
+    /// A player for `clip` in the mode that is chosen, which wakes the window with each picture.
+    fn clip_player(&self, ctx: &egui::Context, clip: &Clip) -> Player {
+        let frames = clip.frames as usize;
+        let source = Arc::new(Video {
+            path: self.decoy.store.video(&clip.id),
+            width: clip.width,
+            height: clip.height,
+            frames,
+        });
+        let info = Info {
+            width: clip.width,
+            height: clip.height,
+            frames,
+            fps: FPS,
+        };
+        let wake = ctx.clone();
+        Player::start(source, info, self.settings.decoy_mode, move || {
+            wake.request_repaint()
+        })
+    }
+
+    /// The picture of the set clip for its card, if there is a new one: the clip as it plays on the
+    /// card, or, once it is sent, exactly what is sent. The card keeps its last picture until then.
+    pub(super) fn card_preview(
+        &mut self,
+        ctx: &egui::Context,
+        id: &str,
+    ) -> Option<egui::TextureHandle> {
+        let image = match self.decoy.playing_id() == Some(id) {
+            true => self.sent_picture_for_card(),
+            false => self.previewed_picture(ctx, id),
+        };
+        if let Some(image) = image {
+            match &mut self.decoy.card_tex {
+                Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
+                None => {
+                    self.decoy.card_tex =
+                        Some(ctx.load_texture("decoy-card", image, egui::TextureOptions::LINEAR))
+                }
+            }
+        }
+        self.decoy.card_tex.clone()
+    }
+
+    /// The picture sent last, if it was not shown on the card yet.
+    fn sent_picture_for_card(&mut self) -> Option<egui::ColorImage> {
+        let fresh = self.decoy.card_serial != self.decoy.sent_serial;
+        self.decoy.card_serial = self.decoy.sent_serial;
+        fresh
+            .then(|| self.decoy.last_sent.as_ref().map(crate::camera::make_preview))
+            .flatten()
+    }
+
+    /// The newest picture of the card's own player, which starts when the clip is set and again
+    /// when a clip that plays once has ended.
+    fn previewed_picture(&mut self, ctx: &egui::Context, id: &str) -> Option<egui::ColorImage> {
+        let running = self
+            .decoy
+            .card
+            .as_ref()
+            .is_some_and(|c| c.id == id && c.player.state() != State::Ended);
+        if !running {
+            let clip = self.decoy.store.clip(id).cloned().filter(|c| c.frames > 0)?;
+            let player = self.clip_player(ctx, &clip);
+            self.decoy.drop_card_preview();
+            self.decoy.card = Some(CardPreview {
+                id: id.to_string(),
+                player,
+            });
+        }
+        let card = self.decoy.card.as_ref()?;
+        card.player
+            .take()
+            .map(|frame| crate::camera::make_preview(&frame))
+    }
+
     /// Send the clip `id` to the virtual camera, in place of the camera.
     pub(super) fn play_decoy(&mut self, ctx: &egui::Context, id: &str) {
         let Some(clip) = self.decoy.store.clip(id).cloned().filter(|c| c.frames > 0) else {
@@ -320,22 +458,7 @@ impl App {
         if state.as_ref().is_none_or(vcam::State::is_closed) {
             self.connect_virtual_camera(ctx);
         }
-        let source = Arc::new(Video {
-            path: self.decoy.store.video(id),
-            width: clip.width,
-            height: clip.height,
-            frames: clip.frames as usize,
-        });
-        let info = Info {
-            width: clip.width,
-            height: clip.height,
-            frames: clip.frames as usize,
-            fps: FPS,
-        };
-        let wake = ctx.clone();
-        let player = Player::start(source, info, self.settings.decoy_mode, move || {
-            wake.request_repaint()
-        });
+        let player = self.clip_player(ctx, &clip);
         // The earlier clip's thread may be busy with ffmpeg: it is let go of off the window thread.
         if let Some(old) = self.decoy.playing.take() {
             std::thread::spawn(move || drop(old));
@@ -347,7 +470,8 @@ impl App {
         });
         self.decoy.fade = None;
         self.decoy.last_sent = None;
-        self.decoy.last_played = Some(id.to_string());
+        self.decoy.mixed = None;
+        self.decoy.armed = Some(id.to_string());
         self.say("Decoy is on: the others see the clip until you stop it");
     }
 
@@ -358,6 +482,8 @@ impl App {
         };
         // Stopping it may wait for ffmpeg: not on the window thread.
         std::thread::spawn(move || drop(playing));
+        // The preview goes back to what the camera shows (or to the fade from the clip).
+        self.preview_dirty = true;
         match self.decoy.last_sent.take() {
             Some(from) if self.cam.is_some() && self.full.is_some() => {
                 self.decoy.fade = Some(Fade {
@@ -373,16 +499,21 @@ impl App {
         }
     }
 
-    /// Start the clip played last (or the best one), or stop the one that plays.
+    /// Send the clip that is set as the Decoy, or stop the one that plays. With none set nothing is
+    /// sent: the tab opens, so that one is chosen on purpose.
     pub(super) fn toggle_decoy(&mut self, ctx: &egui::Context) {
         if self.decoy_playing() {
             self.stop_decoy();
             return;
         }
-        let Some(id) = self.decoy.default_clip().map(|c| c.id.clone()) else {
-            self.page = super::Page::Main;
+        let Some(id) = self.decoy.armed_clip().map(|c| c.id.clone()) else {
+            self.page = Page::Main;
             self.tab = Tab::Decoy;
-            self.say("Record a Decoy clip first");
+            let words = match self.decoy.store.clips().is_empty() {
+                true => "Record a Decoy clip first",
+                false => "Click a clip to set it as your Decoy first",
+            };
+            self.say(words);
             return;
         };
         self.play_decoy(ctx, &id);
@@ -392,6 +523,9 @@ impl App {
         self.settings.decoy_mode = mode;
         if let Some(playing) = &self.decoy.playing {
             playing.player.set_mode(mode);
+        }
+        if let Some(card) = &self.decoy.card {
+            card.player.set_mode(mode);
         }
         self.unsaved = true;
     }
@@ -412,6 +546,9 @@ impl App {
         if self.decoy.playing_id() == Some(id) {
             self.stop_decoy();
         }
+        if self.decoy.armed.as_deref() == Some(id) {
+            self.decoy.clear_armed();
+        }
         self.decoy.textures.remove(id);
         if let Err(e) = self.decoy.store.delete(id) {
             self.say_error(e);
@@ -430,6 +567,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::decoy_demo::Demo;
     use crate::camera::CameraHandle;
     use crate::vcam::{Picture, VirtualCamera};
     use std::sync::Mutex;
@@ -498,7 +636,7 @@ mod tests {
             return;
         }
         let mut app = app_in("lost");
-        app.decoy_demo(true);
+        app.decoy_demo(Demo::Playing);
         assert!(app.decoy_playing());
         // Whatever the connection is, make it a closed one, as when OBS quits.
         let closed = || VirtualCamera::start_with(|| {}, || -> Result<Option<Noting>, String> { Ok(None) });
@@ -519,7 +657,7 @@ mod tests {
             return;
         }
         let mut app = app_in("switch");
-        app.decoy_demo(false);
+        app.decoy_demo(Demo::Idle);
         let ids: Vec<String> = app.decoy.store.clips().iter().map(|c| c.id.clone()).collect();
         let ctx = egui::Context::default();
         app.play_decoy(&ctx, &ids[0]);
@@ -529,20 +667,131 @@ mod tests {
     }
 
     #[test]
-    fn the_clip_a_stroke_starts_is_the_last_played_then_the_starred_then_the_newest() -> Result<(), String> {
-        let mut app = app_in("default");
-        assert!(app.decoy.default_clip().is_none());
-        stock(&mut app, "old", 1, false)?;
-        stock(&mut app, "star", 2, true)?;
-        stock(&mut app, "new", 3, false)?;
-        assert_eq!(app.decoy.default_clip().map(|c| c.id.as_str()), Some("star"));
-        app.decoy.last_played = Some("new".into());
-        assert_eq!(app.decoy.default_clip().map(|c| c.id.as_str()), Some("new"));
-        app.decoy.last_played = Some("gone".into());
-        assert_eq!(app.decoy.default_clip().map(|c| c.id.as_str()), Some("star"), "a clip that is gone is not played");
-        app.star_clip("star");
-        assert_eq!(app.decoy.default_clip().map(|c| c.id.as_str()), Some("new"), "with no star, the newest");
+    fn a_click_sets_a_clip_and_another_click_puts_it_away() -> Result<(), String> {
+        let mut app = app_in("arm");
+        stock(&mut app, "a", 1, false)?;
+        stock(&mut app, "b", 2, false)?;
+        assert!(app.decoy.armed_clip().is_none());
+        app.decoy.set_armed("a");
+        assert_eq!(app.decoy.armed_clip().map(|c| c.id.as_str()), Some("a"));
+        app.decoy.set_armed("b");
+        assert_eq!(app.decoy.armed_clip().map(|c| c.id.as_str()), Some("b"), "choosing another moves the choice");
+        app.decoy.set_armed("b");
+        assert!(app.decoy.armed_clip().is_none(), "the same card again puts it away");
+        assert!(!app.decoy_playing(), "setting never sends");
         Ok(())
+    }
+
+    #[test]
+    fn a_clip_that_is_pruned_or_deleted_cannot_stay_set() -> Result<(), String> {
+        let mut app = app_in("armed-gone");
+        stock(&mut app, "a", 1, false)?;
+        app.decoy.set_armed("a");
+        app.delete_clip("a");
+        app.delete_clip("a");
+        assert!(app.decoy.armed.is_none(), "deleting the set clip puts it away");
+        stock(&mut app, "b", 2, false)?;
+        app.decoy.set_armed("b");
+        std::fs::remove_file(app.decoy.store.video("b")).map_err(|e| e.to_string())?;
+        app.decoy.store = Store::open(app.decoy.store.video("x").parent().map(std::path::Path::to_path_buf).unwrap_or_default());
+        app.pump_decoy();
+        assert!(app.decoy.armed.is_none(), "a clip that is gone cannot stay set");
+        Ok(())
+    }
+
+    #[test]
+    fn the_stroke_sends_only_the_set_clip_and_with_none_set_it_opens_the_tab() -> Result<(), String> {
+        let mut app = app_in("stroke");
+        stock(&mut app, "a", 1, false)?;
+        let ctx = egui::Context::default();
+        app.toggle_decoy(&ctx);
+        assert!(!app.decoy_playing(), "a clip that was not set is never sent");
+        assert_eq!(app.tab, Tab::Decoy);
+        assert!(said(&app, "Click a clip to set it"), "{:?}", app.messages.texts());
+        app.decoy.set_armed("a");
+        app.toggle_decoy(&ctx);
+        assert_eq!(app.decoy.playing_id(), Some("a"));
+        app.toggle_decoy(&ctx);
+        assert!(!app.decoy_playing());
+        assert_eq!(app.decoy.armed.as_deref(), Some("a"), "stopping leaves it set, ready to go again");
+        Ok(())
+    }
+
+    #[test]
+    fn the_set_clip_moves_on_its_card_and_nothing_reaches_the_virtual_camera() {
+        if ffmpeg_path().is_none() {
+            return;
+        }
+        let mut app = app_in("card-preview");
+        let sent = Arc::new(Mutex::new(vec![]));
+        app.vcam = Some(live_vcam(&sent));
+        app.page = Page::Main;
+        app.tab = Tab::Decoy;
+        app.decoy_demo(Demo::Idle);
+        let id = app.decoy.store.clips()[0].id.clone();
+        let ctx = egui::Context::default();
+        assert!(app.card_preview(&ctx, &id).is_none(), "a card that is not set shows its still picture");
+        app.decoy.set_armed(&id);
+        let mut seen = vec![];
+        wait_for("the card to show the clip", || {
+            app.pump_decoy();
+            if let Some(tex) = app.card_preview(&ctx, &id) {
+                seen.push(tex.resolution());
+            }
+            !seen.is_empty()
+        });
+        assert!(app.decoy.card.is_some() && !app.decoy_playing());
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(sent.lock().map(|s| s.is_empty()).unwrap_or(false), "looking at a clip sends nothing");
+        // Not seen any more: the preview stops running.
+        app.tab = Tab::Filters;
+        app.pump_decoy();
+        assert!(app.decoy.card.is_none(), "a card that is not on the screen is not played");
+        forget_folder(&app);
+    }
+
+    #[test]
+    fn while_a_clip_is_sent_the_preview_shows_that_clip_and_the_card_shows_what_is_sent() {
+        if ffmpeg_path().is_none() {
+            return;
+        }
+        let mut app = app_in("on-air");
+        app.page = Page::Main;
+        app.tab = Tab::Decoy;
+        app.full = Some(picture(8, 8, 90));
+        app.decoy_demo(Demo::Playing);
+        let ctx = egui::Context::default();
+        let id = app.decoy.playing_id().map(str::to_string).unwrap_or_default();
+        assert!(app.decoy.on_air().is_none(), "before its first picture there is nothing on air");
+        wait_for("the first picture of the clip", || {
+            app.pump_decoy();
+            app.decoy.on_air().is_some()
+        });
+        app.update_preview(&ctx);
+        let on_air = app.decoy.on_air().map(|f| (f.width, f.height)).unwrap_or_default();
+        assert_ne!(on_air, (8, 8));
+        assert!(app.cam_tex.as_ref().is_some_and(|t| t.resolution()[0] > 8), "the preview is the clip, not the camera");
+        assert!(app.card_preview(&ctx, &id).is_some(), "the card shows the same picture");
+        assert!(app.decoy.card.is_none(), "and has no player of its own while the clip is sent");
+        app.stop_decoy();
+        assert!(app.decoy.on_air().is_none() && app.preview_dirty, "stopped, the preview goes back to the camera");
+        forget_folder(&app);
+    }
+
+    #[test]
+    fn the_fade_back_to_live_is_what_the_preview_shows_too() {
+        let mut app = app_in("fade-preview");
+        let live = picture(2, 2, 200);
+        app.decoy.fade = Some(Fade { from: picture(2, 2, 0), began: Instant::now() });
+        let to_send = app.decoy.picture_to_send(&live);
+        let mixed = match to_send {
+            Some(Cow::Owned(rgb)) => Some(Frame { width: 2, height: 2, rgb }),
+            _ => None,
+        };
+        app.decoy.keep_mixed(mixed);
+        assert!(app.decoy.on_air().is_some(), "a fade is on air");
+        app.decoy.keep_mixed(None);
+        assert!(app.decoy.on_air().is_none());
     }
 
     #[test]
@@ -680,7 +929,7 @@ mod tests {
         let mut app = app_in("black");
         let sent = Arc::new(Mutex::new(vec![]));
         app.vcam = Some(live_vcam(&sent));
-        app.decoy_demo(true);
+        app.decoy_demo(Demo::Playing);
         assert!(app.decoy_playing());
         wait_for("a picture of the clip", || {
             app.pump_decoy();
@@ -698,7 +947,7 @@ mod tests {
             return;
         }
         let mut app = app_in("playing-delete");
-        app.decoy_demo(false);
+        app.decoy_demo(Demo::Idle);
         let id = app.decoy.store.clips()[0].id.clone();
         let ctx = egui::Context::default();
         app.play_decoy(&ctx, &id);

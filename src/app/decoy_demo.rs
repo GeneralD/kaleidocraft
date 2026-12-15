@@ -1,6 +1,6 @@
-//! `KALEIDOCRAFT_DECOY_DEMO=idle|playing` (with `--screenshot`): a few real clips of the sample
-//! portrait in a folder of their own, so that the Decoy tab can be photographed, and with `playing`
-//! one of them sent. The person's own clips are never touched.
+//! `KALEIDOCRAFT_DECOY_DEMO=idle|set|playing` (with `--screenshot`): a few real clips of the sample
+//! portrait in a folder of their own, so that the Decoy tab can be photographed; with `set` one of
+//! them is set as the Decoy, and with `playing` it is sent. The person's own clips are never touched.
 
 use super::{App, stand_in};
 use crate::decoy::store::{Clip, Store};
@@ -38,9 +38,28 @@ fn record_demo(store: &mut Store, at: u64, starred: bool) -> Result<(), String> 
     store.add(clip, thumb, 10, None).map(drop)
 }
 
+/// How far the demo goes.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Demo {
+    Idle,
+    Set,
+    Playing,
+}
+
+impl Demo {
+    pub(super) fn named(word: &str) -> Option<Demo> {
+        match word {
+            "idle" => Some(Demo::Idle),
+            "set" => Some(Demo::Set),
+            "playing" => Some(Demo::Playing),
+            _ => None,
+        }
+    }
+}
+
 impl App {
-    /// Fill a store of its own with demo clips; with `playing`, send the newest.
-    pub(super) fn decoy_demo(&mut self, playing: bool) {
+    /// Fill a store of its own with demo clips; then set the newest, or send it.
+    pub(super) fn decoy_demo(&mut self, demo: Demo) {
         let dir = demo_dir();
         // A fresh start: an earlier run may have left clips.
         std::fs::remove_dir_all(&dir).ok();
@@ -51,14 +70,20 @@ impl App {
                 return eprintln!("decoy demo: {e}");
             }
         }
-        if let Some(id) = self.decoy.store.clips().first().map(|c| c.id.clone()).filter(|_| playing) {
-            self.play_decoy(&egui::Context::default(), &id);
+        let Some(id) = self.decoy.store.clips().first().map(|c| c.id.clone()) else {
+            return;
+        };
+        match demo {
+            Demo::Idle => {}
+            Demo::Set => self.decoy.set_armed(&id),
+            Demo::Playing => self.play_decoy(&egui::Context::default(), &id),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::Demo;
     use crate::recorder::ffmpeg_path;
 
     #[test]
@@ -67,7 +92,7 @@ mod tests {
             return;
         }
         let mut app = crate::app::test_window(|_, _| {}).into_state();
-        app.decoy_demo(true);
+        app.decoy_demo(Demo::Playing);
         let clips = app.decoy.store.clips();
         assert_eq!(clips.len(), 3);
         assert_eq!(clips.iter().filter(|c| c.starred).count(), 1);
