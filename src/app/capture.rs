@@ -353,7 +353,8 @@ mod tests {
     #[test]
     fn the_virtual_camera_is_pushed_the_finished_picture() {
         let mut app = test_app();
-        app.vcam = Some(crate::vcam::VirtualCamera::start_with(|| {}, || -> Result<Option<DummySink>, String> { Ok(Some(DummySink)) }));
+        let (taken, open) = dummy_sink();
+        app.vcam = Some(crate::vcam::VirtualCamera::start_with(|| {}, open));
         let start = std::time::Instant::now();
         while !matches!(app.vcam.as_ref().map(|v| v.state()), Some(crate::vcam::State::Live)) {
             assert!(start.elapsed() < std::time::Duration::from_secs(2), "the connection opens");
@@ -362,6 +363,19 @@ mod tests {
         offer(&mut app, frame(8, 8));
         app.pump();
         assert!(app.full.is_some(), "the frame is processed, and the push to the camera does not tear the loop");
+        // The push is handed to the sending thread, so the picture lands a moment later.
+        let expected = 8 * 8 * 3 * 128u64;
+        let start = std::time::Instant::now();
+        loop {
+            let arrived = taken.lock().unwrap_or_else(|e| e.into_inner());
+            if arrived.iter().any(|&(w, h, sum)| (w, h) == (8, 8) && sum == expected) {
+                break;
+            }
+            drop(arrived);
+            assert!(start.elapsed() < std::time::Duration::from_secs(2), "the frame reaches the device");
+            app.pump();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     #[test]
@@ -385,11 +399,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    struct DummySink;
+    /// A device that only remembers what it was given: the size and the pixel sum, which a
+    /// mirror or a copy never changes.
+    struct DummySink {
+        taken: std::sync::Arc<std::sync::Mutex<Vec<(usize, usize, u64)>>>,
+    }
     impl crate::vcam::Sink for DummySink {
-        fn send(&mut self, _picture: &crate::vcam::Picture) -> Result<bool, String> {
+        fn send(&mut self, picture: &crate::vcam::Picture) -> Result<bool, String> {
+            let sum = picture.rgb.iter().map(|v| *v as u64).sum();
+            self.taken.lock().unwrap_or_else(|e| e.into_inner()).push((picture.width, picture.height, sum));
             Ok(true)
         }
+    }
+
+    fn dummy_sink() -> (std::sync::Arc<std::sync::Mutex<Vec<(usize, usize, u64)>>>, impl FnMut() -> Result<Option<DummySink>, String>) {
+        let taken = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let recording = taken.clone();
+        (taken, move || Ok(Some(DummySink { taken: recording.clone() })))
     }
 
     fn test_app() -> crate::app::App {

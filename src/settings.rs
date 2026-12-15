@@ -54,8 +54,19 @@ impl Default for Settings {
 
 #[cfg(test)]
 fn config_base() -> Option<PathBuf> {
-    // The tests keep theirs apart from the person's.
-    Some(std::env::temp_dir().join(format!("kaleidocraft-test-{}", std::process::id())))
+    // The tests keep theirs apart from the person's — and from one another's: the harness
+    // runs each test on its own thread, so a lazy thread-local folder is one per test.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    thread_local! {
+        static DIR: PathBuf = {
+            let dir = std::env::temp_dir().join(format!("kaleidocraft-test-{}-settings-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            // A reused process id and counter would otherwise inherit the last run's leftovers.
+            let _ = std::fs::remove_dir_all(&dir);
+            dir
+        };
+    }
+    Some(DIR.with(|d| d.clone()))
 }
 
 #[cfg(not(test))]

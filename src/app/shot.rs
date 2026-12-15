@@ -288,7 +288,18 @@ mod tests {
         // One that cannot run here, one whose shader is broken, one that changes nothing.
         app.filters.insert(1, filter("unsupported", None, Some("needs a newer card".into())));
         app.filters.insert(2, filter("broken", Some("not glsl".into()), None));
-        app.filters.insert(3, filter("noop", Some("vec3 effect(vec2 uv) { return texture2D(u_camera, uv).rgb; }".into()), None));
+        // The no-op is built through the real reading path, so its shader is completed the way
+        // a file's would be — a hand-written snippet without the prelude never compiles and the
+        // "changes nothing" branch is never what is counted.
+        let noop = std::sync::Arc::new(crate::filters::from_glsl("noop", "", "vec3 effect(vec2 uv) { return cam(uv); }".into()));
+        assert!(noop.can_run(), "the no-op shader is whole enough to run");
+        // And it really is a no-op on the card — so the count below is the "changes nothing"
+        // branch, never another failure in disguise.
+        let (w, h, rgb) = sample_picture();
+        let mut picture = rgb.clone();
+        noop.apply(app.gpu.as_mut().expect("a card"), &mut picture, w, h, 1.3).expect("the no-op compiles and paints");
+        assert_eq!(picture, rgb, "the no-op changes not one byte");
+        app.filters.insert(3, noop);
         let problems = app.check_filters();
         assert_eq!(problems, 3, "every kind of trouble is counted");
     }
