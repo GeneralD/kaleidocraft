@@ -5,7 +5,7 @@
 
 use super::{Cam, Frame};
 use nokhwa::pixel_format::RgbFormat;
-use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
+use nokhwa::utils::{RequestedFormat, RequestedFormatType};
 use nokhwa::Camera;
 use std::time::Duration;
 
@@ -46,11 +46,8 @@ pub struct NokhwaCam(Camera);
 pub fn connect(index: usize) -> Result<NokhwaCam, String> {
     let fmt = RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
     let usable = super::usable(query_inputs(), |i| i.human_name());
-    let index = match super::chosen(&usable, index) {
-        super::Choice::Usable(info) => info.index().clone(),
-        super::Choice::Raw(raw) => CameraIndex::Index(raw as u32),
-    };
-    Camera::new(index, fmt).map(NokhwaCam).map_err(|e| e.to_string())
+    let info = super::chosen(&usable, index)?;
+    Camera::new(info.index().clone(), fmt).map(NokhwaCam).map_err(|e| e.to_string())
 }
 
 impl Cam for NokhwaCam {

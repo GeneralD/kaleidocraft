@@ -66,22 +66,12 @@ pub(crate) fn usable<T>(cameras: impl IntoIterator<Item = T>, name: impl Fn(&T) 
     cameras.into_iter().filter(|c| name(c) != crate::vcam::DEVICE_NAME).collect()
 }
 
-/// What a camera number means once the unusable ones are filtered out.
-pub(crate) enum Choice<'a, T> {
-    /// The n-th camera the app can use.
-    Usable(&'a T),
-    /// Asked past the end: the raw position in the system's own numbering, so a camera the
-    /// filter hid is still reachable by its absolute number.
-    Raw(usize),
-}
-
-/// Which camera a position number means: the n-th usable one, or — past the end — the raw
-/// system position. Pure decision apart from the hardware types, so the tests pin it down.
-pub(crate) fn chosen<T>(cameras: &[T], index: usize) -> Choice<'_, T> {
-    match cameras.get(index) {
-        Some(c) => Choice::Usable(c),
-        None => Choice::Raw(index),
-    }
+/// Which camera a position number means: the n-th usable one, or a plain no. Past the end is
+/// a stale setting (the camera was unplugged) — never a license to open whatever sits at that
+/// raw position in the system's own numbering, because that can be the very loop-back device
+/// the filter hides: the picture would circle back into the app that sent it.
+pub(crate) fn chosen<T>(cameras: &[T], index: usize) -> Result<&T, String> {
+    cameras.get(index).ok_or_else(|| format!("Camera #{index} is not plugged in."))
 }
 
 /// What the pumping loop needs from a camera. nokhwa's camera in production — thin forwarding
@@ -222,11 +212,22 @@ mod tests {
     }
 
     #[test]
-    fn a_camera_number_is_the_n_th_usable_one_or_the_raw_position() {
+    fn a_camera_number_is_the_n_th_usable_one_or_a_plain_no() {
         let cams = ["a", "b", "c"];
-        assert!(matches!(chosen(&cams, 0), Choice::Usable(c) if *c == "a"));
-        assert!(matches!(chosen(&cams, 2), Choice::Usable(c) if *c == "c"));
-        assert!(matches!(chosen(&cams, 3), Choice::Raw(3)), "past the end the raw system position is the answer");
+        assert!(matches!(chosen(&cams, 0), Ok(c) if *c == "a"));
+        assert!(matches!(chosen(&cams, 2), Ok(c) if *c == "c"));
+        let err = chosen(&cams, 3).expect_err("past the end is a no");
+        assert!(err.contains("not plugged in"), "{err}");
+    }
+
+    #[test]
+    fn a_number_with_no_usable_camera_never_opens_the_hidden_device() {
+        // The exact trap: nothing but the virtual camera is plugged in, so raw position 0 IS
+        // the loop-back device. The answer must be a no, not a fall back to raw numbering.
+        let only_the_virtual = vec![crate::vcam::DEVICE_NAME.to_string()];
+        let usable = usable(only_the_virtual, |n| n.clone());
+        assert!(usable.is_empty());
+        assert!(chosen(&usable, 0).is_err(), "opening raw 0 here would read the app's own output back");
     }
 
     #[test]
