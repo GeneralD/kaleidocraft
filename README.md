@@ -53,7 +53,7 @@ macOS may ask for camera access again after an upgrade.
   virtual camera when you step away, so the others still see you at your desk.
   It plays ping-pong (forwards, then backwards, with no seam), loops, or plays
   once and fades back to live. Keep several clips, star the ones to keep (the
-  newest unstarred clips beyond a limit you set in Settings are removed).
+  oldest unstarred clips beyond a limit you set in Settings are removed).
   Clicking a card only sets the clip as your Decoy and previews it on the card;
   nothing is sent until you press Play Decoy in the side panel (the cross beside
   it puts the Decoy away, so it cannot go out by mistake), or use

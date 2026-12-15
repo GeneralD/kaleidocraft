@@ -54,6 +54,8 @@ struct Cache {
     asked: Option<(usize, Receiver<Result<Piece, String>>)>,
     /// The piece asked for last, which stays when the one on screen changes.
     ahead: Option<usize>,
+    /// Why a piece could not be read, kept until playing needs that very piece.
+    failed: HashMap<usize, String>,
 }
 
 impl Cache {
@@ -64,6 +66,7 @@ impl Cache {
             loaded: HashMap::new(),
             asked: None,
             ahead: None,
+            failed: HashMap::new(),
         }
     }
 
@@ -85,10 +88,18 @@ impl Cache {
             }
             Err(TryRecvError::Disconnected) => Some(Err("The clip stopped loading".into())),
         };
-        arrived.map_or(Ok(()), |piece| {
-            self.loaded.insert(k, piece?);
-            Ok(())
-        })
+        // A piece that failed to load is the playing's problem only once it is the one on screen:
+        // until then the pictures before it can still be shown.
+        match arrived {
+            Some(Ok(piece)) => {
+                self.loaded.insert(k, piece);
+            }
+            Some(Err(why)) => {
+                self.failed.insert(k, why);
+            }
+            None => {}
+        }
+        Ok(())
     }
 
     /// Start loading the piece that holds picture `index`, unless it is here or on its way.
@@ -111,6 +122,9 @@ impl Cache {
     fn picture(&mut self, index: usize) -> Result<&[u8], String> {
         let k = index / SEGMENT;
         self.settle(k)?;
+        if let Some(why) = self.failed.remove(&k) {
+            return Err(why);
+        }
         if !self.loaded.contains_key(&k) {
             let piece = self.source.segment(k)?;
             self.loaded.insert(k, piece);
@@ -316,6 +330,24 @@ mod tests {
             (Some(&0), Some(&39)),
             "{seen:?}"
         );
+    }
+
+    #[test]
+    fn a_failed_prefetch_waits_until_playing_needs_that_piece() {
+        let source = Arc::new(Scripted {
+            frames: 40,
+            asked: Mutex::new(vec![]),
+            fail_from: Some(1),
+            delay: Duration::ZERO,
+        });
+        let mut cache = Cache::new(source.clone(), 40);
+        cache.ask_for(SEGMENT);
+        while !locked(&source.asked).contains(&1) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(cache.picture(0).is_ok(), "the readable piece still plays");
+        assert_eq!(cache.picture(SEGMENT).err().as_deref(), Some("broken piece"));
     }
 
     #[test]

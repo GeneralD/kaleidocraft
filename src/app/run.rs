@@ -224,6 +224,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.drawn(ui);
     }
+
+    /// Quitting right after Stop must not lose the clip that is being closed.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.settle_decoy_recordings();
+    }
 }
 
 #[cfg(test)]

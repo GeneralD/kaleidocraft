@@ -60,9 +60,11 @@ impl Demo {
 impl App {
     /// Fill a store of its own with demo clips; then set the newest, or send it.
     pub(super) fn decoy_demo(&mut self, demo: Demo) {
-        let dir = demo_dir();
+        let dir = self.decoy.scratch.clone().unwrap_or_else(demo_dir);
         // A fresh start: an earlier run may have left clips.
         std::fs::remove_dir_all(&dir).ok();
+        // The folder goes with the app, however the run ends (a failed assertion included).
+        self.decoy.scratch = Some(dir.clone());
         self.decoy.store = Store::open(dir);
         let now = super::capture::unix_seconds();
         for (hours, starred) in CLIPS {
@@ -76,7 +78,7 @@ impl App {
         match demo {
             Demo::Idle => {}
             Demo::Set => self.decoy.set_armed(&id),
-            Demo::Playing => self.play_decoy(&egui::Context::default(), &id),
+            Demo::Playing => self.start_playing(&egui::Context::default(), &id),
         }
     }
 }
@@ -98,6 +100,5 @@ mod tests {
         assert_eq!(clips.iter().filter(|c| c.starred).count(), 1);
         assert!(clips.iter().all(|c| c.frames >= 30 && c.bytes > 0));
         assert!(app.decoy_playing(), "the newest is sent");
-        std::fs::remove_dir_all(app.decoy.store.video("x").parent().unwrap_or(std::path::Path::new("."))).ok();
     }
 }

@@ -41,6 +41,8 @@ pub(super) enum Picked {
 #[derive(Default)]
 pub(super) struct Card<'a> {
     pub name: &'a str,
+    /// More about the card, in its tooltip below the name.
+    pub detail: &'a str,
     pub on: bool,
     /// `None`: this card cannot be a favorite.
     pub favorite: Option<bool>,
@@ -260,7 +262,7 @@ pub(super) fn card(ui: &mut egui::Ui, id: egui::Id, c: Card) -> Option<Picked> {
         Some(_) => rect.min + Vec2::splat(7.0) + shown - Vec2::splat(14.0),
     };
     let mut picked = resp.clicked().then_some(Picked::Use);
-    let tip = if c.favorite.is_some() { format!("{name}\nClick to use") } else { name.to_string() };
+    let tip = [name, c.detail, if c.favorite.is_some() { "Click to use" } else { "" }].iter().filter(|line| !line.is_empty()).copied().collect::<Vec<_>>().join("\n");
     resp.on_hover_text(tip);
     if let Some(liked) = c.favorite
         && heart_pressed(ui, id, &keeper_button(ui, id, heart_at, liked, c.picture.is_some(), name, if c.star { Keeper::Star } else { Keeper::Heart }))

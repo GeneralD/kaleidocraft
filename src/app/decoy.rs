@@ -81,12 +81,29 @@ pub(super) struct Decoy {
     menu_told: Option<bool>,
     /// The virtual camera was opened again once while a clip played.
     reconnected: bool,
+    /// A clip to play as soon as the virtual camera is open: pictures sent before that are lost.
+    waiting: Option<(String, egui::Context)>,
+    /// The threads that close the clips of finished recordings.
+    finishing: Vec<std::thread::JoinHandle<()>>,
+    /// A folder made for a screenshot demo, removed when the app goes.
+    pub(super) scratch: Option<std::path::PathBuf>,
+}
+
+impl Drop for Decoy {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.scratch {
+            std::fs::remove_dir_all(dir).ok();
+        }
+    }
 }
 
 impl Decoy {
-    pub(super) fn open() -> Self {
+    /// `screenshot`: a run that only takes a picture works in a folder of its own, so that it
+    /// neither sweeps nor reads the clips of the person (or of another run that records).
+    pub(super) fn open(screenshot: bool) -> Self {
+        let scratch = screenshot.then(|| std::env::temp_dir().join(format!("kaleidocraft-decoy-shot-{}", std::process::id())));
         Decoy {
-            store: Store::open(store::default_dir()),
+            store: Store::open(scratch.clone().unwrap_or_else(store::default_dir)),
             recording: None,
             playing: None,
             fade: None,
@@ -101,6 +118,9 @@ impl Decoy {
             textures: HashMap::new(),
             menu_told: None,
             reconnected: false,
+            waiting: None,
+            finishing: vec![],
+            scratch,
         }
     }
 
@@ -137,6 +157,7 @@ impl Decoy {
     /// Nothing is set as the Decoy any more.
     pub(super) fn clear_armed(&mut self) {
         self.armed = None;
+        self.waiting = None;
         self.card_tex = None;
         self.card_serial = 0;
     }
@@ -187,9 +208,13 @@ impl App {
             return;
         };
         let copies = rec.pacer.due(rec.began.elapsed());
-        rec.taken += (0..copies)
-            .map(|_| u64::from(rec.recorder.push(&frame.rgb, frame.width, frame.height)))
-            .sum::<u64>();
+        // Offered until the writer has no room: what it did not take is still owed, not recorded,
+        // and a long stall is made up over the next pictures instead of in one burst.
+        let taken = (0..copies)
+            .take_while(|_| rec.recorder.push(&frame.rgb, frame.width, frame.height))
+            .count() as u64;
+        rec.pacer.give_back(copies - taken);
+        rec.taken += taken;
     }
 
     pub(super) fn toggle_decoy_recording(&mut self) {
@@ -212,6 +237,13 @@ impl App {
         let (width, height) = (frame.width, frame.height);
         let thumb = image::RgbImage::from_raw(width as u32, height as u32, frame.rgb.clone());
         let id = self.decoy.store.new_id(unix_seconds());
+        // The name is held from now until the clip is finished (an empty file that ffmpeg then
+        // replaces), so that a recording started again in the same second gets another one.
+        let video = self.decoy.store.video(&id);
+        if let Err(e) = video.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&video, b"")) {
+            self.say_error(format!("Can't prepare the clip: {e}"));
+            return;
+        }
         // Not mirrored: the clip is what the others see, and they do not see a mirror.
         match Recorder::start_at(
             self.decoy.store.video(&id),
@@ -236,7 +268,10 @@ impl App {
                 });
                 self.say("Recording a Decoy clip...");
             }
-            Err(e) => self.say_error(e),
+            Err(e) => {
+                std::fs::remove_file(&video).ok();
+                self.say_error(e)
+            }
         }
     }
 
@@ -246,7 +281,8 @@ impl App {
             return;
         };
         let tx = self.decoy.saved.0.clone();
-        std::thread::spawn(move || {
+        self.decoy.finishing.retain(|t| !t.is_finished());
+        let thread = std::thread::spawn(move || {
             let Recording {
                 recorder,
                 at,
@@ -284,6 +320,20 @@ impl App {
                 eprintln!("decoy clip finished after the window closed");
             }
         });
+        self.decoy.finishing.push(thread);
+    }
+
+    /// When the app is quitting: stop a recording that still runs, wait until every clip is closed,
+    /// and take them in. A clip that is not in the list by then would be swept up as a stray
+    /// at the next start.
+    pub(super) fn settle_decoy_recordings(&mut self) {
+        self.finish_decoy_recording();
+        std::mem::take(&mut self.decoy.finishing).into_iter().for_each(|t| {
+            if t.join().is_err() {
+                eprintln!("decoy: a clip could not be closed");
+            }
+        });
+        self.pump_decoy();
     }
 
     fn keep_saved_clip(&mut self, saved: Saved) {
@@ -309,6 +359,7 @@ impl App {
     /// Each pass of the window: take in clips that were finished, send the pictures of the clip
     /// that plays, and answer how it is going.
     pub(super) fn pump_decoy(&mut self) {
+        self.start_waiting_clip();
         while let Ok(saved) = self.decoy.saved.1.try_recv() {
             self.keep_saved_clip(saved);
         }
@@ -344,6 +395,21 @@ impl App {
             State::Failed(why) => {
                 self.stop_decoy();
                 self.say_error(format!("Decoy stopped: {why}"));
+            }
+        }
+    }
+
+    /// Play the clip that waited for the virtual camera once it is open; give it up if it will not open.
+    fn start_waiting_clip(&mut self) {
+        let Some((id, ctx)) = self.decoy.waiting.clone() else {
+            return;
+        };
+        match self.vcam.as_ref().map(vcam::VirtualCamera::state) {
+            Some(vcam::State::Starting) => {}
+            Some(vcam::State::Live) => self.start_playing(&ctx, &id),
+            _ => {
+                self.decoy.waiting = None;
+                self.say_error("The virtual camera did not open, so the Decoy was not sent. Is OBS installed?");
             }
         }
     }
@@ -446,9 +512,9 @@ impl App {
 
     /// Send the clip `id` to the virtual camera, in place of the camera.
     pub(super) fn play_decoy(&mut self, ctx: &egui::Context, id: &str) {
-        let Some(clip) = self.decoy.store.clip(id).cloned().filter(|c| c.frames > 0) else {
+        if !self.decoy.store.clip(id).is_some_and(|c| c.frames > 0) {
             return;
-        };
+        }
         let state = self.vcam.as_ref().map(vcam::VirtualCamera::state);
         if state == Some(vcam::State::Missing) {
             self.say("Decoy needs the virtual camera: install OBS Studio first.");
@@ -458,6 +524,23 @@ impl App {
         if state.as_ref().is_none_or(vcam::State::is_closed) {
             self.connect_virtual_camera(ctx);
         }
+        // A virtual camera that is still opening takes no pictures yet: the clip waits for it,
+        // or a short one would be over before anything was sent.
+        if self.vcam.as_ref().map(vcam::VirtualCamera::state) == Some(vcam::State::Starting) {
+            self.decoy.waiting = Some((id.to_string(), ctx.clone()));
+            self.decoy.armed = Some(id.to_string());
+            self.say("Waiting for the virtual camera to open...");
+            return;
+        }
+        self.start_playing(ctx, id);
+    }
+
+    /// Send the clip now, whatever the virtual camera is doing.
+    pub(super) fn start_playing(&mut self, ctx: &egui::Context, id: &str) {
+        let Some(clip) = self.decoy.store.clip(id).cloned().filter(|c| c.frames > 0) else {
+            return;
+        };
+        self.decoy.waiting = None;
         let player = self.clip_player(ctx, &clip);
         // The earlier clip's thread may be busy with ffmpeg: it is let go of off the window thread.
         if let Some(old) = self.decoy.playing.take() {
@@ -502,6 +585,10 @@ impl App {
     /// Send the clip that is set as the Decoy, or stop the one that plays. With none set nothing is
     /// sent: the tab opens, so that one is chosen on purpose.
     pub(super) fn toggle_decoy(&mut self, ctx: &egui::Context) {
+        if self.decoy.waiting.take().is_some() {
+            self.say("Decoy cancelled");
+            return;
+        }
         if self.decoy_playing() {
             self.stop_decoy();
             return;
@@ -660,8 +747,8 @@ mod tests {
         app.decoy_demo(Demo::Idle);
         let ids: Vec<String> = app.decoy.store.clips().iter().map(|c| c.id.clone()).collect();
         let ctx = egui::Context::default();
-        app.play_decoy(&ctx, &ids[0]);
-        app.play_decoy(&ctx, &ids[1]);
+        app.start_playing(&ctx, &ids[0]);
+        app.start_playing(&ctx, &ids[1]);
         assert_eq!(app.decoy.playing_id(), Some(ids[1].as_str()));
         forget_folder(&app);
     }
@@ -709,6 +796,7 @@ mod tests {
         assert_eq!(app.tab, Tab::Decoy);
         assert!(said(&app, "Click a clip to set it"), "{:?}", app.messages.texts());
         app.decoy.set_armed("a");
+        app.vcam = Some(live_vcam(&Arc::new(Mutex::new(vec![]))));
         app.toggle_decoy(&ctx);
         assert_eq!(app.decoy.playing_id(), Some("a"));
         app.toggle_decoy(&ctx);
@@ -876,6 +964,92 @@ mod tests {
         assert!(app.decoy.store.clips().is_empty());
     }
 
+    #[test]
+    fn a_clip_waits_for_the_virtual_camera_to_open_and_then_plays_from_its_start() {
+        if ffmpeg_path().is_none() {
+            return;
+        }
+        let mut app = app_in("waits-for-vcam");
+        app.decoy_demo(Demo::Idle);
+        let id = app.decoy.store.clips()[0].id.clone();
+        let ctx = egui::Context::default();
+        // A device that takes a moment to open, as OBS does.
+        let (open, opened) = std::sync::mpsc::channel::<()>();
+        let sent = Arc::new(Mutex::new(vec![]));
+        let sink = Noting(sent.clone());
+        app.vcam = Some(VirtualCamera::start_with(|| {}, move || {
+            opened.recv().map_err(|e| e.to_string())?;
+            Ok(Some(sink))
+        }));
+        app.play_decoy(&ctx, &id);
+        assert!(!app.decoy_playing() && app.decoy.waiting.is_some(), "nothing plays while it is opening");
+        app.pump_decoy();
+        assert!(!app.decoy_playing());
+        open.send(()).ok();
+        wait_for("the clip to start once the camera is open", || {
+            app.pump_decoy();
+            app.decoy_playing()
+        });
+        assert!(app.decoy.waiting.is_none());
+        // And a second stroke while waiting cancels instead.
+        app.stop_decoy();
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        app.vcam = Some(VirtualCamera::start_with(|| {}, move || -> Result<Option<Noting>, String> {
+            held.recv().map_err(|e| e.to_string())?;
+            Ok(None)
+        }));
+        app.play_decoy(&ctx, &id);
+        app.toggle_decoy(&ctx);
+        assert!(app.decoy.waiting.is_none() && !app.decoy_playing());
+        // Letting go of the device lets its opening end.
+        drop(hold);
+        forget_folder(&app);
+    }
+
+    #[test]
+    fn a_screenshot_run_never_opens_the_real_store() {
+        let shot = Decoy::open(true);
+        let dir = shot.store.video("x");
+        assert!(dir.to_string_lossy().contains("kaleidocraft-decoy-shot-"), "{dir:?}");
+        assert_ne!(dir.parent(), Some(store::default_dir().as_path()));
+    }
+
+    #[test]
+    fn quitting_right_after_stop_still_keeps_the_clip() {
+        if ffmpeg_path().is_none() {
+            return;
+        }
+        let mut app = app_in("quit-saving");
+        app.full = Some(picture(64, 48, 100));
+        app.toggle_decoy_recording();
+        for step in 0..40u8 {
+            app.feed_decoy_recording(&picture(64, 48, step));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        // Still recording when the app quits: that too is kept.
+        app.settle_decoy_recordings();
+        assert_eq!(app.decoy.store.clips().len(), 1, "{:?}", app.messages.texts());
+        assert!(app.decoy.store.video(&app.decoy.store.clips()[0].id).exists());
+        forget_folder(&app);
+    }
+
+    #[test]
+    fn a_recording_started_again_in_the_same_second_gets_a_name_of_its_own() {
+        if ffmpeg_path().is_none() {
+            return;
+        }
+        let mut app = app_in("same-second");
+        app.full = Some(picture(64, 48, 100));
+        app.toggle_decoy_recording();
+        let first = app.decoy.recording.as_ref().map(|r| r.id.clone()).unwrap_or_default();
+        app.toggle_decoy_recording();
+        app.toggle_decoy_recording();
+        let second = app.decoy.recording.as_ref().map(|r| r.id.clone()).unwrap_or_default();
+        assert!(!first.is_empty() && !second.is_empty() && first != second, "{first} {second}");
+        app.toggle_decoy_recording();
+        forget_folder(&app);
+    }
+
     /// The whole way: record, keep, send to the virtual camera, stop, and the fade back to live.
     #[test]
     fn a_clip_is_recorded_kept_sent_to_the_virtual_camera_and_faded_back_to_live() {
@@ -902,7 +1076,7 @@ mod tests {
         let sent = Arc::new(Mutex::new(vec![]));
         app.vcam = Some(live_vcam(&sent));
         app.cam = Some(CameraHandle::pretend());
-        app.play_decoy(&ctx, &clip.id);
+        app.start_playing(&ctx, &clip.id);
         assert_eq!(app.decoy.playing_id(), Some(clip.id.as_str()));
         wait_for("pictures of the clip to reach the virtual camera", || {
             app.pump_decoy();
@@ -950,7 +1124,7 @@ mod tests {
         app.decoy_demo(Demo::Idle);
         let id = app.decoy.store.clips()[0].id.clone();
         let ctx = egui::Context::default();
-        app.play_decoy(&ctx, &id);
+        app.start_playing(&ctx, &id);
         assert!(app.decoy_playing());
         app.delete_clip(&id);
         app.delete_clip(&id);
@@ -958,7 +1132,7 @@ mod tests {
         // A clip whose video vanished stops with the reason, not in silence.
         let other = app.decoy.store.clips()[0].id.clone();
         std::fs::remove_file(app.decoy.store.video(&other)).ok();
-        app.play_decoy(&ctx, &other);
+        app.start_playing(&ctx, &other);
         wait_for("the failure to be said", || {
             app.pump_decoy();
             !app.decoy_playing()

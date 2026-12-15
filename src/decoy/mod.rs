@@ -85,6 +85,12 @@ impl Pacer {
         now
     }
 
+    /// Copies that `due` counted but the writer did not take stay owed: they are asked for again
+    /// with the next picture, so the clip keeps the real time it was recorded in.
+    pub fn give_back(&mut self, copies: u64) {
+        self.written = self.written.saturating_sub(copies);
+    }
+
     #[cfg(test)]
     pub fn written(&self) -> u64 {
         self.written
@@ -112,6 +118,15 @@ mod tests {
 
     fn run(mode: PlayMode, frames: usize, ticks: u64) -> Vec<Option<usize>> {
         (0..ticks).map(|t| frame_index(mode, frames, t)).collect()
+    }
+
+    #[test]
+    fn copies_the_writer_did_not_take_stay_owed() {
+        let mut pacer = Pacer::new();
+        assert_eq!(pacer.due(Duration::from_secs(1)), 31, "a one second stall owes a second of pictures");
+        pacer.give_back(27);
+        assert_eq!(pacer.written(), 4);
+        assert_eq!(pacer.due(Duration::from_secs(1)), 27, "the rest is asked for again");
     }
 
     #[test]

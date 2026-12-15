@@ -163,6 +163,8 @@ impl App {
         let picture_size = Some(picture_area(grid(ui).1, SCENE_SHAPE));
         let ctx = ui.ctx().clone();
         let now = Local::now();
+        // A delete question that was not answered in time (or was waved away with Escape) is off.
+        self.expire_delete_question(ui);
         ui.horizontal_wrapped(|ui| {
             gap(ui);
             for clip in clips {
@@ -175,8 +177,10 @@ impl App {
                 }
                 .or_else(|| self.clip_thumb(&ctx, &clip.id));
                 let name = card_name(clip, now);
+                let detail = format!("{} on disk", size(clip.bytes));
                 let c = Card {
                     name: &name,
+                    detail: &detail,
                     on: armed,
                     live: playing,
                     favorite: Some(clip.starred),
@@ -219,6 +223,11 @@ impl App {
             Some(clips.len()),
         );
         list(Tab::Decoy, &mut self.to_top).show(ui, |ui| {
+            if clips.is_empty() && self.decoy.recording_seconds().is_some() {
+                // The first recording is running: the one thing to do is in the button above.
+                ui.add(egui::Label::new(RichText::new("Recording your first clip. Stop it when you have enough.").size(12.0).color(pal().muted)).wrap());
+                return;
+            }
             if clips.is_empty() {
                 if empty_state(ui, icons::GHOST, "No clips yet. Record yourself for a while, then send the clip while you are away.", "Record your first clip") {
                     self.toggle_decoy_recording();

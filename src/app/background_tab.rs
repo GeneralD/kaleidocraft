@@ -119,6 +119,7 @@ impl App {
                 };
                 let c = Card {
                     live: false,
+                    detail: "",
                     name: &name,
                     on: self.settings.effects.background == *choice,
                     favorite: (*choice != Background::Keep).then_some(liked),

@@ -77,10 +77,14 @@ impl Store {
         let read = std::fs::read_to_string(&file).map(|text| serde_json::from_str::<Vec<Clip>>(&text).map_err(|e| e.to_string()));
         // Only an index that is absent or was read can say which files are strays: from one that could
         // not be read, nothing is known, and the videos are what recovery needs.
-        let trusted = match &read {
-            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-            Ok(parsed) => parsed.is_ok(),
-        };
+        // An index kept aside earlier still means the videos are waiting for recovery, on this
+        // launch and on every one after it, until the person deals with it.
+        let recovering = file.with_extension("json.unreadable").exists();
+        let trusted = !recovering
+            && match &read {
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                Ok(parsed) => parsed.is_ok(),
+            };
         let listed = match read {
             Err(_) => vec![],
             Ok(Ok(clips)) => clips,
@@ -132,8 +136,10 @@ impl Store {
             .map_err(|e| format!("Can't save the clip list: {e}"))
     }
 
-    /// Take a finished recording in as the newest clip and make room: of the clips without a star,
-    /// the `keep` newest stay. `playing` is never removed. Gives the ids that went.
+    /// Take a finished recording in and make room: of the clips without a star, the `keep` newest
+    /// (by when they were recorded, not by when their encoding finished) stay, and never fewer
+    /// than one. `playing` is never removed. Gives the ids that went. The list on disk is
+    /// written first: if that fails, nothing changes and no video is removed.
     pub fn add(&mut self, clip: Clip, thumb: Option<image::RgbImage>, keep: usize, playing: Option<&str>) -> Result<Vec<String>, String> {
         if let Some(small) = thumb {
             let height = (small.height() * THUMB_WIDTH / small.width().max(1)).max(1);
@@ -142,26 +148,52 @@ impl Store {
                 eprintln!("decoy: no picture for the card: {e}");
             }
         }
+        let before = self.clips.clone();
+        let id = clip.id.clone();
         self.clips.insert(0, clip);
-        let doomed: Vec<String> = self.clips.iter().filter(|c| !c.starred && Some(c.id.as_str()) != playing).skip(keep).map(|c| c.id.clone()).collect();
-        doomed.iter().for_each(|id| self.forget(id));
-        self.save().map(|()| doomed)
-    }
-
-    fn forget(&mut self, id: &str) {
-        self.clips.retain(|c| c.id != id);
-        for file in [self.video(id), self.thumb(id)] {
-            if let Err(e) = std::fs::remove_file(&file)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                eprintln!("decoy: could not remove {}: {e}", file.display());
-            }
+        // Newest first by recording time; a clip recorded in the same second as another keeps the
+        // order it came in (the sort is stable and the new one went in first).
+        self.clips.sort_by_key(|c| std::cmp::Reverse(c.recorded_at));
+        let doomed: Vec<String> = self.clips.iter().filter(|c| !c.starred && Some(c.id.as_str()) != playing).skip(keep.max(1)).map(|c| c.id.clone()).collect();
+        self.clips.retain(|c| !doomed.contains(&c.id));
+        if let Err(why) = self.save() {
+            self.clips = before;
+            self.remove_files(&id).ok();
+            return Err(why);
         }
+        doomed.iter().for_each(|gone| {
+            self.remove_files(gone).ok();
+        });
+        Ok(doomed)
     }
 
+    /// Remove a clip's video and thumbnail; a file that is already gone is fine. The first
+    /// failure is given back, and the other file is still tried.
+    fn remove_files(&self, id: &str) -> Result<(), String> {
+        // Both are tried, whatever the first one does.
+        let tried: Vec<Result<(), String>> = [self.video(id), self.thumb(id)]
+            .iter()
+            .map(|file| match std::fs::remove_file(file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    eprintln!("decoy: could not remove {}: {e}", file.display());
+                    Err(format!("Can't remove {}: {e}", file.display()))
+                }
+                _ => Ok(()),
+            })
+            .collect();
+        tried.into_iter().collect()
+    }
+
+    /// Take a clip off the list (written first) and then its files. A clip whose video could not
+    /// be removed is off the list all the same; it is swept up when the app next starts.
     pub fn delete(&mut self, id: &str) -> Result<(), String> {
-        self.forget(id);
-        self.save()
+        let before = self.clips.clone();
+        self.clips.retain(|c| c.id != id);
+        if let Err(why) = self.save() {
+            self.clips = before;
+            return Err(why);
+        }
+        self.remove_files(id).map_err(|why| format!("{why}. It is off the list and will be removed when the app starts again."))
     }
 
     /// Give the clip a star, or take it away. The new state, or `None` for a clip not listed.
@@ -169,7 +201,11 @@ impl Store {
         let Some(clip) = self.clips.iter_mut().find(|c| c.id == id) else { return Ok(None) };
         clip.starred = !clip.starred;
         let now = clip.starred;
-        self.save().map(|()| Some(now))
+        self.save().map(|()| Some(now)).inspect_err(|_| {
+            if let Some(c) = self.clips.iter_mut().find(|c| c.id == id) {
+                c.starred = !now;
+            }
+        })
     }
 }
 
@@ -201,6 +237,57 @@ mod tests {
 
     fn ids(store: &Store) -> Vec<&str> {
         store.clips().iter().map(|c| c.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_clip_that_finishes_late_does_not_count_as_the_newest() -> Result<(), Box<dyn std::error::Error>> {
+        let mut store = stocked("late", &[("b", false)])?;
+        std::fs::write(store.video("a"), b"video")?;
+        // `a` was recorded before `b` (time 1 < 2) but its encoding finished after, and room is for one.
+        store.add(clip("a", 0, false), None, 1, None)?;
+        assert_eq!(ids(&store), vec!["b"], "the older recording is the one that goes");
+        assert!(!store.video("a").exists() && store.video("b").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_limit_of_zero_still_keeps_the_new_clip() -> Result<(), Box<dyn std::error::Error>> {
+        let mut store = stocked("zero", &[("a", false)])?;
+        std::fs::write(store.video("b"), b"video")?;
+        store.add(clip("b", 9, false), None, 0, None)?;
+        assert_eq!(ids(&store), vec!["b"]);
+        Ok(())
+    }
+
+    #[test]
+    fn media_set_aside_for_recovery_is_kept_on_every_launch_until_the_index_is_dealt_with() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("recover-twice");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("clips.json"), b"{ not json")?;
+        std::fs::write(dir.join("precious.mp4"), b"video")?;
+        drop(Store::open(dir.clone()));
+        assert!(dir.join("clips.json.unreadable").exists());
+        // The second launch finds no index at all, which alone would call the video a stray.
+        drop(Store::open(dir.clone()));
+        assert!(dir.join("precious.mp4").exists(), "still there to be recovered");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_list_and_the_videos_as_they_were() -> Result<(), Box<dyn std::error::Error>> {
+        let mut store = stocked("save-fails", &[("a", false)])?;
+        // The index cannot be written when its staging name is taken by a directory.
+        std::fs::create_dir(index_path(&store.dir).with_extension("json.new"))?;
+        std::fs::write(store.video("b"), b"video")?;
+        assert!(store.add(clip("b", 9, false), None, 1, None).is_err());
+        assert_eq!(ids(&store), vec!["a"], "the list is as it was");
+        assert!(store.video("a").exists(), "the old clip was not destroyed for one that was not saved");
+        assert!(store.delete("a").is_err());
+        assert_eq!(ids(&store), vec!["a"]);
+        assert!(store.video("a").exists());
+        assert!(store.toggle_star("a").is_err());
+        assert!(!store.clips()[0].starred, "the star is as it was");
+        Ok(())
     }
 
     #[test]

@@ -371,6 +371,15 @@ mod tests {
         window
     }
 
+    /// A virtual camera device that takes every picture and does nothing with it.
+    struct NullSink;
+
+    impl crate::vcam::Sink for NullSink {
+        fn send(&mut self, _: &crate::vcam::Picture) -> Result<bool, String> {
+            Ok(true)
+        }
+    }
+
     fn set_the_clip(window: &mut egui_kittest::Harness<'static, crate::app::App>) {
         let id = window.state().decoy.store.clips()[0].id.clone();
         window.state_mut().decoy.set_armed(&id);
@@ -380,6 +389,11 @@ mod tests {
     fn a_set_clip_is_sent_from_the_side_and_stopped_from_the_same_place() {
         let mut window = side_with_a_clip("start-stop");
         set_the_clip(&mut window);
+        window.state_mut().vcam = Some(crate::vcam::VirtualCamera::start_with(|| {}, || -> Result<Option<NullSink>, String> { Ok(Some(NullSink)) }));
+        let start = std::time::Instant::now();
+        while window.state().vcam.as_ref().map(|v| v.state()) != Some(crate::vcam::State::Live) && start.elapsed() < std::time::Duration::from_secs(2) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         window.step();
         window.get_by_label("Play Decoy").click();
         window.step();

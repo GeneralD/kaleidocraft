@@ -195,7 +195,7 @@ impl App {
             full: None,
             card_source: Default::default(),
             recorder: None,
-            decoy: decoy::Decoy::open(),
+            decoy: decoy::Decoy::open(screenshot.is_some()),
             vcam: None,
             preview_dirty: false,
             started: Instant::now(),

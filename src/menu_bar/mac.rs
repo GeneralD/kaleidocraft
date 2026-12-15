@@ -7,6 +7,7 @@ use objc2::{MainThreadMarker, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_foundation::{NSData, NSSize, NSString};
 use std::cell::OnceCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -81,7 +82,8 @@ fn make_bar(mtm: MainThreadMarker) -> Bar {
     // The keys work while the menu is open, each with Command.
     add_item(&menu, mtm, "Show KaleidoCraft", "o", sel!(showWindow:), &target);
     add_item(&menu, mtm, "Settings…", ",", sel!(showSettings:), &target);
-    let decoy = add_item(&menu, mtm, DECOY_START, "d", sel!(toggleDecoy:), &target);
+    // The item may be made while a clip already plays (menu-bar mode switched on meanwhile).
+    let decoy = add_item(&menu, mtm, decoy_title(PLAYING.load(Ordering::Relaxed)), "d", sel!(toggleDecoy:), &target);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_item(&menu, mtm, "Quit KaleidoCraft", "q", sel!(quitApp:), &target);
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
@@ -113,9 +115,17 @@ const DECOY_STOP: &str = "Stop Decoy";
 
 /// The Decoy item says what it does next: start the clip, or stop the one that plays.
 pub fn decoy_playing(playing: bool) {
+    PLAYING.store(playing, Ordering::Relaxed);
     BAR.with(|cell| {
         if let Some(bar) = cell.get() {
-            bar.decoy.setTitle(&NSString::from_str(if playing { DECOY_STOP } else { DECOY_START }));
+            bar.decoy.setTitle(&NSString::from_str(decoy_title(playing)));
         }
     });
+}
+
+/// Whether a clip plays, as last told: an item made later starts from it.
+static PLAYING: AtomicBool = AtomicBool::new(false);
+
+fn decoy_title(playing: bool) -> &'static str {
+    if playing { DECOY_STOP } else { DECOY_START }
 }

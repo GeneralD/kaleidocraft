@@ -58,8 +58,12 @@ impl Segments for Video {
         let read = child.stdout.take().map_or(Ok(0), |out| out.take((size * count) as u64).read_to_end(&mut raw));
         let status = child.wait();
         read.map_err(|e| format!("Could not read the clip: {e}"))?;
-        status.map_err(|e| e.to_string())?;
+        let status = status.map_err(|e| e.to_string())?;
         let found = pictures(&raw, size);
+        // A piece that came up short because ffmpeg failed half way is not a piece that was read.
+        if !status.success() && found.len() < count {
+            return Err(format!("The clip could not be read to the end ({status})"));
+        }
         if found.is_empty() { Err("The clip could not be read".into()) } else { Ok(found) }
     }
 }
@@ -104,7 +108,16 @@ mod tests {
         let mut taken = 0;
         for i in 0..count {
             // Level 0 is the brightest at the start, so a taken picture is told by its number.
-            taken += usize::from(rec.push(&vec![(i * 6) as u8; w * h * 3], w, h));
+            // A picture the writer has no room for is offered again, so that every one is taken
+            // however slowly it drains; the retries only end a hang.
+            let picture = vec![(i * 6) as u8; w * h * 3];
+            for _ in 0..200 {
+                if rec.push(&picture, w, h) {
+                    taken += 1;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
         let path = rec.finish()?;

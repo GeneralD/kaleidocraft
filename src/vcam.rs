@@ -37,6 +37,9 @@ pub(crate) struct Picture {
 #[derive(Default)]
 struct Slot {
     picture: Option<Picture>,
+    /// The black picture that follows the one that waits, so that a last picture is sent before
+    /// the others are shown black, not instead of it.
+    then_black: bool,
     stop: bool,
 }
 
@@ -81,12 +84,22 @@ impl VirtualCamera {
         if width == 0 || height == 0 || rgb.len() != width * height * 3 || self.state() != State::Live {
             return;
         }
-        locked(&self.shared.slot).picture = Some(Picture { width, height, rgb: rgb.to_vec() });
+        let mut slot = locked(&self.shared.slot);
+        slot.picture = Some(Picture { width, height, rgb: rgb.to_vec() });
+        slot.then_black = false;
+        drop(slot);
         self.shared.wake.notify_one();
     }
 
     /// A black picture, so the others in a meeting do not keep seeing the last one.
     pub fn blank(&self) {
+        let mut slot = locked(&self.shared.slot);
+        // A picture still waiting to be sent goes first.
+        if slot.picture.as_ref().is_some_and(|p| (p.width, p.height) != (1, 1)) {
+            slot.then_black = true;
+            return;
+        }
+        drop(slot);
         self.push(&[0; 3], 1, 1);
     }
 }
@@ -109,7 +122,11 @@ fn next_picture(shared: &Shared) -> Option<Picture> {
     if slot.stop {
         return None;
     }
-    slot.picture.take()
+    let taken = slot.picture.take();
+    if std::mem::take(&mut slot.then_black) {
+        slot.picture = Some(Picture { width: 1, height: 1, rgb: vec![0; 3] });
+    }
+    taken
 }
 
 /// A skipped camera picture is replaced by the next one. Nothing follows the black one, so it goes
@@ -194,6 +211,22 @@ fn fill_bgra(src: &Picture, dst: &mut [u8], width: usize, height: usize, stride:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn black_never_replaces_a_picture_that_has_not_been_sent_yet() {
+        let shared = Arc::new(Shared { slot: Mutex::default(), wake: Condvar::new(), state: Mutex::new(State::Live) });
+        let cam = VirtualCamera { shared: shared.clone(), thread: None };
+        cam.push(&[7; 12], 2, 2);
+        cam.blank();
+        let sizes: Vec<_> = (0..2).filter_map(|_| next_picture(&shared)).map(|p| (p.width, p.height)).collect();
+        assert_eq!(sizes, [(2, 2), (1, 1)], "the last picture, then black");
+        // A newer picture takes the black one's place.
+        cam.push(&[7; 12], 2, 2);
+        cam.blank();
+        cam.push(&[9; 12], 2, 2);
+        assert_eq!(next_picture(&shared).map(|p| p.rgb[0]), Some(9));
+        assert!(locked(&shared.slot).picture.is_none(), "no stale black follows it");
+    }
 
     #[test]
     fn only_a_connection_that_did_not_work_out_is_opened_again() {
