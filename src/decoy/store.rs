@@ -53,6 +53,22 @@ fn index_path(dir: &Path) -> PathBuf {
     dir.join("clips.json")
 }
 
+/// Remove the videos and thumbnails no listed clip owns: what a recording that was cut short by
+/// quitting leaves behind. The index is the only truth about what is a clip.
+fn sweep_orphans(dir: &std::path::Path, clips: &[Clip]) {
+    let Ok(files) = std::fs::read_dir(dir) else { return };
+    files
+        .flatten()
+        .map(|f| f.path())
+        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("mp4" | "jpg")))
+        .filter(|p| !clips.iter().any(|c| p.file_stem().and_then(|s| s.to_str()) == Some(c.id.as_str())))
+        .for_each(|p| {
+            if let Err(e) = std::fs::remove_file(&p) {
+                eprintln!("decoy: could not remove {}: {e}", p.display());
+            }
+        });
+}
+
 impl Store {
     /// The clips in `dir`. A clip whose video is gone is forgotten; an index that cannot be read
     /// is kept aside, not overwritten, because the videos are still there to be recovered.
@@ -71,7 +87,8 @@ impl Store {
                 vec![]
             }
         };
-        let clips = listed.into_iter().filter(|c| dir.join(format!("{}.mp4", c.id)).exists()).collect();
+        let clips: Vec<Clip> = listed.into_iter().filter(|c| dir.join(format!("{}.mp4", c.id)).exists()).collect();
+        sweep_orphans(&dir, &clips);
         Store { dir, clips }
     }
 
@@ -176,6 +193,25 @@ mod tests {
 
     fn ids(store: &Store) -> Vec<&str> {
         store.clips().iter().map(|c| c.id.as_str()).collect()
+    }
+
+    #[test]
+    fn files_no_clip_owns_are_swept_when_the_store_opens() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("sweep");
+        let mut store = Store::open(dir.clone());
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(store.video("kept"), b"video")?;
+        store.add(clip("kept", 1, false), None, 10, None)?;
+        // What a recording cut short by quitting leaves, and a stray thumbnail.
+        std::fs::write(dir.join("cut-short.mp4"), b"half")?;
+        std::fs::write(dir.join("cut-short.jpg"), b"thumb")?;
+        std::fs::write(dir.join("notes.txt"), b"not ours to remove")?;
+        let reopened = Store::open(dir.clone());
+        assert_eq!(reopened.clips().len(), 1);
+        assert!(reopened.video("kept").exists() && dir.join("notes.txt").exists());
+        assert!(!dir.join("cut-short.mp4").exists() && !dir.join("cut-short.jpg").exists());
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 
     #[test]

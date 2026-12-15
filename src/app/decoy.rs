@@ -63,6 +63,8 @@ pub(super) struct Decoy {
     pub(super) textures: HashMap<String, Option<egui::TextureHandle>>,
     /// What the menu-bar item was last told.
     menu_told: Option<bool>,
+    /// The virtual camera was opened again once while a clip played.
+    reconnected: bool,
 }
 
 impl Decoy {
@@ -77,6 +79,7 @@ impl Decoy {
             saved: channel(),
             textures: HashMap::new(),
             menu_told: None,
+            reconnected: false,
         }
     }
 
@@ -262,12 +265,16 @@ impl App {
         let Some(playing) = &self.decoy.playing else {
             return;
         };
-        let (picture, state) = (playing.player.take(), playing.player.state());
+        // The state first: the last picture may arrive in between, and is then sent next time.
+        let (state, picture) = (playing.player.state(), playing.player.take());
         if let Some(frame) = picture {
             if let Some(v) = &self.vcam {
                 v.push(&frame.rgb, frame.width, frame.height);
             }
             self.decoy.last_sent = Some(frame);
+        }
+        if !self.keep_virtual_camera() {
+            return;
         }
         match state {
             State::Playing => {}
@@ -275,6 +282,26 @@ impl App {
             State::Failed(why) => {
                 self.stop_decoy();
                 self.say_error(format!("Decoy stopped: {why}"));
+            }
+        }
+    }
+
+    /// Whether the virtual camera still takes pictures. One that was lost is opened again once; when
+    /// that does not help the decoy stops, because the badge must not say "sending" to nobody.
+    fn keep_virtual_camera(&mut self) -> bool {
+        let lost = self.vcam.as_ref().is_none_or(|v| v.state().is_closed());
+        if !lost {
+            return true;
+        }
+        match std::mem::replace(&mut self.decoy.reconnected, true) {
+            false => {
+                self.connect_virtual_camera(&egui::Context::default());
+                true
+            }
+            true => {
+                self.stop_decoy();
+                self.say_error("Decoy stopped: the virtual camera is gone. Is OBS still installed?");
+                false
             }
         }
     }
@@ -309,6 +336,11 @@ impl App {
         let player = Player::start(source, info, self.settings.decoy_mode, move || {
             wake.request_repaint()
         });
+        // The earlier clip's thread may be busy with ffmpeg: it is let go of off the window thread.
+        if let Some(old) = self.decoy.playing.take() {
+            std::thread::spawn(move || drop(old));
+        }
+        self.decoy.reconnected = false;
         self.decoy.playing = Some(Playing {
             id: id.to_string(),
             player,
@@ -458,6 +490,42 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(10), "waited for {what}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn a_lost_virtual_camera_is_opened_once_more_and_then_the_decoy_stops_saying_why() {
+        if ffmpeg_path().is_none() {
+            return;
+        }
+        let mut app = app_in("lost");
+        app.decoy_demo(true);
+        assert!(app.decoy_playing());
+        // Whatever the connection is, make it a closed one, as when OBS quits.
+        let closed = || VirtualCamera::start_with(|| {}, || -> Result<Option<Noting>, String> { Ok(None) });
+        app.vcam = Some(closed());
+        wait_for("the closed state", || app.vcam.as_ref().is_some_and(|v| v.state().is_closed()));
+        app.pump_decoy();
+        assert!(app.decoy_playing(), "the first loss is answered with a new connection");
+        app.vcam = Some(closed());
+        wait_for("the closed state again", || app.vcam.as_ref().is_some_and(|v| v.state().is_closed()));
+        app.pump_decoy();
+        assert!(!app.decoy_playing() && said(&app, "virtual camera is gone"), "{:?}", app.messages.texts());
+        forget_folder(&app);
+    }
+
+    #[test]
+    fn playing_another_clip_replaces_the_one_that_plays() {
+        if ffmpeg_path().is_none() {
+            return;
+        }
+        let mut app = app_in("switch");
+        app.decoy_demo(false);
+        let ids: Vec<String> = app.decoy.store.clips().iter().map(|c| c.id.clone()).collect();
+        let ctx = egui::Context::default();
+        app.play_decoy(&ctx, &ids[0]);
+        app.play_decoy(&ctx, &ids[1]);
+        assert_eq!(app.decoy.playing_id(), Some(ids[1].as_str()));
+        forget_folder(&app);
     }
 
     #[test]
