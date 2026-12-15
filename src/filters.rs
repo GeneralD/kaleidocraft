@@ -153,6 +153,18 @@ mod tests {
     }
 
     #[test]
+    fn header_variants_and_shader_rejection_are_answered() {
+        // A name without a description, no comment at all, an empty comment.
+        assert_eq!(header_names("// Just a name\nbody", "fallback"), ("Just a name".to_string(), String::new()));
+        assert_eq!(header_names("vec3 effect(vec2 uv) { }", "fallback"), ("fallback".to_string(), String::new()));
+        assert_eq!(header_names("//\nbody", "fallback"), ("fallback".to_string(), String::new()));
+        // A full shader passes through; a shapeless file is rejected with the reason.
+        let full = "#ifdef VERTEX_SHADER\n#endif\n#ifdef FRAGMENT_SHADER\n#endif".to_string();
+        assert_eq!(completed(full.clone()).as_deref(), Ok(full.as_str()));
+        assert!(completed("void nothing() {}".into()).expect_err("shapeless is no shader").contains("vec3 effect"));
+    }
+
+    #[test]
     fn a_short_shader_is_completed_and_named_from_its_first_line() {
         let f = from_glsl("x", "color", "// Wobble - makes it wobble\nvec3 effect(vec2 uv) { return cam(uv); }".into());
         assert_eq!((f.name.as_str(), f.description.as_str()), ("Wobble", "makes it wobble"));

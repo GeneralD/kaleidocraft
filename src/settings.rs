@@ -130,6 +130,30 @@ mod tests {
     }
 
     #[test]
+    fn saved_settings_come_back_as_they_were() {
+        let Some(file) = path() else { panic!("the tests have a settings path") };
+        let mut st = Settings::default();
+        st.theme = "light".into();
+        st.recent_filters = vec!["mono".into()];
+        st.save();
+        assert!(file.exists(), "the file lands on disk");
+        let back = read(&file);
+        assert_eq!(back.theme, "light");
+        assert_eq!(back.recent_filters, ["mono"]);
+    }
+
+    #[test]
+    fn erasing_forgets_the_file_and_a_missing_one_is_no_error() {
+        let Some(file) = path() else { panic!("the tests have a settings path") };
+        Settings::default().save();
+        assert!(file.exists());
+        Settings::erase_saved();
+        assert!(!file.exists(), "the file is forgotten");
+        Settings::erase_saved(); // already gone: quietly nothing
+        assert!(!file.exists());
+    }
+
+    #[test]
     fn a_broken_file_is_kept_aside() -> Result<(), std::io::Error> {
         let dir = std::env::temp_dir().join(format!("kaleido-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
