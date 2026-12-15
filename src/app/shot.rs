@@ -313,8 +313,10 @@ mod tests {
 
     #[test]
     fn the_camera_picture_is_saved_too_when_asked() -> Result<(), Box<dyn std::error::Error>> {
-        let file = std::env::temp_dir().join(format!("kaleidocraft-frame-{}.png", std::process::id()));
-        std::fs::remove_file(&file).ok();
+        let dir = std::env::temp_dir().join(format!("kaleidocraft-frame-{}-{}", std::process::id(), "save"));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("frame.png");
         let mut app = crate::app::test_window(|_, _| {}).into_state();
         app.prepare_shot_vars("/tmp/kaleidocraft-shot-test.png".into(), &vars(&[("KALEIDOCRAFT_SAVE_FRAME", &file.to_string_lossy())]));
         app.full = Some(camera::Frame { width: 2, height: 2, rgb: vec![7; 12] });
@@ -323,8 +325,10 @@ mod tests {
         app.drive_shot(&ctx);
         app.frames = FRAMES + 10;
         app.drive_shot(&ctx);
-        assert!(file.exists(), "the finished camera picture lands on disk");
-        std::fs::remove_file(&file).ok();
+        let saved = image::open(&file).map_err(|e| format!("the saved picture decodes: {e}"))?.to_rgb8();
+        assert_eq!((saved.width(), saved.height()), (2, 2), "same shape as the camera picture");
+        assert!(saved.pixels().all(|p| p.0 == [7, 7, 7]), "same ink as the camera picture");
+        std::fs::remove_dir_all(&dir).ok();
         Ok(())
     }
 

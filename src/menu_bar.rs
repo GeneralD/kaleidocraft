@@ -90,7 +90,7 @@ mod tests {
 
 /// The item's whole answer: remember what was asked for and wake the window, so a request
 /// made while the window is hidden is seen on the next frame.
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn request(what: u8) {
     REQUEST.store(what, Ordering::Relaxed);
     if let Some(ctx) = CONTEXT.get() {
