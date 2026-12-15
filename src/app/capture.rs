@@ -273,6 +273,43 @@ mod tests {
     }
     use crate::effects::Effects;
 
+    #[test]
+    fn stopping_the_camera_clears_everything_it_built() {
+        let mut app = test_app();
+        app.cam = Some(camera::CameraHandle::pretend());
+        offer(&mut app, frame(4, 4));
+        app.pump();
+        app.full = Some(frame(4, 4));
+        app.preview_dirty = true;
+        let before = app.cam_shared.clone();
+        app.stop_camera();
+        assert!(app.cam.is_none() && app.full.is_none() && !app.preview_dirty, "the pieces are put down");
+        assert!(!std::sync::Arc::ptr_eq(&before, &app.cam_shared), "a fresh slot, so the old thread writes into the void");
+        assert_eq!(app.cam_status, "Camera not started");
+    }
+
+    #[test]
+    fn starting_the_camera_forgets_a_virtual_camera_that_died() {
+        let mut app = test_app();
+        // A virtual camera that never connects: the device answers failure at once.
+        app.vcam = Some(crate::vcam::VirtualCamera::start_with(|| {}, || -> Result<Option<DummySink>, String> { Err("no such device".into()) }));
+        let start = std::time::Instant::now();
+        while !app.vcam.as_ref().is_some_and(|v| v.state().is_closed()) {
+            assert!(start.elapsed() < std::time::Duration::from_secs(2), "the failure arrives");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.start_camera(&egui::Context::default());
+        assert!(app.vcam.is_none(), "a closed connection is made again, not kept");
+        assert!(app.cam.is_some(), "and the camera itself is started");
+    }
+
+    struct DummySink;
+    impl crate::vcam::Sink for DummySink {
+        fn send(&mut self, _picture: &crate::vcam::Picture) -> Result<bool, String> {
+            Ok(true)
+        }
+    }
+
     fn test_app() -> crate::app::App {
         crate::app::test_window(|_, _| {}).into_state()
     }

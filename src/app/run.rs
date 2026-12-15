@@ -149,19 +149,10 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    /// Camera pictures are filtered, recorded and sent here, not in `ui`: this also runs while
-    /// another window (a meeting, say) covers ours.
-    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        if self.gpu.is_none() && self.gpu_error.is_none() {
-            match frame.gl() {
-                Some(gl) => match gpu::Gpu::new(gl.clone()) {
-                    Ok(g) => self.gpu = Some(g),
-                    Err(e) => self.gpu_error = Some(e),
-                },
-                None => self.gpu_error = Some("OpenGL is not available".into()),
-            }
-        }
+impl App {
+    /// Everything a frame does apart from the window itself — split off `logic` so the menu-bar
+    /// answers and the steady ticks are testable without an eframe event loop.
+    pub(super) fn logic_tick(&mut self, ctx: &egui::Context) {
         self.pump();
         self.online_answers(ctx);
         self.open_virtual_camera(ctx);
@@ -169,7 +160,9 @@ impl eframe::App for App {
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    /// The whole window apart from eframe's frame handle, which `ui` never uses — split off so
+    /// the pages, the startup sequence and the overlays are testable in a bare harness.
+    pub(super) fn drawn(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.update_preview(&ctx);
         self.frames += 1;
@@ -206,10 +199,32 @@ impl eframe::App for App {
     }
 }
 
+impl eframe::App for App {
+    /// Camera pictures are filtered, recorded and sent here, not in `ui`: this also runs while
+    /// another window (a meeting, say) covers ours.
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.gpu.is_none() && self.gpu_error.is_none() {
+            match frame.gl() {
+                Some(gl) => match gpu::Gpu::new(gl.clone()) {
+                    Ok(g) => self.gpu = Some(g),
+                    Err(e) => self.gpu_error = Some(e),
+                },
+                None => self.gpu_error = Some("OpenGL is not available".into()),
+            }
+        }
+        self.logic_tick(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.drawn(ui);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::camera;
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn a_held_shortcut_counts_once() {
@@ -241,6 +256,72 @@ mod tests {
 
     fn cmd(key: egui::Key) -> egui::Event {
         egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }
+    }
+
+    #[test]
+    fn the_main_window_draws_its_tabs_side_panel_and_top_bar() {
+        let mut window = crate::app::test_window(|ui, app| app.drawn(ui));
+        window.state_mut().page = Page::Main;
+        window.step();
+        window.step();
+        for label in ["Filters", "Background", "Face"] {
+            assert!(window.query_all_by_label(label).next().is_some(), "{label} is on the window");
+        }
+    }
+
+    #[test]
+    fn the_startup_sequence_runs_frame_by_frame() {
+        let mut window = crate::app::test_window(|ui, app| app.drawn(ui));
+        window.state_mut().page = Page::Main;
+        for _ in 0..super::CAPTURE_AT_FRAME + 2 {
+            window.step();
+        }
+        assert!(window.state().frames > super::CAPTURE_AT_FRAME, "the frames count up");
+    }
+
+
+    #[test]
+    fn the_menu_bar_settings_request_opens_the_preferences() {
+        let ctx = egui::Context::default();
+        let mut app = App::with(&ctx, crate::settings::Settings::default(), None);
+        app.page = Page::Main;
+        let _turn = menu_bar::test_turn();
+        menu_bar::request(menu_bar::SETTINGS);
+        app.logic_tick(&ctx);
+        assert_eq!(app.page, Page::Settings);
+    }
+
+    #[test]
+    fn the_menu_bar_show_request_leaves_the_page_alone() {
+        let ctx = egui::Context::default();
+        let mut app = App::with(&ctx, crate::settings::Settings::default(), None);
+        app.page = Page::Main;
+        let _turn = menu_bar::test_turn();
+        menu_bar::request(menu_bar::SHOW);
+        app.logic_tick(&ctx);
+        assert_eq!(app.page, Page::Main, "showing the window changes nothing else");
+    }
+
+    #[test]
+    fn the_menu_bar_quit_request_begins_the_quit() {
+        let ctx = egui::Context::default();
+        let mut app = App::with(&ctx, crate::settings::Settings::default(), None);
+        app.page = Page::Main;
+        let _turn = menu_bar::test_turn();
+        menu_bar::request(menu_bar::QUIT);
+        app.logic_tick(&ctx);
+        assert!(menu_bar::quitting());
+    }
+
+    #[test]
+    fn the_welcome_and_preferences_pages_draw_inside_the_window() {
+        let mut window = crate::app::test_window(|ui, app| app.drawn(ui));
+        window.state_mut().page = Page::Onboarding;
+        window.step();
+        window.get_by_label("Get started");
+        window.state_mut().page = Page::Settings;
+        window.step();
+        window.get_by_label("Back");
     }
 
     /// The key events of one shortcut, with the modifier state the input carries beside them.

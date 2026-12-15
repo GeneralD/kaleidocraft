@@ -27,10 +27,10 @@ impl State {
     }
 }
 
-struct Picture {
-    width: usize,
-    height: usize,
-    rgb: Vec<u8>,
+pub(crate) struct Picture {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) rgb: Vec<u8>,
 }
 
 /// Only the newest picture waits to be sent, so a slow moment never builds up a delay.
@@ -58,9 +58,18 @@ pub struct VirtualCamera {
 impl VirtualCamera {
     /// Connect on a thread of its own; `changed` is called whenever `state()` changes.
     pub fn start(changed: impl Fn() + Send + 'static) -> Self {
+        #[cfg(target_os = "macos")]
+        return Self::start_with(changed, || mac::CmioSink::open());
+        #[cfg(not(target_os = "macos"))]
+        Self::start_with(changed, || -> Result<Option<Never>, String> { Err("The virtual camera is only available on macOS.".into()) })
+    }
+
+    /// `start` apart from the device: the tests hand in a scripted answer instead of the OBS
+    /// camera extension, so pushes, blanks and the goodbye are covered end to end.
+    pub(crate) fn start_with<S: Sink + 'static>(changed: impl Fn() + Send + 'static, open: impl FnOnce() -> Result<Option<S>, String> + Send + 'static) -> Self {
         let shared = Arc::new(Shared { slot: Mutex::default(), wake: Condvar::new(), state: Mutex::new(State::Starting) });
         let inner = shared.clone();
-        let thread = std::thread::spawn(move || run(&inner, &changed));
+        let thread = std::thread::spawn(move || drive(&inner, &changed, open));
         VirtualCamera { shared, thread: Some(thread) }
     }
 
@@ -92,7 +101,6 @@ impl Drop for VirtualCamera {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn next_picture(shared: &Shared) -> Option<Picture> {
     let mut slot = shared
         .wake
@@ -112,13 +120,34 @@ fn wait_again(shared: &Shared, picture: Picture) {
     }
 }
 
-fn run(shared: &Shared, changed: &dyn Fn()) {
+/// What the sending loop needs from the device behind it: one picture in, and whether it was
+/// taken or skipped. The CoreMediaIO device in production — thin forwarding in `vcam::mac` —
+/// and a script in the tests, so every transition of the loop is covered without OBS.
+pub(crate) trait Sink {
+    fn send(&mut self, picture: &Picture) -> Result<bool, String>;
+}
+
+/// A sink that never sends a thing: it exists so the non-macOS fallback has a type to name —
+/// the device query there always answers with the platform error before any sink exists.
+#[cfg(not(target_os = "macos"))]
+struct Never;
+
+#[cfg(not(target_os = "macos"))]
+impl Sink for Never {
+    fn send(&mut self, _picture: &Picture) -> Result<bool, String> {
+        Ok(false)
+    }
+}
+
+/// The loop's whole life: open, report, send until stopped. Apart from the device so the
+/// state transitions are testable; `open` is the production device query in `run` and a
+/// scripted answer in the tests.
+fn drive<S: Sink>(shared: &Shared, changed: &dyn Fn(), open: impl FnOnce() -> Result<Option<S>, String>) {
     let set = |state: State| {
         *locked(&shared.state) = state;
         changed();
     };
-    #[cfg(target_os = "macos")]
-    match mac::Sink::open() {
+    match open() {
         Err(e) => set(State::Failed(e)),
         Ok(None) => set(State::Missing),
         Ok(Some(mut sink)) => {
@@ -135,8 +164,6 @@ fn run(shared: &Shared, changed: &dyn Fn()) {
             }
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    set(State::Failed("The virtual camera is only available on macOS.".into()));
 }
 
 /// Fill a BGRA picture from an RGB one: scaled until it covers, then cut evenly on both sides.
@@ -163,336 +190,6 @@ fn fill_bgra(src: &Picture, dst: &mut [u8], width: usize, height: usize, stride:
     }
 }
 
-#[cfg(target_os = "macos")]
-mod mac {
-    //! The few CoreMediaIO / CoreMedia / CoreVideo calls needed to hand frames to a sink stream.
-
-    use super::{DEVICE_NAME, Picture, fill_bgra};
-    use std::ffi::{CStr, c_char, c_void};
-    use std::ptr::{null, null_mut};
-    use std::time::Duration;
-
-    /// Device id OBS builds its camera extension with (public in the OBS build presets).
-    const OBS_DEVICE_UID: &str = "7626645E-4425-469E-9D8B-97E0FA59AC75";
-    /// Size the extension declares for its streams.
-    const WIDTH: usize = 1920;
-    const HEIGHT: usize = 1080;
-
-    const fn four(code: &[u8; 4]) -> u32 {
-        u32::from_be_bytes(*code)
-    }
-    const SYSTEM_OBJECT: u32 = 1;
-    const DEVICES: u32 = four(b"dev#");
-    const DEVICE_UID: u32 = four(b"uid ");
-    const STREAMS: u32 = four(b"stm#");
-    const GLOBAL: u32 = four(b"glob");
-    const BGRA: i32 = four(b"BGRA") as i32;
-    const UTF8: u32 = 0x0800_0100;
-    const SINT32: isize = 3;
-
-    type Ref = *const c_void;
-    type Status = i32;
-
-    #[repr(C)]
-    struct Address {
-        selector: u32,
-        scope: u32,
-        element: u32,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct Time {
-        value: i64,
-        timescale: i32,
-        flags: u32,
-        epoch: i64,
-    }
-    const NO_TIME: Time = Time { value: 0, timescale: 0, flags: 0, epoch: 0 };
-
-    #[repr(C)]
-    struct Timing {
-        duration: Time,
-        presentation: Time,
-        decode: Time,
-    }
-
-    #[repr(C)]
-    struct Opaque {
-        _private: [u8; 0],
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        static kCFTypeDictionaryKeyCallBacks: Opaque;
-        static kCFTypeDictionaryValueCallBacks: Opaque;
-        fn CFRelease(object: Ref);
-        fn CFStringGetCString(string: Ref, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
-        fn CFNumberCreate(allocator: Ref, kind: isize, value: *const c_void) -> Ref;
-        fn CFDictionaryCreate(allocator: Ref, keys: *const Ref, values: *const Ref, count: isize, key_calls: *const Opaque, value_calls: *const Opaque) -> Ref;
-    }
-
-    #[link(name = "CoreMediaIO", kind = "framework")]
-    unsafe extern "C" {
-        fn CMIOObjectGetPropertyDataSize(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32) -> Status;
-        fn CMIOObjectGetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: u32, used: *mut u32, data: *mut c_void) -> Status;
-        fn CMIOStreamCopyBufferQueue(stream: u32, altered: extern "C" fn(u32, *mut c_void, *mut c_void), context: *mut c_void, queue: *mut Ref) -> Status;
-        fn CMIODeviceStartStream(device: u32, stream: u32) -> Status;
-        fn CMIODeviceStopStream(device: u32, stream: u32) -> Status;
-    }
-
-    #[link(name = "CoreVideo", kind = "framework")]
-    unsafe extern "C" {
-        static kCVPixelBufferPixelFormatTypeKey: Ref;
-        static kCVPixelBufferWidthKey: Ref;
-        static kCVPixelBufferHeightKey: Ref;
-        static kCVPixelBufferIOSurfacePropertiesKey: Ref;
-        fn CVPixelBufferPoolCreate(allocator: Ref, pool_attributes: Ref, buffer_attributes: Ref, pool: *mut Ref) -> Status;
-        fn CVPixelBufferPoolCreatePixelBuffer(allocator: Ref, pool: Ref, buffer: *mut Ref) -> Status;
-        fn CVPixelBufferLockBaseAddress(buffer: Ref, flags: u64) -> Status;
-        fn CVPixelBufferUnlockBaseAddress(buffer: Ref, flags: u64) -> Status;
-        fn CVPixelBufferGetBaseAddress(buffer: Ref) -> *mut u8;
-        fn CVPixelBufferGetBytesPerRow(buffer: Ref) -> usize;
-    }
-
-    #[link(name = "CoreMedia", kind = "framework")]
-    unsafe extern "C" {
-        fn CMClockGetHostTimeClock() -> Ref;
-        fn CMClockGetTime(clock: Ref) -> Time;
-        fn CMVideoFormatDescriptionCreateForImageBuffer(allocator: Ref, image: Ref, format: *mut Ref) -> Status;
-        fn CMSampleBufferCreateForImageBuffer(allocator: Ref, image: Ref, ready: u8, make_ready: Ref, context: Ref, format: Ref, timing: *const Timing, sample: *mut Ref) -> Status;
-        fn CMSimpleQueueEnqueue(queue: Ref, element: Ref) -> Status;
-        fn CMSimpleQueueGetCount(queue: Ref) -> i32;
-        fn CMSimpleQueueGetCapacity(queue: Ref) -> i32;
-    }
-
-    /// A CoreFoundation object we own; released when dropped.
-    struct Owned(Ref);
-
-    impl Owned {
-        fn new(object: Ref, what: &str) -> Result<Owned, String> {
-            if object.is_null() {
-                return Err(format!("macOS could not create the {what}."));
-            }
-            Ok(Owned(object))
-        }
-    }
-
-    impl Drop for Owned {
-        fn drop(&mut self) {
-            // SAFETY: `self.0` is a non-null object whose ownership was handed to us.
-            unsafe { CFRelease(self.0) }
-        }
-    }
-
-    fn checked(status: Status, what: &str) -> Result<(), String> {
-        if status != 0 {
-            return Err(format!("macOS refused to {what} (error {status})."));
-        }
-        Ok(())
-    }
-
-    /// An array property (devices of the system, streams of a device).
-    fn object_list(object: u32, selector: u32) -> Vec<u32> {
-        let address = Address { selector, scope: GLOBAL, element: 0 };
-        let mut size = 0;
-        // SAFETY: the address and the out pointers are valid for the whole call.
-        if unsafe { CMIOObjectGetPropertyDataSize(object, &address, 0, null(), &mut size) } != 0 {
-            return vec![];
-        }
-        let mut ids = vec![0u32; size as usize / size_of::<u32>()];
-        let mut used = 0;
-        // SAFETY: `ids` has room for exactly `size` bytes.
-        if unsafe { CMIOObjectGetPropertyData(object, &address, 0, null(), size, &mut used, ids.as_mut_ptr().cast()) } != 0 {
-            return vec![];
-        }
-        ids.truncate(used as usize / size_of::<u32>());
-        ids
-    }
-
-    fn uid_of(device: u32) -> Option<String> {
-        let address = Address { selector: DEVICE_UID, scope: GLOBAL, element: 0 };
-        let mut string: Ref = null();
-        let mut used = 0;
-        let size = size_of::<Ref>() as u32;
-        // SAFETY: the property is one CFString pointer and `string` has room for it.
-        let status = unsafe { CMIOObjectGetPropertyData(device, &address, 0, null(), size, &mut used, (&raw mut string).cast()) };
-        if status != 0 || string.is_null() {
-            return None;
-        }
-        let string = Owned(string);
-        let mut text = [0 as c_char; 256];
-        // SAFETY: `text` is as long as the size passed, and the result is NUL terminated on success.
-        if unsafe { CFStringGetCString(string.0, text.as_mut_ptr(), text.len() as isize, UTF8) } == 0 {
-            return None;
-        }
-        // SAFETY: see above.
-        Some(unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy().into_owned())
-    }
-
-    fn device_with_uid(uid: &str) -> Option<u32> {
-        object_list(SYSTEM_OBJECT, DEVICES).into_iter().find(|d| uid_of(*d).is_some_and(|u| u.eq_ignore_ascii_case(uid)))
-    }
-
-    fn number(value: i32) -> Result<Owned, String> {
-        // SAFETY: a SInt32 number is read from a valid i32.
-        Owned::new(unsafe { CFNumberCreate(null(), SINT32, (&raw const value).cast()) }, "number")
-    }
-
-    fn dictionary(keys: &[Ref], values: &[Ref]) -> Result<Owned, String> {
-        debug_assert_eq!(keys.len(), values.len());
-        // SAFETY: both arrays hold `count` CF objects; the dictionary retains them.
-        let made = unsafe {
-            CFDictionaryCreate(null(), keys.as_ptr(), values.as_ptr(), keys.len() as isize, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks)
-        };
-        Owned::new(made, "settings list")
-    }
-
-    fn buffer_pool() -> Result<Owned, String> {
-        let (format, width, height, surface) = (number(BGRA)?, number(WIDTH as i32)?, number(HEIGHT as i32)?, dictionary(&[], &[])?);
-        // SAFETY: the keys are constants exported by CoreVideo.
-        let keys = unsafe { [kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelBufferHeightKey, kCVPixelBufferIOSurfacePropertiesKey] };
-        let attributes = dictionary(&keys, &[format.0, width.0, height.0, surface.0])?;
-        let mut pool = null();
-        // SAFETY: `pool` is a valid out pointer.
-        checked(unsafe { CVPixelBufferPoolCreate(null(), null(), attributes.0, &mut pool) }, "prepare frame memory")?;
-        Owned::new(pool, "frame memory")
-    }
-
-    /// One frame, ready for the queue.
-    fn sample(pool: &Owned, picture: &Picture) -> Result<Owned, String> {
-        let mut buffer = null();
-        // SAFETY: `pool` is a live pixel buffer pool.
-        checked(unsafe { CVPixelBufferPoolCreatePixelBuffer(null(), pool.0, &mut buffer) }, "make a frame")?;
-        let buffer = Owned::new(buffer, "frame")?;
-        // SAFETY: the buffer is locked while its memory is written, and `stride * HEIGHT`
-        // is the size of the one plane a BGRA buffer of this height has.
-        unsafe {
-            checked(CVPixelBufferLockBaseAddress(buffer.0, 0), "open the frame")?;
-            let (base, stride) = (CVPixelBufferGetBaseAddress(buffer.0), CVPixelBufferGetBytesPerRow(buffer.0));
-            if !base.is_null() {
-                fill_bgra(picture, std::slice::from_raw_parts_mut(base, stride * HEIGHT), WIDTH, HEIGHT, stride);
-            }
-            CVPixelBufferUnlockBaseAddress(buffer.0, 0);
-        }
-        let mut format = null();
-        // SAFETY: `buffer` is live and `format` is a valid out pointer.
-        checked(unsafe { CMVideoFormatDescriptionCreateForImageBuffer(null(), buffer.0, &mut format) }, "describe the frame")?;
-        let format = Owned::new(format, "frame description")?;
-        // SAFETY: the host clock is a constant object owned by the system.
-        let now = unsafe { CMClockGetTime(CMClockGetHostTimeClock()) };
-        let timing = Timing { duration: NO_TIME, presentation: now, decode: NO_TIME };
-        let mut made = null();
-        // SAFETY: every input is live; the sample buffer retains the buffer and the format.
-        checked(unsafe { CMSampleBufferCreateForImageBuffer(null(), buffer.0, 1, null(), null(), format.0, &timing, &mut made) }, "wrap the frame")?;
-        Owned::new(made, "sample")
-    }
-
-    /// Put a sample on the queue. The camera extension releases what it takes.
-    fn enqueue(queue: &Owned, sample: Owned) -> Result<(), String> {
-        // SAFETY: both objects are live.
-        checked(unsafe { CMSimpleQueueEnqueue(queue.0, sample.0) }, "queue a frame")?;
-        std::mem::forget(sample);
-        Ok(())
-    }
-
-    extern "C" fn queue_altered(_: u32, _: *mut c_void, _: *mut c_void) {}
-
-    pub struct Sink {
-        device: u32,
-        stream: u32,
-        queue: Owned,
-        pool: Owned,
-    }
-
-    impl Sink {
-        /// The sink stream of OBS's virtual camera; `None` when this Mac has no such camera.
-        pub fn open() -> Result<Option<Sink>, String> {
-            Sink::open_device(OBS_DEVICE_UID)
-        }
-
-        fn open_device(uid: &str) -> Result<Option<Sink>, String> {
-            let Some(device) = device_with_uid(uid) else { return Ok(None) };
-            // The extension adds its source stream first and its sink stream second.
-            let stream = *object_list(device, STREAMS).get(1).ok_or_else(|| format!("{DEVICE_NAME} has no input stream."))?;
-            let pool = buffer_pool()?;
-            let mut queue = null();
-            // SAFETY: the callback is a plain function and needs no context.
-            checked(unsafe { CMIOStreamCopyBufferQueue(stream, queue_altered, null_mut(), &mut queue) }, "open the camera's queue")?;
-            let queue = Owned::new(queue, "camera queue")?;
-            // SAFETY: ids come from the lists above.
-            checked(unsafe { CMIODeviceStartStream(device, stream) }, "start the virtual camera")?;
-            Ok(Some(Sink { device, stream, queue, pool }))
-        }
-
-        /// Whether the picture was taken; `false` when the queue stayed full.
-        pub(super) fn send(&mut self, picture: &Picture) -> Result<bool, String> {
-            // The queue is tiny; give the camera a moment to take the previous frame, else skip this one.
-            for _ in 0..20 {
-                // SAFETY: the queue is live.
-                if unsafe { CMSimpleQueueGetCount(self.queue.0) < CMSimpleQueueGetCapacity(self.queue.0) } {
-                    return enqueue(&self.queue, sample(&self.pool, picture)?).map(|()| true);
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Ok(false)
-        }
-    }
-
-    impl Drop for Sink {
-        fn drop(&mut self) {
-            // SAFETY: the stream was started by `open`.
-            unsafe { CMIODeviceStopStream(self.device, self.stream) };
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[link(name = "CoreMedia", kind = "framework")]
-        unsafe extern "C" {
-            fn CMSimpleQueueCreate(allocator: Ref, capacity: i32, queue: *mut Ref) -> Status;
-            fn CMSimpleQueueDequeue(queue: Ref) -> Ref;
-            fn CMSampleBufferGetImageBuffer(sample: Ref) -> Ref;
-        }
-
-        /// The whole path up to the camera, with an ordinary queue standing in for OBS.
-        #[test]
-        fn a_frame_reaches_the_queue() -> Result<(), String> {
-            let red = Picture { width: 4, height: 3, rgb: [200, 10, 20].repeat(12) };
-            let pool = buffer_pool()?;
-            let mut queue = null();
-            // SAFETY: valid out pointer.
-            checked(unsafe { CMSimpleQueueCreate(null(), 1, &mut queue) }, "make a queue")?;
-            let queue = Owned::new(queue, "queue")?;
-            enqueue(&queue, sample(&pool, &red)?)?;
-            // SAFETY: we take back the sample we put in and own it again.
-            let taken = Owned::new(unsafe { CMSimpleQueueDequeue(queue.0) }, "queued sample")?;
-            // SAFETY: the image buffer lives as long as the sample; it is locked while read.
-            unsafe {
-                let image = CMSampleBufferGetImageBuffer(taken.0);
-                checked(CVPixelBufferLockBaseAddress(image, 1), "open the frame")?;
-                let base = CVPixelBufferGetBaseAddress(image);
-                let stride = CVPixelBufferGetBytesPerRow(image);
-                let last = std::slice::from_raw_parts(base.add(stride * (HEIGHT - 1) + (WIDTH - 1) * 4), 4).to_vec();
-                CVPixelBufferUnlockBaseAddress(image, 1);
-                assert_eq!(last, [20, 10, 200, 255]);
-            }
-            Ok(())
-        }
-
-        #[test]
-        fn an_unknown_device_is_not_found() {
-            assert_eq!(device_with_uid("00000000-0000-0000-0000-000000000000"), None);
-        }
-
-        #[test]
-        fn a_mac_without_the_camera_is_not_a_failure() {
-            assert!(matches!(Sink::open_device("00000000-0000-0000-0000-000000000000"), Ok(None)));
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -514,6 +211,175 @@ mod tests {
         assert_eq!(width_waiting(), Some(1));
     }
 
+    /// A device that plays back a script: answers in order, feeding the next scripted picture
+    /// into the slot with every answer — or ending the loop when the script is over. Because the
+    /// feeding happens inside `send`, the whole loop runs synchronously in the test thread. What
+    /// the device was given is read back through a ledger it shares with the test.
+    struct Scripted {
+        answers: std::collections::VecDeque<Result<bool, String>>,
+        feed: std::collections::VecDeque<Picture>,
+        shared: Arc<Shared>,
+        taken: Arc<Mutex<Vec<(usize, usize)>>>,
+    }
+
+    impl Scripted {
+        fn rig(feed: Vec<Picture>, answers: Vec<Result<bool, String>>) -> (Arc<Shared>, Self, Arc<Mutex<Vec<(usize, usize)>>>) {
+            let shared = Arc::new(Shared { slot: Mutex::default(), wake: Condvar::new(), state:Mutex::new(State::Starting) });
+            let mut feed: std::collections::VecDeque<Picture> = feed.into();
+            locked(&shared.slot).picture = feed.pop_front();
+            let taken = Arc::new(Mutex::new(vec![]));
+            let sink = Scripted { answers: answers.into(), feed, shared: shared.clone(), taken: taken.clone() };
+            (shared, sink, taken)
+        }
+    }
+
+    impl Sink for Scripted {
+        fn send(&mut self, picture: &Picture) -> Result<bool, String> {
+            locked(&self.taken).push((picture.width, picture.height));
+            let answer = self.answers.pop_front().unwrap_or(Ok(true));
+            let mut slot = locked(&self.shared.slot);
+            // The loop ends only when nothing was fed this round and nothing is left to say:
+            // a picture still waiting in the slot must be sent first, and a retried black
+            // picture must still get its second answer before the lights go out.
+            match self.feed.pop_front() {
+                Some(next) => slot.picture = Some(next),
+                None if self.answers.is_empty() => slot.stop = true,
+                None => {}
+            }
+            answer
+        }
+    }
+
+    fn picture(width: usize, height: usize) -> Picture {
+        Picture { width, height, rgb: vec![0; width * height * 3] }
+    }
+
+    /// A device that only remembers what it was given, for the end-to-end tests: the answer
+    /// is always yes, the interest is in what arrives.
+    struct Open {
+        taken: Arc<Mutex<Vec<(usize, usize)>>>,
+    }
+
+    impl Sink for Open {
+        fn send(&mut self, picture: &Picture) -> Result<bool, String> {
+            locked(&self.taken).push((picture.width, picture.height));
+            Ok(true)
+        }
+    }
+
+    /// `cond` within two seconds, or the test fails rather than hanging.
+    fn eventually(cond: impl Fn() -> bool) {
+        let start = std::time::Instant::now();
+        while !cond() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(2), "nothing happened in two seconds");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn started() -> (VirtualCamera, Arc<Mutex<Vec<(usize, usize)>>>) {
+        let taken = Arc::new(Mutex::new(vec![]));
+        let recording = taken.clone();
+        let cam = VirtualCamera::start_with(|| {}, move || Ok(Some(Open { taken: recording })));
+        eventually(|| cam.state() == State::Live);
+        (cam, taken)
+    }
+
+    #[test]
+    fn pushed_pictures_reach_the_device_end_to_end() {
+        let (cam, taken) = started();
+        cam.push(&[9; 12], 2, 2);
+        eventually(|| !locked(&taken).is_empty());
+        assert_eq!(locked(&taken).first().copied(), Some((2, 2)));
+    }
+
+    #[test]
+    fn a_picture_of_the_wrong_shape_never_leaves() {
+        let (cam, taken) = started();
+        cam.push(&[9; 11], 2, 2);
+        cam.push(&[9; 12], 2, 2);
+        eventually(|| !locked(&taken).is_empty());
+        assert_eq!(locked(&taken).len(), 1, "only the well-formed picture went");
+    }
+
+    #[test]
+    fn the_blank_goodbye_reaches_the_device() {
+        let (cam, taken) = started();
+        cam.blank();
+        eventually(|| locked(&taken).contains(&(1, 1)));
+    }
+
+    #[test]
+    fn nothing_goes_before_the_device_is_live() {
+        // The device holds its answer until the test opens the gate, so the push below is
+        // provably made against a camera that is still starting.
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let waiting = gate.clone();
+        let taken = Arc::new(Mutex::new(vec![]));
+        let recording = taken.clone();
+        let cam = VirtualCamera::start_with(|| {}, move || {
+            let (lock, wake) = &*waiting;
+            let mut open = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            while !*open {
+                open = wake.wait(open).unwrap_or_else(PoisonError::into_inner);
+            }
+            Ok(Some(Open { taken: recording }))
+        });
+        assert_eq!(cam.state(), State::Starting);
+        cam.push(&[9; 12], 2, 2);
+        assert!(locked(&cam.shared.slot).picture.is_none(), "the slot stays empty while the device is not live");
+        let (lock, wake) = &*gate;
+        *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        wake.notify_one();
+        eventually(|| cam.state() == State::Live);
+        cam.push(&[9; 12], 2, 2);
+        eventually(|| !locked(&taken).is_empty());
+    }
+
+    #[test]
+    fn a_missing_device_is_reported() {
+        let shared = Shared { slot: Mutex::default(), wake: Condvar::new(), state: Mutex::new(State::Starting) };
+        drive::<Scripted>(&shared, &|| {}, || Ok(None));
+        assert_eq!(locked(&shared.state).clone(), State::Missing);
+    }
+
+    #[test]
+    fn a_broken_device_is_a_failure_not_a_loop() {
+        let shared = Shared { slot: Mutex::default(), wake: Condvar::new(), state: Mutex::new(State::Starting) };
+        drive::<Scripted>(&shared, &|| {}, || Err("the extension is off".to_string()));
+        assert_eq!(locked(&shared.state).clone(), State::Failed("the extension is off".to_string()));
+    }
+
+    #[test]
+    fn pictures_reach_the_device_in_order_and_the_loop_goes_live() {
+        let (shared, sink, taken) = Scripted::rig(vec![picture(4, 4), picture(8, 8), picture(2, 2)], vec![]);
+        let states = Mutex::new(vec![]);
+        drive(&shared, &|| locked(&states).push(locked(&shared.state).clone()), || Ok(Some(sink)));
+        assert_eq!(locked(&taken).clone(), vec![(4, 4), (8, 8), (2, 2)], "every picture exactly once, in order");
+        assert!(locked(&states).contains(&State::Live), "the device went live");
+    }
+
+    #[test]
+    fn a_skipped_black_picture_is_offered_again() {
+        let (shared, sink, taken) = Scripted::rig(vec![picture(1, 1)], vec![Ok(false), Ok(true)]);
+        drive(&shared, &|| {}, || Ok(Some(sink)));
+        assert_eq!(locked(&taken).clone(), vec![(1, 1), (1, 1)], "skipped once, taken on the retry");
+    }
+
+    #[test]
+    fn a_skipped_camera_picture_is_dropped_for_the_next_one() {
+        let (shared, sink, taken) = Scripted::rig(vec![picture(4, 4)], vec![Ok(false)]);
+        drive(&shared, &|| {}, || Ok(Some(sink)));
+        assert_eq!(locked(&taken).clone(), vec![(4, 4)], "only the black picture waits to be sent again");
+    }
+
+    #[test]
+    fn a_device_that_dies_mid_stream_ends_the_loop_as_a_failure() {
+        let (shared, sink, taken) = Scripted::rig(vec![picture(4, 4), picture(8, 8)], vec![Err("the camera extension crashed".to_string())]);
+        drive(&shared, &|| {}, || Ok(Some(sink)));
+        assert_eq!(locked(&taken).clone(), vec![(4, 4)], "nothing after the failure");
+        assert_eq!(locked(&shared.state).clone(), State::Failed("the camera extension crashed".to_string()));
+    }
+
     /// A wide output cuts the top and bottom of a tall picture and swaps red and blue.
     #[test]
     fn fills_and_crops() {
@@ -525,3 +391,6 @@ mod tests {
         assert!(out.chunks(4).all(|p| p[2] > 180 && p[3] == 255), "{out:?}");
     }
 }
+
+#[cfg(target_os = "macos")]
+mod mac;

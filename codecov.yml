@@ -10,3 +10,12 @@ coverage:
         target: 80%
         # Most of src/app is egui drawing code with no tests yet, so this reports without failing.
         informational: true
+
+# Operating-system and hardware wiring only — no decisions live in these files. The camera
+# decisions are tested in src/camera.rs with a scripted camera, the virtual camera's loop in
+# src/vcam.rs with a scripted device, and the menu-bar answers in src/menu_bar.rs directly.
+ignore:
+  - "src/main.rs" # the composition root: viewport building and run_native — its decisions live tested in src/invoke.rs
+  - "src/camera/nokhwa.rs" # nokhwa + OS camera permission wiring behind the Cam seam
+  - "src/vcam/mac.rs" # CoreMediaIO / CoreMedia / CoreVideo FFI wiring behind the Sink seam
+  - "src/menu_bar/mac.rs" # NSStatusItem / AppKit wiring; the request logic lives in the parent

@@ -1,4 +1,5 @@
 mod app;
+mod invoke;
 mod bundle;
 mod camera;
 mod effects;
@@ -15,6 +16,7 @@ mod vcam;
 mod vision;
 
 use eframe::egui;
+use invoke::{invocation, Invocation, window_size};
 use settings::Settings;
 
 /// Picture of the window and the Dock entry.
@@ -29,18 +31,14 @@ fn app_icon() -> egui::IconData {
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--reset") {
+    let Invocation { reset, screenshot } = invocation(&args);
+    if reset {
         Settings::erase_saved();
     }
-    let screenshot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1).cloned());
     if screenshot.is_none() && bundle::relaunch_as_bundle(&args) {
         return Ok(()); // the app bundle ran and has now quit
     }
-    // KALEIDOCRAFT_WINDOW=1000x1500 opens a taller window (handy for screenshots of long lists).
-    let size = std::env::var("KALEIDOCRAFT_WINDOW")
-        .ok()
-        .and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?])))
-        .unwrap_or([1000.0, 660.0]);
+    let size = window_size(std::env::var("KALEIDOCRAFT_WINDOW").ok().as_deref());
     let mut viewport = egui::ViewportBuilder::default().with_title("KaleidoCraft").with_icon(app_icon()).with_inner_size(size).with_min_inner_size([760.0, 520.0]);
     if cfg!(target_os = "macos") {
         // The app bar runs under the title bar, so the two read as one piece.
@@ -58,4 +56,16 @@ fn main() -> eframe::Result {
     viewport = viewport.with_visible(!menu_bar_only);
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, event_loop_builder: menu_bar_only.then(menu_bar::event_loop_hook), ..Default::default() };
     eframe::run_native("KaleidoCraft", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_icon_decodes() {
+        let icon = app_icon();
+        assert!(icon.width > 0 && icon.height > 0);
+        assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
+    }
 }
