@@ -1,7 +1,5 @@
 mod nokhwa;
 
-pub use nokhwa::list_cameras;
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::sync::mpsc::Sender;
@@ -64,6 +62,18 @@ pub fn make_preview(f: &Frame) -> egui::ColorImage {
 /// data out, so the tests exercise it with names alone.
 pub(crate) fn usable<T>(cameras: impl IntoIterator<Item = T>, name: impl Fn(&T) -> String) -> Vec<T> {
     cameras.into_iter().filter(|c| name(c) != crate::vcam::DEVICE_NAME).collect()
+}
+
+/// What the settings pane can offer from a scan. A failed scan is an empty offer rather
+/// than an error: the pane answers an empty offer with the same scan button, so the person
+/// simply tries again — a scan failure is not a broken camera and has nothing to report.
+pub(crate) fn offered(scan: Result<Vec<String>, String>) -> Vec<String> {
+    scan.map(|names| usable(names, |n| n.clone())).unwrap_or_default()
+}
+
+/// The cameras the settings pane can offer, scanned through the wiring in `camera::nokhwa`.
+pub fn list_cameras() -> Vec<String> {
+    offered(nokhwa::query_inputs().map(|all| all.into_iter().map(|i| i.human_name()).collect()))
 }
 
 /// Which camera a position number means: the n-th usable one, or a plain no. Past the end is
@@ -218,6 +228,13 @@ mod tests {
         assert!(matches!(chosen(&cams, 2), Ok(c) if *c == "c"));
         let err = chosen(&cams, 3).expect_err("past the end is a no");
         assert!(err.contains("not plugged in"), "{err}");
+    }
+
+    #[test]
+    fn a_failed_scan_is_an_empty_offer_not_an_error() {
+        assert!(offered(Err("the backend is gone".into())).is_empty(), "a failure offers nothing, so the scan button stays");
+        let scan = Ok(vec!["FaceTime HD".to_string(), crate::vcam::DEVICE_NAME.to_string()]);
+        assert_eq!(offered(scan), vec!["FaceTime HD".to_string()], "a good scan offers everything but the loop-back device");
     }
 
     #[test]
