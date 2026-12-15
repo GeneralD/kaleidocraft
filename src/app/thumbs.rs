@@ -187,17 +187,13 @@ mod tests {
         let Some(gl) = crate::gpu::testgl::context() else { return };
         let mut app = crate::app::test_window(|_, _| {}).into_state();
         app.gpu = crate::gpu::Gpu::new(gl).ok();
-        if let Some(f) = app.filters.get_mut(1) {
-            std::sync::Arc::get_mut(f).map(|f| f.unsupported = Some("test".to_string()));
+        let f = app.filters.get_mut(1).and_then(std::sync::Arc::get_mut);
+        assert!(f.is_some(), "the filter must be mutable here or the test proves nothing");
+        if let Some(f) = f {
+            f.unsupported = Some("test".to_string());
         }
-        let supported = app.filters.get(1).is_some_and(|f| f.unsupported.is_none());
         app.wanted = vec![1];
         app.draw_thumbs(&egui::Context::default());
-        if supported {
-            // Nothing unsupported to check on this machine: the card still must be there.
-            assert!(app.thumbs.contains_key(&1));
-        } else {
-            assert!(matches!(app.thumbs.get(&1), Some((Thumb::Failed(_), _, _))));
-        }
+        assert!(matches!(app.thumbs.get(&1), Some((Thumb::Failed(_), _, _))), "an unsupported filter is marked, not drawn: {:?}", app.thumbs.get(&1).map(|t| matches!(t.0, Thumb::Ready(_))));
     }
 }

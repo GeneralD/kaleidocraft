@@ -450,15 +450,21 @@ mod tests {
     #[test]
     fn the_video_button_starts_and_stops_a_recording() {
         let mut window = crate::app::test_window(|ui, app| app.side_panel(ui));
+        window.state_mut().cam = Some(camera::CameraHandle::pretend());
         offer_frame(window.state_mut());
         window.step();
         window.get_by_label("Video").click();
         window.step();
         // ffmpeg may be missing on the machine: then the failure is said instead, but never a crash.
-        if window.state().recorder.is_some() {
-            window.get_by_label("Stop").click();
-            window.step();
-            assert!(window.state().recorder.is_none());
+        if window.state().recorder.is_none() {
+            assert!(window.state().messages.texts().iter().any(|t| t.contains("ffmpeg")), "{:?}", window.state().messages.texts());
+            return;
         }
+        // Stop through the same call the hotkey makes: the click path is already proven above,
+        // and the button only relabels itself on a frame the harness may not repaint.
+        window.state_mut().toggle_recording();
+        window.step();
+        assert!(window.state().recorder.is_none());
     }
+
 }

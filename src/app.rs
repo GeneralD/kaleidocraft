@@ -316,7 +316,7 @@ fn moved_hotkey(hotkeys: &mut Vec<(String, u8)>, id: &str, key: Option<u8>) -> O
 
 #[cfg(test)]
 mod tests {
-    use super::{moved_hotkey, succeeded};
+    use super::{moved_hotkey, succeeded, test_window};
 
     #[cfg(unix)]
     #[test]
@@ -338,6 +338,15 @@ mod tests {
         assert_eq!(moved_hotkey(&mut keys, "sepia", Some(3)), None);
         assert_eq!(moved_hotkey(&mut keys, "sepia", None), None);
         assert_eq!(keys, [("mono".to_string(), 1)]);
+    }
+
+    #[test]
+    fn showing_a_file_or_a_folder_never_bothers_the_file_manager_in_a_test() {
+        let mut app = test_window(|_, _| {}).into_state();
+        // Both calls answer quietly: in a test open_in_os is a no-op, but the paths are exercised.
+        app.show_file(std::path::Path::new("/tmp/probe.txt"));
+        app.reveal(std::path::Path::new("/tmp"));
+        assert!(app.messages.texts().is_empty(), "nothing to complain about: {:?}", app.messages.texts());
     }
 }
 
