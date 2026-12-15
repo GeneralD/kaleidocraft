@@ -12,7 +12,7 @@ pub fn relaunch_as_bundle(args: &[String]) -> bool {
         return false;
     }
     let Ok(exe) = std::env::current_exe() else { return false };
-    if exe.to_string_lossy().contains(".app/Contents/MacOS") {
+    if already_bundled(&exe.to_string_lossy()) {
         return false; // already running as an app
     }
     let Some(base) = dirs::data_dir() else { return false };
@@ -21,28 +21,12 @@ pub fn relaunch_as_bundle(args: &[String]) -> bool {
     let plist = app.join("Contents/Info.plist");
 
     let fresh = match (std::fs::metadata(&exe), std::fs::metadata(&inner)) {
-        (Ok(a), Ok(b)) => a.len() == b.len() && a.modified().ok() <= b.modified().ok(),
+        (Ok(a), Ok(b)) => fresh_copy(&a, &b),
         _ => false,
     };
     if !fresh || !plist.exists() {
         let _ = std::fs::remove_dir_all(&app);
-        let resources = app.join("Contents/Resources");
-        if std::fs::create_dir_all(app.join("Contents/MacOS")).is_err() || std::fs::create_dir_all(&resources).is_err() {
-            return false;
-        }
-        if std::fs::copy(&exe, &inner).is_err()
-            || std::fs::write(&plist, INFO_PLIST).is_err()
-            || std::fs::write(resources.join("KaleidoCraft.icns"), ICON).is_err()
-        {
-            return false;
-        }
-        let signed = Command::new("/usr/bin/codesign")
-            .args(["--force", "--deep", "--sign", "-"])
-            .arg(&app)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !signed {
+        if !write_bundle(&app, &exe) {
             return false;
         }
     }
@@ -66,3 +50,101 @@ const INFO_PLIST: &str = include_str!("../Info.plist");
 
 #[cfg(target_os = "macos")]
 const ICON: &[u8] = include_bytes!("../assets/icon/KaleidoCraft.icns");
+
+/// Running from inside a real app already: the bundle path gives it away.
+#[cfg(target_os = "macos")]
+fn already_bundled(exe: &str) -> bool {
+    exe.contains(".app/Contents/MacOS")
+}
+
+/// The copy inside the bundle is the same program: same size, and not older than the binary
+/// that is running (a rebuilt binary copies over it again).
+#[cfg(target_os = "macos")]
+fn fresh_copy(exe: &std::fs::Metadata, inner: &std::fs::Metadata) -> bool {
+    exe.len() == inner.len() && exe.modified().ok() <= inner.modified().ok()
+}
+
+/// The bundle itself: the program copied in, its description and icon, ad-hoc signed so the
+/// system treats it as one application. Apart from `relaunch_as_bundle` so a test can watch
+/// it happen in a temporary folder.
+#[cfg(target_os = "macos")]
+fn write_bundle(app: &std::path::Path, exe: &std::path::Path) -> bool {
+    use std::process::Command;
+    let inner = app.join("Contents/MacOS/kaleidocraft");
+    let resources = app.join("Contents/Resources");
+    if std::fs::create_dir_all(app.join("Contents/MacOS")).is_err() || std::fs::create_dir_all(&resources).is_err() {
+        return false;
+    }
+    if std::fs::copy(exe, &inner).is_err()
+        || std::fs::write(app.join("Contents/Info.plist"), INFO_PLIST).is_err()
+        || std::fs::write(resources.join("KaleidoCraft.icns"), ICON).is_err()
+    {
+        return false;
+    }
+    Command::new("/usr/bin/codesign")
+        .args(["--force", "--deep", "--sign", "-"])
+        .arg(app)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bundle_path_is_recognized() {
+        assert!(already_bundled("/Applications/KaleidoCraft.app/Contents/MacOS/kaleidocraft"));
+        assert!(!already_bundled("/usr/local/bin/kaleidocraft"));
+        assert!(!already_bundled("/Users/x/kaleidocraft.app"));
+    }
+
+    #[test]
+    fn the_bundle_is_written_and_signed() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kaleidocraft-write-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir)?;
+        let exe = dir.join("prog");
+        std::fs::write(&exe, [1u8; 16])?;
+        let app = dir.join("Test.app");
+        assert!(write_bundle(&app, &exe), "the bundle writes cleanly");
+        assert_eq!(std::fs::read(app.join("Contents/MacOS/kaleidocraft"))?, [1u8; 16], "the program is copied in");
+        assert!(app.join("Contents/Info.plist").exists() && app.join("Contents/Resources/KaleidoCraft.icns").exists());
+        // A bundle over a read-only home cannot be written, and says so.
+        let ro = dir.join("ro");
+        std::fs::create_dir_all(&ro)?;
+        let mut perms = std::fs::metadata(&ro)?.permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            perms.set_mode(0o555);
+        }
+        std::fs::set_permissions(&ro, perms)?;
+        assert!(!write_bundle(&ro.join("Test.app"), &exe), "an unwritable home is a clean no");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&ro)?.permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&ro, perms)?;
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        Ok(())
+    }
+
+    #[test]
+    fn a_copy_is_fresh_only_when_same_size_and_not_older() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kaleidocraft-bundle-test-{}-{}", std::process::id(), line!()));
+        std::fs::create_dir_all(&dir)?;
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::write(&a, [0u8; 8])?;
+        std::fs::write(&b, [0u8; 8])?;
+        let (ma, mb) = (std::fs::metadata(&a)?, std::fs::metadata(&b)?);
+        assert!(fresh_copy(&ma, &mb), "same bytes written together");
+        std::fs::write(&b, [0u8; 4])?;
+        assert!(!fresh_copy(&ma, &std::fs::metadata(&b)?), "a different size is another program");
+        std::fs::remove_dir_all(&dir).ok();
+        Ok(())
+    }
+}

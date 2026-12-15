@@ -163,10 +163,11 @@ impl App {
     }
 
     /// Compile and run every filter once and report the ones that fail or change nothing.
-    fn check_filters(&mut self) {
+    /// Answers how many were troublesome, so a test can prove the answer is none.
+    fn check_filters(&mut self) -> usize {
         let Some(gpu) = self.gpu.as_mut() else {
             eprintln!("filter check: no graphics card");
-            return;
+            return 0;
         };
         let (w, h, rgb) = sample_picture();
         let mut problems = 0;
@@ -188,6 +189,7 @@ impl App {
             }
         }
         eprintln!("filter check: {} filters, {problems} with problems", self.filters.len() - 1);
+        problems
     }
 
     pub(super) fn drive_shot(&mut self, ctx: &egui::Context) {
@@ -196,7 +198,7 @@ impl App {
             self.connect_virtual_camera(ctx);
         }
         if self.frames == 5 && self.shot.as_ref().is_some_and(|s| s.debug_filters) {
-            self.check_filters();
+            let _ = self.check_filters();
         }
         if self.frames == 2
             && let Some(words) = self.shot.as_mut().and_then(|shot| shot.search.take())
@@ -267,6 +269,73 @@ mod tests {
         app.drive_shot(&ctx);
         assert!(asked.recv_timeout(std::time::Duration::from_secs(5))?.contains("q=calm%20lake"));
         assert!(app.shot.as_ref().is_some_and(|shot| shot.search.is_none()), "asked once");
+        Ok(())
+    }
+
+    #[test]
+    fn the_source_picture_feeds_the_preview_until_the_window_is_saved() -> Result<(), Box<dyn std::error::Error>> {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.prepare_shot_vars("/tmp/kaleidocraft-shot-test.png".into(), &vars(&[]));
+        let ctx = egui::Context::default();
+        app.frames = 1;
+        app.drive_shot(&ctx);
+        let fed = app.cam_shared.raw.lock().ok().and_then(|slot| slot.as_ref().map(|f| (f.width, f.height)));
+        let want = app.shot.as_ref().map(|s| (s.source.0, s.source.1));
+        assert_eq!(fed, want, "the stand-in picture takes the camera path");
+
+        // Detection answers at once with the effects off, so the countdown starts at FRAMES.
+        app.frames = FRAMES - 1;
+        app.drive_shot(&ctx);
+        assert!(app.shot.as_ref().is_some_and(|s| s.ready_at.is_none()), "not yet");
+        app.frames = FRAMES;
+        app.drive_shot(&ctx);
+        assert_eq!(app.shot.as_ref().and_then(|s| s.ready_at), Some(FRAMES), "the wait begins");
+
+        // Ten frames later the window is saved: the lines run, the screenshot itself never
+        // arrives in a harness — there is no one to take it.
+        app.frames = FRAMES + 9;
+        app.drive_shot(&ctx);
+        app.frames = FRAMES + 10;
+        app.drive_shot(&ctx);
+        Ok(())
+    }
+
+    #[test]
+    fn the_idle_window_shows_no_picture() -> Result<(), Box<dyn std::error::Error>> {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.prepare_shot_vars("/tmp/kaleidocraft-shot-test.png".into(), &vars(&[("KALEIDOCRAFT_IDLE", "1")]));
+        let ctx = egui::Context::default();
+        app.frames = 1;
+        app.drive_shot(&ctx);
+        assert!(app.cam_shared.raw.lock().ok().is_some_and(|slot| slot.is_none()), "before a camera there is nothing to feed");
+        Ok(())
+    }
+
+    #[test]
+    fn the_camera_picture_is_saved_too_when_asked() -> Result<(), Box<dyn std::error::Error>> {
+        let file = std::env::temp_dir().join(format!("kaleidocraft-frame-{}.png", std::process::id()));
+        std::fs::remove_file(&file).ok();
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.prepare_shot_vars("/tmp/kaleidocraft-shot-test.png".into(), &vars(&[("KALEIDOCRAFT_SAVE_FRAME", &file.to_string_lossy())]));
+        app.full = Some(camera::Frame { width: 2, height: 2, rgb: vec![7; 12] });
+        let ctx = egui::Context::default();
+        app.frames = FRAMES;
+        app.drive_shot(&ctx);
+        app.frames = FRAMES + 10;
+        app.drive_shot(&ctx);
+        assert!(file.exists(), "the finished camera picture lands on disk");
+        std::fs::remove_file(&file).ok();
+        Ok(())
+    }
+
+    /// Every filter the app ships compiles on a real graphics card and changes the picture:
+    /// the same check `--screenshot` runs with KALEIDOCRAFT_DEBUG_FILTERS, as a test.
+    #[test]
+    fn every_filter_works_on_the_graphics_card() -> Result<(), Box<dyn std::error::Error>> {
+        let Some(gpu) = crate::gpu::testgl::gpu() else { return Ok(()); }; // no GL here: the check runs in CI and on the mac
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.gpu = Some(gpu);
+        assert_eq!(app.check_filters(), 0, "no filter fails or is a no-op");
         Ok(())
     }
 
