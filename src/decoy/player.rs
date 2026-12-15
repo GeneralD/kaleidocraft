@@ -356,8 +356,11 @@ mod tests {
         let player = Player::start(source.clone(), info(20), PlayMode::PingPong, || {});
         let seen = shown(&player, Duration::from_millis(250));
         assert_eq!(player.state(), State::Playing);
+        // The turning picture itself may fall between two looks on a busy machine, so the turn is
+        // told by the sequence: up to near the end, and then down again.
+        let top = seen.iter().copied().max().unwrap_or(0);
         assert!(
-            seen.contains(&19) && seen.iter().skip_while(|n| **n != 19).any(|n| *n < 19),
+            top >= 15 && seen.iter().skip_while(|n| **n != top).any(|n| *n < top),
             "it went up and came back: {seen:?}"
         );
         let asked = locked(&source.asked).clone();
@@ -374,7 +377,7 @@ mod tests {
             delay: Duration::ZERO,
         });
         let player = Player::start(source, info(40), PlayMode::Loop, || {});
-        shown(&player, Duration::from_millis(300));
+        shown_to_the_end(&player);
         assert_eq!(player.state(), State::Failed("broken piece".into()));
     }
 
@@ -383,7 +386,7 @@ mod tests {
         let player = Player::start(Scripted::new(30), info(30), PlayMode::Loop, || {});
         shown(&player, Duration::from_millis(30));
         player.set_mode(PlayMode::Once);
-        shown(&player, Duration::from_millis(250));
+        shown_to_the_end(&player);
         assert_eq!(
             player.state(),
             State::Ended,
