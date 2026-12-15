@@ -124,6 +124,7 @@ impl App {
                     picture: Some(thumb.as_ref().map_err(|word| *word)),
                     picture_size,
                     delete: own.map(|file| self.delete_asked == Some(Doomed::Picture(file.clone()))),
+                    star: false,
                 };
                 let picked = card(ui, egui::Id::unique(("background", section, choice)), c);
                 // Doing anything else takes the delete question back.

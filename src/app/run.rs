@@ -71,6 +71,7 @@ impl App {
                 }
                 bring_forward(ctx);
             }
+            Some(menu_bar::Request::Decoy) => self.toggle_decoy(ctx),
             Some(menu_bar::Request::Quit) => {
                 menu_bar::begin_quit();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -106,6 +107,9 @@ impl App {
         }
         if pressed_with_command(ctx, R) && (ready || self.recorder.is_some()) {
             self.toggle_recording();
+        }
+        if pressed_with_command(ctx, D) {
+            self.toggle_decoy(ctx);
         }
         for (digit, key) in (1u8..).zip([Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9]) {
             if !ctx.input(|i| i.modifiers.command && i.key_pressed(key)) {
@@ -144,6 +148,7 @@ impl App {
                 Tab::Face => self.face_tab(ui),
                 Tab::Background => self.background_tab(ui),
                 Tab::Filters => self.filters_tab(ui),
+                Tab::Decoy => self.decoy_tab(ui),
             }
         });
     }
@@ -157,6 +162,7 @@ impl App {
         self.online_answers(ctx);
         self.open_virtual_camera(ctx);
         self.menu_bar_window(ctx);
+        self.tell_menu_bar();
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 
@@ -370,6 +376,22 @@ mod tests {
     }
 
     #[test]
+    fn d_with_no_clip_leads_to_the_decoy_tab_and_the_menu_bar_item_does_the_same() {
+        let ctx = egui::Context::default();
+        let mut app = App::with(&ctx, crate::settings::Settings::default(), None);
+        app.decoy.store = crate::decoy::store::Store::open(std::env::temp_dir().join(format!("kaleido-run-d-{}", std::process::id())));
+        app.page = Page::Main;
+        with_input(pressing(egui::Key::D), |ctx| app.hotkeys(ctx));
+        assert_eq!(app.tab, Tab::Decoy);
+        assert!(app.messages.texts().iter().any(|t| t.contains("Record a Decoy clip first")));
+        app.tab = Tab::Filters;
+        let _turn = menu_bar::test_turn();
+        menu_bar::request(menu_bar::DECOY);
+        app.logic_tick(&ctx);
+        assert_eq!(app.tab, Tab::Decoy, "the item asks for the same as the key");
+    }
+
+    #[test]
     fn the_side_grows_with_the_window_within_reason() {
         assert_eq!(side_width(100.0), 300.0);
         assert_eq!(side_width(10000.0), 520.0);
@@ -384,7 +406,7 @@ mod tests {
         window.step();
         window.step();
         // The three tabs of the central panel are all drawn one after another.
-        for tab in [Tab::Filters, Tab::Background, Tab::Face] {
+        for tab in [Tab::Filters, Tab::Background, Tab::Face, Tab::Decoy] {
             window.state_mut().tab = tab;
             window.step();
         }

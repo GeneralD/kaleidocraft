@@ -127,6 +127,8 @@ impl App {
             ui.add_space(16.0);
             self.window_settings(ui);
             ui.add_space(16.0);
+            self.decoy_settings(ui);
+            ui.add_space(16.0);
             self.file_settings(ui);
             ui.add_space(16.0);
             ui.label(RichText::new("KaleidoCraft is an independent open-source project.").size(12.0).color(pal().muted));

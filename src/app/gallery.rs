@@ -140,7 +140,7 @@ impl App {
 
     pub(super) fn tabs_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            for (icon, label, tab) in [(icons::SLIDERS_HORIZONTAL, "Filters", Tab::Filters), (icons::MOUNTAINS, "Background", Tab::Background), (icons::SMILEY, "Face", Tab::Face)] {
+            for (icon, label, tab) in [(icons::SLIDERS_HORIZONTAL, "Filters", Tab::Filters), (icons::MOUNTAINS, "Background", Tab::Background), (icons::SMILEY, "Face", Tab::Face), (icons::GHOST, "Decoy", Tab::Decoy)] {
                 if chip(ui, Some(icon), label, self.tab == tab, 14.0) {
                     self.tab = tab;
                 }

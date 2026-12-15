@@ -16,6 +16,18 @@ pub(super) enum Doomed {
     Look(usize),
     /// A picture the person added, by its file name.
     Picture(String),
+    /// A Decoy clip, by its id.
+    Clip(String),
+}
+
+/// A click on a delete cross for `doomed`: the first one only asks, the second one confirms.
+/// `true` when it was the second.
+pub(super) fn confirmed(asked: &mut Option<Doomed>, doomed: Doomed) -> bool {
+    let second = asked.take().as_ref() == Some(&doomed);
+    if !second {
+        *asked = Some(doomed);
+    }
+    second
 }
 
 /// Take a deleted picture out of everything that names it. Where it was in use the room is
@@ -36,9 +48,7 @@ fn picture_clicked(
     name: &str,
     remove: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<bool, String> {
-    let doomed = Doomed::Picture(name.to_string());
-    if asked.take().as_ref() != Some(&doomed) {
-        *asked = Some(doomed);
+    if !confirmed(asked, Doomed::Picture(name.to_string())) {
         return Ok(false);
     }
     remove(name)?;

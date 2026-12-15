@@ -20,6 +20,8 @@ const PREVIEW_CORNER: f32 = 16.0;
 const FLASH: Duration = Duration::from_millis(250);
 /// The red of "recording": white text on it is easy to read.
 const RECORDING: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
+/// The amber of "a clip is being sent": white text on it is easy to read.
+const DECOY: Color32 = Color32::from_rgb(0xB4, 0x53, 0x09);
 
 /// A dark pill with white text in a corner of the preview.
 fn badge(painter: &egui::Painter, corner: egui::Rect, fill: Color32, text: &str) {
@@ -87,10 +89,22 @@ impl App {
         if self.full.is_none() && self.cam_tex.is_some() {
             badge(painter, egui::Rect::from_min_size(rect.min + Vec2::splat(10.0), Vec2::new(68.0, 22.0)), Color32::from_black_alpha(170), "SAMPLE");
         }
+        // The others see a clip while the preview stays live: say so, so nobody forgets it.
+        if self.decoy_playing() {
+            let row = if self.full.is_none() && self.cam_tex.is_some() { 34.0 } else { 0.0 };
+            badge(painter, egui::Rect::from_min_size(rect.min + Vec2::new(10.0, 10.0 + row), Vec2::new(150.0, 22.0)), DECOY, "SENDING A DECOY");
+        }
+        let mut right_rows = 0.0;
         if let Some(recorder) = &self.recorder {
             let seconds = recorder.started.elapsed().as_secs();
             let corner = egui::Rect::from_min_size(rect.right_top() + Vec2::new(-90.0, 10.0), Vec2::new(80.0, 22.0));
             badge(painter, corner, RECORDING, &format!("● {:02}:{:02}", seconds / 60, seconds % 60));
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+            right_rows += 34.0;
+        }
+        if let Some(seconds) = self.decoy.recording_seconds() {
+            let corner = egui::Rect::from_min_size(rect.right_top() + Vec2::new(-130.0, 10.0 + right_rows), Vec2::new(120.0, 22.0));
+            badge(painter, corner, RECORDING, &format!("● DECOY {:02}:{:02}", seconds / 60, seconds % 60));
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
         if let Some(since) = self.flash_at.map(|at| at.elapsed())
@@ -133,6 +147,32 @@ impl App {
                 self.say_error(format!("Can't open the camera settings: {e}"));
             }
         }
+    }
+
+    /// Start a Decoy in one click, or the way to stop the one that plays.
+    fn decoy_row(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if self.decoy_playing() {
+            let ink = Color32::WHITE;
+            let label = "Stop Decoy";
+            let mark = icons::filled(icons::STOP).size(16.0).color(ink);
+            let pill = egui::Button::new((mark, theme::semibold(RichText::new(label).size(14.0).color(ink)))).min_size(Vec2::new(ui.available_width(), 38.0));
+            if named(filled(ui, DECOY, DECOY, 19.0, pill), label).on_hover_text("Back to the live picture (Cmd/Ctrl + D)").clicked() {
+                self.stop_decoy();
+            }
+            ui.add(egui::Label::new(RichText::new("The others see a recorded clip. This preview is live.").size(12.0).color(pal().muted)).wrap());
+            return;
+        }
+        let Some(clip) = self.decoy.default_clip().cloned() else { return };
+        let label = "Play Decoy";
+        let mark = icons::regular(icons::GHOST).size(18.0).color(pal().text);
+        let pill = egui::Button::new((mark, theme::semibold(RichText::new(label).size(14.0).color(pal().text)))).min_size(Vec2::new(ui.available_width(), 38.0));
+        let tip = format!("Send {} to the virtual camera (Cmd/Ctrl + D)", super::decoy_tab::card_name(&clip, chrono::Local::now()));
+        if named(filled(ui, pal().card, pal().line, 19.0, pill), label).on_hover_text(tip).clicked() {
+            self.play_decoy(&ctx, &clip.id);
+        }
+        let how = format!("{} · {}", super::decoy_tab::card_name(&clip, chrono::Local::now()), self.settings.decoy_mode.label());
+        ui.add(egui::Label::new(RichText::new(how).size(12.0).color(pal().muted)).truncate());
     }
 
     /// One layer of the picture: what is chosen, a way to change it and to take it off.
@@ -285,6 +325,8 @@ impl App {
             ui.add_space(8.0);
             self.camera_row(ui);
             ui.add_space(8.0);
+            self.decoy_row(ui);
+            ui.add_space(8.0);
             self.chosen_rows(ui);
         });
     }
@@ -295,6 +337,44 @@ mod tests {
     use super::*;
     use crate::camera;
     use egui_kittest::kittest::{NodeT, Queryable};
+
+    /// A window of the side panel with one clip in a folder of its own.
+    fn side_with_a_clip(name: &str) -> egui_kittest::Harness<'static, crate::app::App> {
+        let mut window = crate::app::test_window(|ui, app| app.side_panel(ui));
+        let dir = std::env::temp_dir().join(format!("kaleido-side-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let app = window.state_mut();
+        app.decoy.store = crate::decoy::store::Store::open(dir);
+        let id = app.decoy.store.new_id(1);
+        assert!(std::fs::create_dir_all(app.decoy.store.video(&id).parent().unwrap_or(std::path::Path::new("."))).is_ok());
+        assert!(std::fs::write(app.decoy.store.video(&id), b"video").is_ok());
+        let clip = crate::decoy::store::Clip { id, recorded_at: 1, frames: 90, width: 2, height: 2, bytes: 5, starred: false };
+        assert!(app.decoy.store.add(clip, None, 10, None).is_ok());
+        window
+    }
+
+    #[test]
+    fn a_clip_is_started_from_the_side_and_stopped_from_the_same_place() {
+        let mut window = side_with_a_clip("start-stop");
+        window.step();
+        window.get_by_label("Play Decoy").click();
+        window.step();
+        assert!(window.state().decoy_playing());
+        window.step();
+        window.get_by_label("Stop Decoy").click();
+        window.step();
+        assert!(!window.state().decoy_playing());
+        window.step();
+        window.get_by_label("Play Decoy");
+    }
+
+    #[test]
+    fn without_a_clip_the_side_has_no_decoy_button() {
+        let mut window = crate::app::test_window(|ui, app| app.side_panel(ui));
+        window.state_mut().decoy.store = crate::decoy::store::Store::open(std::env::temp_dir().join(format!("kaleido-side-none-{}", std::process::id())));
+        window.step();
+        assert!(window.query_all_by_label("Play Decoy").next().is_none());
+    }
 
     #[test]
     fn the_cross_beside_the_background_takes_it_off() {

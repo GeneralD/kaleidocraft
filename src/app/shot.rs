@@ -2,7 +2,7 @@
 //! path a camera picture takes, the window is saved, and the app quits.
 //!
 //! What it shows can be chosen with environment variables: `KALEIDOCRAFT_TAB`
-//! (face/background), `KALEIDOCRAFT_CATEGORY` (or `recent`; a kind of scene on the Background
+//! (face/background/decoy), `KALEIDOCRAFT_DECOY_DEMO=idle|playing` (clips to show on the Decoy tab), `KALEIDOCRAFT_CATEGORY` (or `recent`; a kind of scene on the Background
 //! tab, or `online`; `adjust` or `mine` on the Face tab), `KALEIDOCRAFT_SEARCH=<words>` (search
 //! online for them), `KALEIDOCRAFT_FILTER=id[,id]`,
 //! `KALEIDOCRAFT_EFFECTS=<look>,subtle|smooth,blur|<scene id>` (a look is its name in lower
@@ -145,8 +145,13 @@ impl App {
         self.tab = match var("KALEIDOCRAFT_TAB").as_str() {
             "face" => Tab::Face,
             "background" => Tab::Background,
+            "decoy" => Tab::Decoy,
             _ => Tab::Filters,
         };
+        match var("KALEIDOCRAFT_DECOY_DEMO").as_str() {
+            "" => {}
+            demo => self.decoy_demo(demo == "playing"),
+        }
         let category = var("KALEIDOCRAFT_CATEGORY");
         self.scene_kind = kinds().map(|k| k.0).chain([ONLINE_KIND]).find(|k| *k == category);
         self.face_section = match category.as_str() {

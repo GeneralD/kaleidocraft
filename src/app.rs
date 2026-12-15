@@ -7,6 +7,9 @@ mod capture;
 mod cards;
 mod controls;
 mod culling;
+mod decoy;
+mod decoy_demo;
+mod decoy_tab;
 mod delete;
 mod face_tab;
 mod gallery;
@@ -35,6 +38,7 @@ enum Tab {
     Filters,
     Background,
     Face,
+    Decoy,
 }
 
 #[derive(PartialEq, Debug)]
@@ -118,6 +122,8 @@ pub struct App {
     /// A small copy of a new picture BEFORE the filter, which the filter cards are drawn from.
     card_source: thumbs::CardSource,
     recorder: Option<recorder::Recorder>,
+    /// Clips of the person to send in place of the camera, and the one being recorded or played.
+    decoy: decoy::Decoy,
     /// Feeds the picture to the virtual camera other apps can pick.
     vcam: Option<vcam::VirtualCamera>,
     /// The newest picture has not been put on the screen yet.
@@ -189,6 +195,7 @@ impl App {
             full: None,
             card_source: Default::default(),
             recorder: None,
+            decoy: decoy::Decoy::open(),
             vcam: None,
             preview_dirty: false,
             started: Instant::now(),
