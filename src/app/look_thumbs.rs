@@ -149,9 +149,9 @@ mod tests {
 
     #[test]
     fn the_portrait_cards_are_drawn_once_the_face_is_found() {
-        let Some(gl) = crate::gpu::testgl::context() else { return };
+        let Some(gpu) = crate::gpu::testgl::gpu() else { return };
         let mut app = crate::app::test_window(|_, _| {}).into_state();
-        app.gpu = crate::gpu::Gpu::new(gl).ok();
+        app.gpu = Some(gpu);
         let face = Effects { smooth: 0.5, ..Default::default() };
         let bare = Effects::default();
         let ctx = egui::Context::default();

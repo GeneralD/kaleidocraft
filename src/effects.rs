@@ -219,6 +219,13 @@ impl Studio {
         (around[0] < around[2]).then_some(around)
     }
 
+    /// Whether a face or person search is alive. The tests watch this: `apply` with the effects
+    /// off must drop both, and asking for a touch-up must start at least the face one.
+    #[cfg(test)]
+    fn searching(&self) -> bool {
+        self.faces.is_some() || self.person.is_some()
+    }
+
     /// Something else drew on the graphics card: draw the make-up maps again next time.
     pub fn forget_maps(&mut self) {
         self.mapped = None;
@@ -358,7 +365,7 @@ mod tests {
     }
 
     fn test_gpu() -> Option<Gpu> {
-        Gpu::new(crate::gpu::testgl::context()?).ok()
+        crate::gpu::testgl::gpu()
     }
 
     fn gray_frame(w: usize, h: usize) -> Vec<u8> {
@@ -370,10 +377,15 @@ mod tests {
         let Some(mut gpu) = test_gpu() else { return };
         let mut studio = Studio::default();
         let mut rgb = gray_frame(8, 8);
+        // First run something that watches, or there is no watcher to stop and the test proves nothing.
+        let on = Effects { smooth: 0.6, ..Default::default() };
+        studio.apply(&mut gpu, &mut rgb, 8, 8, &on).expect("the touch-up pipeline runs");
+        assert!(studio.searching(), "the watcher is up while an effect needs it");
         let before = rgb.clone();
         studio.apply(&mut gpu, &mut rgb, 8, 8, &Effects::default()).expect("off effects always work");
-        assert_eq!(rgb, before, "nothing is drawn");
-        assert!(studio.status().is_none() && studio.face_box().is_none());
+        assert!(!studio.searching(), "the watcher is dropped once nothing needs it");
+        assert!(studio.status().is_none(), "and its answers go with it");
+        assert_eq!(rgb, before, "nothing more is drawn");
     }
 
     #[test]

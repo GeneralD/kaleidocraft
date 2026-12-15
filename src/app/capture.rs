@@ -362,6 +362,7 @@ mod tests {
         let photos: Vec<_> = std::fs::read_dir(&dir).map(|d| d.filter_map(|e| e.ok()).collect()).unwrap_or_default();
         assert_eq!(photos.len(), 1, "one photo in the folder");
         assert!(app.flash_at.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -394,6 +395,7 @@ mod tests {
         let (w, h) = (img.width(), img.height());
         let mean = |xs: std::ops::Range<u32>| xs.map(|x| (0..h).map(|y| img.get_pixel(x, y).0[0] as u32).sum::<u32>()).sum::<u32>();
         assert!(mean(0..w / 4) > mean(w * 3 / 4..w), "mirrored: the white half moved to the left");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -425,9 +427,9 @@ mod tests {
 
     #[test]
     fn a_frame_is_filtered_on_the_graphics_card() {
-        let Some(gl) = crate::gpu::testgl::context() else { return };
+        let Some(gpu) = crate::gpu::testgl::gpu() else { return };
         let mut app = test_app();
-        app.gpu = crate::gpu::Gpu::new(gl).ok();
+        app.gpu = Some(gpu);
         app.filter_idx = 1;
         let mut rgb = vec![0u8; 8 * 8 * 3];
         for y in 0..8 {
@@ -514,8 +516,10 @@ mod tests {
         let ctx = egui::Context::default();
         app.open_virtual_camera(&ctx);
         assert!(app.vcam.is_some(), "the first picture opens the connection");
-        let before = app.vcam.as_ref().map(|v| v.state());
+        let before = app.vcam.as_ref().map(|v| v as *const vcam::VirtualCamera);
         app.open_virtual_camera(&ctx);
-        assert_eq!(app.vcam.as_ref().map(|v| v.state()), before, "not opened twice");
+        // The connection's state moves on its own thread, so compare identity, not state:
+        // a second open must leave the same connection in place rather than make a new one.
+        assert_eq!(app.vcam.as_ref().map(|v| v as *const vcam::VirtualCamera), before, "not opened twice");
     }
 }

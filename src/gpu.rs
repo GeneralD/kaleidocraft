@@ -476,6 +476,17 @@ pub(crate) mod testgl {
             Some(Arc::new(gl))
         }
     }
+
+    /// A gpu for the tests: `None` only when the machine cannot make a GL context at all.
+    /// A context that then fails to initialise is a regression — it panics rather than skipping,
+    /// or a broken pipeline would read as a green suite that never drew anything.
+    pub(crate) fn gpu() -> Option<super::Gpu> {
+        let gl = context()?;
+        match super::Gpu::new(gl) {
+            Ok(g) => Some(g),
+            Err(e) => panic!("a created GL context initialises the gpu: {e}"),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -527,7 +538,7 @@ void main(){gl_FragColor=vec4(u_red,0.0,0.0,1.0);}
 ";
 
     fn gpu() -> Option<Gpu> {
-        Gpu::new(testgl::context()?).ok()
+        testgl::gpu()
     }
 
     #[test]

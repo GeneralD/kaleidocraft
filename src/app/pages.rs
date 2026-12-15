@@ -42,6 +42,8 @@ pub(crate) fn isolated_photo_dir() -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!("kaleidocraft-test-{}-photos-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    // A reused process id and counter would otherwise inherit the last run's leftovers.
+    let _ = std::fs::remove_dir_all(&dir);
     TEST_PHOTO_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
     dir
 }

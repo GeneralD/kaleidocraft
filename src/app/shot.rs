@@ -35,6 +35,11 @@ pub(super) struct Shot {
     idle: bool,
     /// Words to search online for, once the window is up.
     search: Option<String>,
+    /// Drive-time switches, captured with the rest of the environment: reading them again
+    /// later would let the ambient one steer a test that injected none.
+    vcam: bool,
+    debug_filters: bool,
+    save_frame: Option<String>,
 }
 
 impl Shot {
@@ -72,8 +77,8 @@ pub(super) fn sample_picture() -> (usize, usize, Vec<u8>) {
 }
 
 /// The stand-in camera picture: the file asked for, or the sample portrait.
-fn source_picture() -> (usize, usize, Vec<u8>) {
-    if let Ok(path) = std::env::var("KALEIDOCRAFT_SOURCE") {
+fn source_picture(env: &dyn Fn(&str) -> Option<String>) -> (usize, usize, Vec<u8>) {
+    if let Some(path) = env("KALEIDOCRAFT_SOURCE") {
         match image::open(&path) {
             Ok(i) => {
                 let i = i.thumbnail(1280, 1280).to_rgb8();
@@ -110,7 +115,16 @@ impl App {
         let var = |name: &str| env(name).unwrap_or_default();
         let idle = env("KALEIDOCRAFT_IDLE").is_some();
         let search = env("KALEIDOCRAFT_SEARCH");
-        self.shot = Some(Shot { path, source: source_picture(), ready_at: None, idle, search });
+        self.shot = Some(Shot {
+            path,
+            source: source_picture(env),
+            ready_at: None,
+            idle,
+            search,
+            vcam: env("KALEIDOCRAFT_VCAM").is_some(),
+            debug_filters: env("KALEIDOCRAFT_DEBUG_FILTERS").is_some(),
+            save_frame: env("KALEIDOCRAFT_SAVE_FRAME"),
+        });
         self.cam_error = env("KALEIDOCRAFT_CAMERA_ERROR").filter(|_| idle);
         if !idle {
             self.cam_status = "Camera started!".into();
@@ -178,10 +192,10 @@ impl App {
 
     pub(super) fn drive_shot(&mut self, ctx: &egui::Context) {
         ctx.request_repaint();
-        if self.frames == 2 && std::env::var_os("KALEIDOCRAFT_VCAM").is_some() {
+        if self.frames == 2 && self.shot.as_ref().is_some_and(|s| s.vcam) {
             self.connect_virtual_camera(ctx);
         }
-        if self.frames == 5 && std::env::var_os("KALEIDOCRAFT_DEBUG_FILTERS").is_some() {
+        if self.frames == 5 && self.shot.as_ref().is_some_and(|s| s.debug_filters) {
             self.check_filters();
         }
         if self.frames == 2
@@ -207,7 +221,7 @@ impl App {
             return;
         }
         let path = shot.path.clone();
-        if let (Some(file), Some(f)) = (std::env::var_os("KALEIDOCRAFT_SAVE_FRAME"), &self.full) {
+        if let (Some(file), Some(f)) = (self.shot.as_ref().and_then(|s| s.save_frame.as_ref()), &self.full) {
             let saved = image::save_buffer(&file, &f.rgb, f.width as u32, f.height as u32, image::ColorType::Rgb8);
             if let Err(e) = saved {
                 eprintln!("frame: {e}");

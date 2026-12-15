@@ -169,9 +169,9 @@ mod tests {
 
     #[test]
     fn due_cards_are_drawn_on_the_graphics_card() {
-        let Some(gl) = crate::gpu::testgl::context() else { return };
+        let Some(gpu) = crate::gpu::testgl::gpu() else { return };
         let mut app = crate::app::test_window(|_, _| {}).into_state();
-        app.gpu = crate::gpu::Gpu::new(gl).ok();
+        app.gpu = Some(gpu);
         app.wanted = vec![1, 2];
         let ctx = egui::Context::default();
         app.draw_thumbs(&ctx);
@@ -184,9 +184,9 @@ mod tests {
 
     #[test]
     fn a_card_for_a_filter_that_cannot_run_is_marked_not_drawn() {
-        let Some(gl) = crate::gpu::testgl::context() else { return };
+        let Some(gpu) = crate::gpu::testgl::gpu() else { return };
         let mut app = crate::app::test_window(|_, _| {}).into_state();
-        app.gpu = crate::gpu::Gpu::new(gl).ok();
+        app.gpu = Some(gpu);
         let f = app.filters.get_mut(1).and_then(std::sync::Arc::get_mut);
         assert!(f.is_some(), "the filter must be mutable here or the test proves nothing");
         if let Some(f) = f {
