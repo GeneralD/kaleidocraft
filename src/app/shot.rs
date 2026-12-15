@@ -273,6 +273,66 @@ mod tests {
     }
 
     #[test]
+    fn the_filter_check_reports_each_kind_of_trouble() {
+        let Some(gpu) = crate::gpu::testgl::gpu() else { return };
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.gpu = Some(gpu);
+        let filter = |id: &str, shader: Option<String>, unsupported: Option<String>| std::sync::Arc::new(crate::filters::Filter {
+            id: id.into(),
+            name: id.into(),
+            description: "".into(),
+            category: "",
+            shader,
+            unsupported,
+        });
+        // One that cannot run here, one whose shader is broken, one that changes nothing.
+        app.filters.insert(1, filter("unsupported", None, Some("needs a newer card".into())));
+        app.filters.insert(2, filter("broken", Some("not glsl".into()), None));
+        // The no-op is built through the real reading path, so its shader is completed the way
+        // a file's would be — a hand-written snippet without the prelude never compiles and the
+        // "changes nothing" branch is never what is counted.
+        let noop = std::sync::Arc::new(crate::filters::from_glsl("noop", "", "vec3 effect(vec2 uv) { return cam(uv); }".into()));
+        assert!(noop.can_run(), "the no-op shader is whole enough to run");
+        // And it really is a no-op on the card — so the count below is the "changes nothing"
+        // branch, never another failure in disguise.
+        let (w, h, rgb) = sample_picture();
+        let mut picture = rgb.clone();
+        noop.apply(app.gpu.as_mut().expect("a card"), &mut picture, w, h, 1.3).expect("the no-op compiles and paints");
+        assert_eq!(picture, rgb, "the no-op changes not one byte");
+        app.filters.insert(3, noop);
+        let problems = app.check_filters();
+        assert_eq!(problems, 3, "every kind of trouble is counted");
+    }
+
+    #[test]
+    fn the_filter_check_without_a_graphics_card_is_no_answer() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.gpu = None;
+        assert_eq!(app.check_filters(), 0, "without a card there is nothing to check with");
+    }
+
+    #[test]
+    fn the_source_picture_is_the_file_asked_for_or_the_sample() -> Result<(), Box<dyn std::error::Error>> {
+        // A real file answers with its own pixels.
+        let dir = std::env::temp_dir().join(format!("kaleidocraft-source-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("in.png");
+        let big: Vec<u8> = [200u8, 100, 50].iter().copied().cycle().take(2000 * 1000 * 3).collect();
+        image::save_buffer(&file, &big, 2000, 1000, image::ColorType::Rgb8)?;
+        let path = file.to_string_lossy().into_owned();
+        let (w, h, rgb) = source_picture(&|name| (name == "KALEIDOCRAFT_SOURCE").then(|| path.clone()));
+        assert_eq!((w, h), (1280, 640), "the file, fitted into the preview size");
+        assert_eq!(&rgb[..3], &[200, 100, 50], "the file's own first pixel");
+        // A path that is not a picture is said and the sample stands in.
+        let bogus = dir.join("nope.png").to_string_lossy().into_owned();
+        let (sw, sh, _) = source_picture(&|name| (name == "KALEIDOCRAFT_SOURCE").then(|| bogus.clone()));
+        let sample = crate::app::stand_in::large();
+        assert_eq!((sw, sh), (sample.0, sample.1), "the sample portrait stands in");
+        std::fs::remove_dir_all(&dir).ok();
+        Ok(())
+    }
+
+    #[test]
     fn the_source_picture_feeds_the_preview_until_the_window_is_saved() -> Result<(), Box<dyn std::error::Error>> {
         let mut app = crate::app::test_window(|_, _| {}).into_state();
         app.prepare_shot_vars("/tmp/kaleidocraft-shot-test.png".into(), &vars(&[]));

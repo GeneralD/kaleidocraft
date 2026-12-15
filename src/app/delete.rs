@@ -157,4 +157,53 @@ mod tests {
         assert!(effects::remove_picture("/tmp/elsewhere.jpg").is_err());
         assert!(effects::remove_picture("../settings.json").is_err());
     }
+
+    fn delete_test_app() -> crate::app::App {
+        crate::app::test_window(|_, _| {}).into_state()
+    }
+
+    #[test]
+    fn the_question_expires_after_the_wait_or_on_escape() {
+        let ctx = egui::Context::default();
+        let mut app = delete_test_app();
+        // Nothing asked: nothing happens.
+        ctx.run_ui(egui::RawInput::default(), |ui| app.expire_delete_question(ui)).textures_delta.clear();
+        assert!(app.delete_asked.is_none());
+        // Escape takes the question back.
+        app.delete_asked = Some(Doomed::Picture("a.jpg".into()));
+        app.delete_asked_at = Instant::now();
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        ctx.run_ui(egui::RawInput { events: vec![esc], ..Default::default() }, |ui| app.expire_delete_question(ui)).textures_delta.clear();
+        assert!(app.delete_asked.is_none(), "escape takes the question back");
+        // So does waiting too long.
+        app.delete_asked = Some(Doomed::Picture("a.jpg".into()));
+        app.delete_asked_at = Instant::now() - QUESTION - Duration::from_secs(1);
+        ctx.run_ui(egui::RawInput::default(), |ui| app.expire_delete_question(ui)).textures_delta.clear();
+        assert!(app.delete_asked.is_none(), "an old question is taken back");
+    }
+
+    #[test]
+    fn a_second_click_deletes_the_picture_and_marks_unsaved() {
+        let mut app = delete_test_app();
+        app.settings = settings_using("gone.jpg");
+        app.background_thumbs.insert("gone.jpg".into(), None);
+        app.delete_picture("gone.jpg");
+        assert_eq!(app.delete_asked, Some(Doomed::Picture("gone.jpg".into())), "the first click only asks");
+        assert!(app.background_thumbs.contains_key("gone.jpg"));
+        app.delete_picture("gone.jpg");
+        assert!(app.delete_asked.is_none(), "the question is spent");
+        assert!(!app.background_thumbs.contains_key("gone.jpg"), "the card is gone");
+        assert!(app.unsaved, "the deletion is written when the pointer comes up");
+        assert_eq!(app.settings.effects.background, Background::Blur, "the room is never shown sharp by mistake");
+    }
+
+    #[test]
+    fn a_delete_that_is_refused_is_said_not_done() {
+        let mut app = delete_test_app();
+        app.settings = settings_using("x.jpg");
+        app.delete_picture("/tmp/elsewhere.jpg");
+        app.delete_picture("/tmp/elsewhere.jpg");
+        assert!(app.messages.texts().iter().any(|t| t.contains("Not one of your pictures")), "the refusal reaches the person");
+    }
+
 }
