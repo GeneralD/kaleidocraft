@@ -75,6 +75,12 @@ impl Store {
     pub fn open(dir: PathBuf) -> Store {
         let file = index_path(&dir);
         let read = std::fs::read_to_string(&file).map(|text| serde_json::from_str::<Vec<Clip>>(&text).map_err(|e| e.to_string()));
+        // Only an index that is absent or was read can say which files are strays: from one that could
+        // not be read, nothing is known, and the videos are what recovery needs.
+        let trusted = match &read {
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            Ok(parsed) => parsed.is_ok(),
+        };
         let listed = match read {
             Err(_) => vec![],
             Ok(Ok(clips)) => clips,
@@ -88,7 +94,9 @@ impl Store {
             }
         };
         let clips: Vec<Clip> = listed.into_iter().filter(|c| dir.join(format!("{}.mp4", c.id)).exists()).collect();
-        sweep_orphans(&dir, &clips);
+        if trusted {
+            sweep_orphans(&dir, &clips);
+        }
         Store { dir, clips }
     }
 
@@ -255,9 +263,11 @@ mod tests {
         let store = stocked("gone", &[("a", false), ("b", false)])?;
         std::fs::remove_file(store.video("a")).map_err(|e| e.to_string())?;
         assert_eq!(ids(&Store::open(store.dir.clone())), ["b"]);
+        std::fs::write(store.thumb("b"), b"jpg").map_err(|e| e.to_string())?;
         std::fs::write(index_path(&store.dir), "{ not json").map_err(|e| e.to_string())?;
         assert!(Store::open(store.dir.clone()).clips().is_empty());
         assert_eq!(std::fs::read_to_string(store.dir.join("clips.json.unreadable")).map_err(|e| e.to_string())?, "{ not json");
+        assert!(store.video("b").exists() && store.thumb("b").exists(), "what recovery needs is not swept away with the index");
         std::fs::remove_dir_all(&store.dir).map_err(|e| e.to_string())
     }
 

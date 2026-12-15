@@ -1,7 +1,5 @@
 mod nokhwa;
 
-pub use nokhwa::list_cameras;
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::sync::mpsc::Sender;
@@ -57,6 +55,33 @@ pub fn make_preview(f: &Frame) -> egui::ColorImage {
         }
     }
     egui::ColorImage::from_rgb([w, h], &out)
+}
+
+/// Cameras the app can read: everything the system reports but the virtual camera we feed —
+/// reading that one back would loop the picture into itself. The decision is pure data in,
+/// data out, so the tests exercise it with names alone.
+pub(crate) fn usable<T>(cameras: impl IntoIterator<Item = T>, name: impl Fn(&T) -> String) -> Vec<T> {
+    cameras.into_iter().filter(|c| name(c) != crate::vcam::DEVICE_NAME).collect()
+}
+
+/// What the settings pane can offer from a scan. A failed scan is an empty offer rather
+/// than an error: the pane answers an empty offer with the same scan button, so the person
+/// simply tries again — a scan failure is not a broken camera and has nothing to report.
+pub(crate) fn offered(scan: Result<Vec<String>, String>) -> Vec<String> {
+    scan.map(|names| usable(names, |n| n.clone())).unwrap_or_default()
+}
+
+/// The cameras the settings pane can offer, scanned through the wiring in `camera::nokhwa`.
+pub fn list_cameras() -> Vec<String> {
+    offered(nokhwa::query_inputs().map(|all| all.into_iter().map(|i| i.human_name()).collect()))
+}
+
+/// Which camera a position number means: the n-th usable one, or a plain no. Past the end is
+/// a stale setting (the camera was unplugged) — never a license to open whatever sits at that
+/// raw position in the system's own numbering, because that can be the very loop-back device
+/// the filter hides: the picture would circle back into the app that sent it.
+pub(crate) fn chosen<T>(cameras: &[T], index: usize) -> Result<&T, String> {
+    cameras.get(index).ok_or_else(|| format!("Camera #{index} is not plugged in."))
 }
 
 /// What the pumping loop needs from a camera. nokhwa's camera in production — thin forwarding
@@ -188,6 +213,38 @@ mod tests {
         assert_eq!(img.resolution(), [w / 2, 4]);
         // Pixel (1, 1) of the preview is pixel (2, 2) of the original: red 2, green 2.
         assert_eq!(img[(1, 1)], egui::Color32::from_rgb(2, 2, 0), "sampled pixel");
+    }
+
+    #[test]
+    fn the_virtual_camera_is_never_an_input() {
+        let names = vec!["FaceTime HD".to_string(), crate::vcam::DEVICE_NAME.to_string(), "Cam Link".to_string()];
+        assert_eq!(usable(names, |n| n.clone()), vec!["FaceTime HD".to_string(), "Cam Link".to_string()], "only the loop-back camera is hidden");
+    }
+
+    #[test]
+    fn a_camera_number_is_the_n_th_usable_one_or_a_plain_no() {
+        let cams = ["a", "b", "c"];
+        assert!(matches!(chosen(&cams, 0), Ok(c) if *c == "a"));
+        assert!(matches!(chosen(&cams, 2), Ok(c) if *c == "c"));
+        let err = chosen(&cams, 3).expect_err("past the end is a no");
+        assert!(err.contains("not plugged in"), "{err}");
+    }
+
+    #[test]
+    fn a_failed_scan_is_an_empty_offer_not_an_error() {
+        assert!(offered(Err("the backend is gone".into())).is_empty(), "a failure offers nothing, so the scan button stays");
+        let scan = Ok(vec!["FaceTime HD".to_string(), crate::vcam::DEVICE_NAME.to_string()]);
+        assert_eq!(offered(scan), vec!["FaceTime HD".to_string()], "a good scan offers everything but the loop-back device");
+    }
+
+    #[test]
+    fn a_number_with_no_usable_camera_never_opens_the_hidden_device() {
+        // The exact trap: nothing but the virtual camera is plugged in, so raw position 0 IS
+        // the loop-back device. The answer must be a no, not a fall back to raw numbering.
+        let only_the_virtual = vec![crate::vcam::DEVICE_NAME.to_string()];
+        let usable = usable(only_the_virtual, |n| n.clone());
+        assert!(usable.is_empty());
+        assert!(chosen(&usable, 0).is_err(), "opening raw 0 here would read the app's own output back");
     }
 
     #[test]

@@ -155,7 +155,12 @@ fn run(shared: &Shared, source: Arc<dyn Segments>, info: Info, wake: &dyn Fn()) 
             cache.ask_for(ahead);
         }
         if shown != Some(index) {
-            match cache.picture(index) {
+            let asked = Instant::now();
+            let picture = cache.picture(index);
+            // Time spent waiting for a piece is not playing time: the clock stands still meanwhile,
+            // so no picture after the wait is skipped (and a clip played once still shows its last).
+            began += asked.elapsed();
+            match picture {
                 Ok(rgb) => {
                     *locked(&shared.newest) = Some(Frame {
                         width: info.width,

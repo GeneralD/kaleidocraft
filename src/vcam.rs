@@ -61,7 +61,7 @@ impl VirtualCamera {
         #[cfg(target_os = "macos")]
         return Self::start_with(changed, || mac::CmioSink::open());
         #[cfg(not(target_os = "macos"))]
-        Self::start_with(changed, || -> Result<Option<mac::CmioSink>, String> { Err("The virtual camera is only available on macOS.".into()) })
+        Self::start_with(changed, || -> Result<Option<Never>, String> { Err("The virtual camera is only available on macOS.".into()) })
     }
 
     /// `start` apart from the device: the tests hand in a scripted answer instead of the OBS
@@ -101,7 +101,6 @@ impl Drop for VirtualCamera {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn next_picture(shared: &Shared) -> Option<Picture> {
     let mut slot = shared
         .wake
@@ -126,6 +125,18 @@ fn wait_again(shared: &Shared, picture: Picture) {
 /// and a script in the tests, so every transition of the loop is covered without OBS.
 pub(crate) trait Sink {
     fn send(&mut self, picture: &Picture) -> Result<bool, String>;
+}
+
+/// A sink that never sends a thing: it exists so the non-macOS fallback has a type to name —
+/// the device query there always answers with the platform error before any sink exists.
+#[cfg(not(target_os = "macos"))]
+struct Never;
+
+#[cfg(not(target_os = "macos"))]
+impl Sink for Never {
+    fn send(&mut self, _picture: &Picture) -> Result<bool, String> {
+        Ok(false)
+    }
 }
 
 /// The loop's whole life: open, report, send until stopped. Apart from the device so the

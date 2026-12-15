@@ -309,11 +309,123 @@ mod tests {
         assert!(app.cam.is_some(), "and the camera itself is started");
     }
 
-    struct DummySink;
+    #[test]
+    fn a_recording_is_started_pushed_and_finished() {
+        if recorder::ffmpeg_path().is_none() {
+            return; // no ffmpeg on this machine: nothing to record with
+        }
+        let mut app = test_app();
+        app.full = Some(frame(64, 64));
+        app.toggle_recording();
+        assert!(app.recorder.is_some(), "recording starts");
+        assert!(app.messages.texts().iter().any(|t| t.contains("Recording")));
+        offer(&mut app, frame(64, 64));
+        app.pump();
+        app.toggle_recording();
+        assert!(app.recorder.is_none(), "the recorder is handed to the finishing thread");
+        assert!(app.messages.texts().iter().any(|t| t.contains("Finishing")));
+        // The finishing thread needs a moment with ffmpeg; the answer arrives as a toast.
+        let start = std::time::Instant::now();
+        loop {
+            app.pump();
+            if app.messages.texts().iter().any(|t| t.contains("Video saved")) {
+                break;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "ffmpeg finishes the file");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn a_broken_filter_falls_back_to_none_and_says_so() {
+        let Some(gpu) = crate::gpu::testgl::gpu() else { return };
+        let mut app = test_app();
+        app.gpu = Some(gpu);
+        let broken = std::sync::Arc::new(crate::filters::Filter {
+            id: "broken".into(),
+            name: "Broken".into(),
+            description: "".into(),
+            category: "".into(),
+            shader: Some("this is not glsl at all".into()),
+            unsupported: None,
+        });
+        // Behind the "none" entry, so the fallback has somewhere real to land: inserting at 0
+        // would make the broken filter its own fallback and the test could not tell.
+        app.filters.insert(1, broken);
+        app.filter_idx = 1;
+        let mut f = frame(4, 4);
+        app.apply_filter(&mut f);
+        assert_eq!(app.filter_idx, 0, "the selection falls back");
+        assert_eq!(app.filters[app.filter_idx].id, "none", "to the empty filter");
+        assert!(app.messages.texts().iter().any(|t| t.contains("Broken") && t.contains("stopped")), "the failure is said");
+    }
+
+    #[test]
+    fn the_virtual_camera_is_pushed_the_finished_picture() {
+        let mut app = test_app();
+        let (taken, open) = dummy_sink();
+        app.vcam = Some(crate::vcam::VirtualCamera::start_with(|| {}, open));
+        let start = std::time::Instant::now();
+        while !matches!(app.vcam.as_ref().map(|v| v.state()), Some(crate::vcam::State::Live)) {
+            assert!(start.elapsed() < std::time::Duration::from_secs(2), "the connection opens");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        offer(&mut app, frame(8, 8));
+        app.pump();
+        assert!(app.full.is_some(), "the frame is processed, and the push to the camera does not tear the loop");
+        // The push is handed to the sending thread, so the picture lands a moment later.
+        let expected = 8 * 8 * 3 * 128u64;
+        let start = std::time::Instant::now();
+        loop {
+            let arrived = taken.lock().unwrap_or_else(|e| e.into_inner());
+            if arrived.iter().any(|&(w, h, sum)| (w, h) == (8, 8) && sum == expected) {
+                break;
+            }
+            drop(arrived);
+            assert!(start.elapsed() < std::time::Duration::from_secs(2), "the frame reaches the device");
+            app.pump();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_photo_that_cannot_be_written_says_so() {
+        let mut app = test_app();
+        let dir = crate::app::pages::isolated_photo_dir();
+        std::fs::create_dir_all(&dir).expect("the test folder is made");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("read-only");
+        }
+        app.full = Some(frame(8, 8));
+        app.take_photo();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("writable again");
+        }
+        assert!(app.messages.texts().iter().any(|t| t.contains("Can't save photo")), "the failure reaches the person");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A device that only remembers what it was given: the size and the pixel sum, which a
+    /// mirror or a copy never changes.
+    struct DummySink {
+        taken: std::sync::Arc<std::sync::Mutex<Vec<(usize, usize, u64)>>>,
+    }
     impl crate::vcam::Sink for DummySink {
-        fn send(&mut self, _picture: &crate::vcam::Picture) -> Result<bool, String> {
+        fn send(&mut self, picture: &crate::vcam::Picture) -> Result<bool, String> {
+            let sum = picture.rgb.iter().map(|v| *v as u64).sum();
+            self.taken.lock().unwrap_or_else(|e| e.into_inner()).push((picture.width, picture.height, sum));
             Ok(true)
         }
+    }
+
+    fn dummy_sink() -> (std::sync::Arc<std::sync::Mutex<Vec<(usize, usize, u64)>>>, impl FnMut() -> Result<Option<DummySink>, String>) {
+        let taken = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let recording = taken.clone();
+        (taken, move || Ok(Some(DummySink { taken: recording.clone() })))
     }
 
     fn test_app() -> crate::app::App {

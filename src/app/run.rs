@@ -376,6 +376,53 @@ mod tests {
     }
 
     #[test]
+    fn cmd_f_focuses_the_search_box() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Main;
+        let mut focused = None;
+        let press = pressing(egui::Key::F);
+        with_input(press, |ctx| {
+            app.hotkeys(ctx);
+            focused = ctx.memory(|m| m.focused());
+        });
+        assert_eq!(focused, Some(crate::app::gallery::search_id()), "the search box takes the focus");
+    }
+
+    #[test]
+    fn unsaved_changes_are_written_once_the_pointer_is_up() {
+        let mut window = crate::app::test_window(|ui, app| app.drawn(ui));
+        window.state_mut().page = Page::Main;
+        window.step();
+        window.state_mut().unsaved = true;
+        window.step();
+        assert!(!window.state().unsaved, "the changes are written and the mark is cleared");
+    }
+
+    #[test]
+    fn r_with_a_ready_camera_records_and_finishes() {
+        if crate::recorder::ffmpeg_path().is_none() {
+            return; // no ffmpeg on this machine
+        }
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Main;
+        app.cam = Some(camera::CameraHandle::pretend());
+        app.full = Some(camera::Frame { width: 64, height: 64, rgb: vec![80u8; 64 * 64 * 3] });
+        with_input(pressing(egui::Key::R), |ctx| app.hotkeys(ctx));
+        assert!(app.recorder.is_some(), "the recording starts");
+        app.toggle_recording();
+        assert!(app.recorder.is_none(), "and it finishes on the second toggle");
+        let start = std::time::Instant::now();
+        loop {
+            app.pump();
+            if app.messages.texts().iter().any(|t| t.contains("Video saved")) {
+                break;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "ffmpeg finishes the file");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    #[test]
     fn d_with_no_clip_leads_to_the_decoy_tab_and_the_menu_bar_item_does_the_same() {
         let ctx = egui::Context::default();
         let mut app = App::with(&ctx, crate::settings::Settings::default(), None);

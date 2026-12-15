@@ -61,8 +61,19 @@ impl Default for Settings {
 
 #[cfg(test)]
 fn config_base() -> Option<PathBuf> {
-    // The tests keep theirs apart from the person's.
-    Some(std::env::temp_dir().join(format!("kaleidocraft-test-{}", std::process::id())))
+    // The tests keep theirs apart from the person's — and from one another's: the harness
+    // runs each test on its own thread, so a lazy thread-local folder is one per test.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    thread_local! {
+        static DIR: PathBuf = {
+            let dir = std::env::temp_dir().join(format!("kaleidocraft-test-{}-settings-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            // A reused process id and counter would otherwise inherit the last run's leftovers.
+            let _ = std::fs::remove_dir_all(&dir);
+            dir
+        };
+    }
+    Some(DIR.with(|d| d.clone()))
 }
 
 #[cfg(not(test))]
@@ -134,6 +145,30 @@ mod tests {
         assert_eq!(st.recent_filters, ["mono"]);
         assert!(st.favorite_filters.is_empty() && st.effects.is_off() && st.saved_looks.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn saved_settings_come_back_as_they_were() {
+        let Some(file) = path() else { panic!("the tests have a settings path") };
+        let mut st = Settings::default();
+        st.theme = "light".into();
+        st.recent_filters = vec!["mono".into()];
+        st.save();
+        assert!(file.exists(), "the file lands on disk");
+        let back = read(&file);
+        assert_eq!(back.theme, "light");
+        assert_eq!(back.recent_filters, ["mono"]);
+    }
+
+    #[test]
+    fn erasing_forgets_the_file_and_a_missing_one_is_no_error() {
+        let Some(file) = path() else { panic!("the tests have a settings path") };
+        Settings::default().save();
+        assert!(file.exists());
+        Settings::erase_saved();
+        assert!(!file.exists(), "the file is forgotten");
+        Settings::erase_saved(); // already gone: quietly nothing
+        assert!(!file.exists());
     }
 
     #[test]

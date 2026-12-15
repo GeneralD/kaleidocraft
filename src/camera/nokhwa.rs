@@ -5,19 +5,15 @@
 
 use super::{Cam, Frame};
 use nokhwa::pixel_format::RgbFormat;
-use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
+use nokhwa::utils::{RequestedFormat, RequestedFormatType};
 use nokhwa::Camera;
 use std::time::Duration;
 
-/// Cameras the app can read. The virtual camera we send to is left out, or the picture would loop.
-fn inputs() -> Vec<nokhwa::utils::CameraInfo> {
-    nokhwa::query(nokhwa::utils::ApiBackend::Auto)
-        .map(|v| v.into_iter().filter(|i| i.human_name() != crate::vcam::DEVICE_NAME).collect())
-        .unwrap_or_default()
-}
-
-pub fn list_cameras() -> Vec<String> {
-    inputs().into_iter().map(|i| i.human_name()).collect()
+/// Everything plugged in, exactly as the system reports it — or the error the system
+/// answered with. Which of them the app may use, and what a failed scan means, are the
+/// parent module's decisions; this is the hardware question and nothing more.
+pub fn query_inputs() -> Result<Vec<nokhwa::utils::CameraInfo>, String> {
+    nokhwa::query(nokhwa::utils::ApiBackend::Auto).map_err(|e| e.to_string())
 }
 
 /// True once the system lets this process use the camera. On a mac the first use asks the person,
@@ -46,8 +42,9 @@ pub struct NokhwaCam(Camera);
 
 pub fn connect(index: usize) -> Result<NokhwaCam, String> {
     let fmt = RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
-    let chosen = inputs().get(index).map(|i| i.index().clone()).unwrap_or(CameraIndex::Index(index as u32));
-    Camera::new(chosen, fmt).map(NokhwaCam).map_err(|e| e.to_string())
+    let usable = super::usable(query_inputs()?, |i| i.human_name());
+    let info = super::chosen(&usable, index)?;
+    Camera::new(info.index().clone(), fmt).map(NokhwaCam).map_err(|e| e.to_string())
 }
 
 impl Cam for NokhwaCam {

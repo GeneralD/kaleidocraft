@@ -93,11 +93,20 @@ mod tests {
         begin_quit();
         assert!(quitting());
     }
+
+    #[test]
+    fn a_request_wakes_the_window_once_the_context_is_known() {
+        let _turn = test_turn();
+        // OnceLock is once per process: whoever gets here first installs it, either way there is one.
+        let _ = CONTEXT.set(egui::Context::default());
+        request(SHOW);
+        assert_eq!(take_request(), Some(Request::Show));
+    }
 }
 
 /// The item's whole answer: remember what was asked for and wake the window, so a request
 /// made while the window is hidden is seen on the next frame.
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn request(what: u8) {
     REQUEST.store(what, Ordering::Relaxed);
     if let Some(ctx) = CONTEXT.get() {

@@ -34,8 +34,19 @@ pub fn ffmpeg_path() -> Option<PathBuf> {
 
 #[cfg(test)]
 fn video_base() -> PathBuf {
-    // The tests keep theirs apart from the person's.
-    std::env::temp_dir().join(format!("kaleidocraft-test-{}", std::process::id()))
+    // The tests keep theirs apart from the person's — and from one another's: the harness
+    // runs each test on its own thread, and video names only have seconds in them, so two
+    // tests recording in the same second would otherwise pick the same file.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    thread_local! {
+        static DIR: PathBuf = {
+            let dir = std::env::temp_dir().join(format!("kaleidocraft-test-{}-video-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            let _ = std::fs::remove_dir_all(&dir);
+            dir
+        };
+    }
+    DIR.with(|d| d.clone())
 }
 
 #[cfg(not(test))]
