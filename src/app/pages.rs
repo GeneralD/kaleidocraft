@@ -15,14 +15,24 @@ use std::path::PathBuf;
 /// The widest the Preferences get, so that a line never runs across a large window.
 const PREFERENCES_WIDTH: f32 = 560.0;
 
+#[cfg(test)]
+fn photo_base() -> PathBuf {
+    // The tests keep theirs apart from the person's.
+    std::env::temp_dir().join(format!("kaleidocraft-test-{}", std::process::id()))
+}
+
+#[cfg(not(test))]
+fn photo_base() -> PathBuf {
+    dirs::picture_dir().unwrap_or_else(std::env::temp_dir)
+}
+
 pub(super) fn photo_dir() -> PathBuf {
     // The tests keep theirs apart from the person's — and from one another's.
     #[cfg(test)]
     if let Some(dir) = TEST_PHOTO_DIR.with(|d| d.borrow().clone()) {
         return dir;
     }
-    let base = if cfg!(test) { std::env::temp_dir().join(format!("kaleidocraft-test-{}", std::process::id())) } else { dirs::picture_dir().unwrap_or_else(std::env::temp_dir) };
-    base.join("KaleidoCraft Photo")
+    photo_base().join("KaleidoCraft Photo")
 }
 
 /// A photo folder only this test thread writes to, so tests that save a picture never read

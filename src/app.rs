@@ -228,8 +228,7 @@ impl App {
 
     /// Point at a file in the file manager.
     fn show_file(&mut self, file: &Path) {
-        let shown = if cfg!(target_os = "macos") && !cfg!(test) { std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().and_then(succeeded) } else { open_in_os(file.parent().unwrap_or(file)) };
-        if let Err(e) = shown {
+        if let Err(e) = reveal_in_os(file) {
             self.say_error(format!("Can't show {}: {e}", file.display()));
         }
     }
@@ -344,6 +343,24 @@ mod tests {
 
 /// Open with the system opener. The tests only pretend, or every run would cover the screen
 /// with file-manager windows and browser tabs.
+/// On a mac the file itself is pointed at; anywhere else its folder is good enough.
+/// The tests never bother the file manager at all, so only their side is ever built.
+#[cfg(all(target_os = "macos", not(test)))]
+fn reveal_in_os(file: &Path) -> std::io::Result<()> {
+    std::process::Command::new("/usr/bin/open").arg("-R").arg(file).status().and_then(succeeded)
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn reveal_in_os(file: &Path) -> std::io::Result<()> {
+    open_in_os(file.parent().unwrap_or(file))
+}
+
+#[cfg(test)]
+pub(super) fn open_in_os<T: AsRef<std::ffi::OsStr> + ?Sized>(_: &T) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(test))]
 pub(super) fn open_in_os<T: AsRef<std::ffi::OsStr> + ?Sized>(target: &T) -> std::io::Result<()> {
-    if cfg!(test) { Ok(()) } else { open::that(target) }
+    open::that(target)
 }
