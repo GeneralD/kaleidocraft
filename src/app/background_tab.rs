@@ -118,12 +118,15 @@ impl App {
                     _ => None,
                 };
                 let c = Card {
+                    live: false,
+                    detail: "",
                     name: &name,
                     on: self.settings.effects.background == *choice,
                     favorite: (*choice != Background::Keep).then_some(liked),
                     picture: Some(thumb.as_ref().map_err(|word| *word)),
                     picture_size,
                     delete: own.map(|file| self.delete_asked == Some(Doomed::Picture(file.clone()))),
+                    star: false,
                 };
                 let picked = card(ui, egui::Id::unique(("background", section, choice)), c);
                 // Doing anything else takes the delete question back.

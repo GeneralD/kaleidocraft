@@ -10,6 +10,7 @@ const NONE: u8 = 0;
 pub(crate) const SHOW: u8 = 1;
 pub(crate) const QUIT: u8 = 2;
 pub(crate) const SETTINGS: u8 = 3;
+pub(crate) const DECOY: u8 = 4;
 
 /// What the menu-bar item asked for since the last frame.
 static REQUEST: AtomicU8 = AtomicU8::new(NONE);
@@ -22,6 +23,7 @@ static CONTEXT: OnceLock<egui::Context> = OnceLock::new();
 pub enum Request {
     Show,
     Settings,
+    Decoy,
     Quit,
 }
 
@@ -30,6 +32,7 @@ pub fn take_request() -> Option<Request> {
     match REQUEST.swap(NONE, Ordering::Relaxed) {
         SHOW => Some(Request::Show),
         SETTINGS => Some(Request::Settings),
+        DECOY => Some(Request::Decoy),
         QUIT => Some(Request::Quit),
         _ => None,
     }
@@ -57,7 +60,7 @@ pub(crate) fn test_turn() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{event_loop_hook, set};
+pub use mac::{decoy_playing, event_loop_hook, set};
 
 /// Without a menu bar there is nothing to hide.
 #[cfg(not(target_os = "macos"))]
@@ -69,6 +72,10 @@ pub fn event_loop_hook() -> eframe::EventLoopBuilderHook {
 #[cfg(not(target_os = "macos"))]
 pub fn set(_on: bool, _ctx: &egui::Context) {}
 
+/// Without a menu bar there is no item to tell.
+#[cfg(not(target_os = "macos"))]
+pub fn decoy_playing(_playing: bool) {}
+
 
 #[cfg(test)]
 mod tests {
@@ -77,7 +84,7 @@ mod tests {
     #[test]
     fn what_the_menu_asked_for_is_handed_over_once() {
         let _turn = test_turn();
-        for (asked, request) in [(SHOW, Request::Show), (SETTINGS, Request::Settings), (QUIT, Request::Quit)] {
+        for (asked, request) in [(SHOW, Request::Show), (SETTINGS, Request::Settings), (DECOY, Request::Decoy), (QUIT, Request::Quit)] {
             REQUEST.store(asked, Ordering::Relaxed);
             assert_eq!(take_request(), Some(request));
             assert_eq!(take_request(), None);

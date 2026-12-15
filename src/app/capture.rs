@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-fn unix_seconds() -> u64 {
+pub(super) fn unix_seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -38,6 +38,7 @@ impl App {
 
     pub(super) fn stop_camera(&mut self) {
         self.finish_recording();
+        self.finish_decoy_recording();
         self.cam = None;
         // The old camera thread may still be opening, or waiting for its last picture: the next one
         // gets its own channel and slot, so that nothing the old one sends is taken for its own.
@@ -49,7 +50,9 @@ impl App {
         self.thumbs.clear();
         self.studio = Default::default();
         self.preview_dirty = false;
-        if let Some(v) = &self.vcam {
+        // A clip that plays goes on without the camera; only the live picture ends here.
+        self.decoy.cancel_fade();
+        if let (Some(v), false) = (&self.vcam, self.decoy_playing()) {
             v.blank();
         }
         self.cam_status = "Camera not started".into();
@@ -71,6 +74,7 @@ impl App {
     }
 
     pub(super) fn pump(&mut self) {
+        self.pump_decoy();
         while let Ok(t) = self.rx.try_recv() {
             self.show(t);
         }
@@ -155,9 +159,17 @@ impl App {
         if let Some(rec) = &self.recorder {
             rec.push(&frame.rgb, frame.width, frame.height);
         }
-        if let Some(v) = &self.vcam {
-            v.push(&frame.rgb, frame.width, frame.height);
+        self.feed_decoy_recording(&frame);
+        let to_send = self.decoy.picture_to_send(&frame);
+        if let (Some(rgb), Some(v)) = (&to_send, &self.vcam) {
+            v.push(rgb, frame.width, frame.height);
         }
+        // The fade from a clip is what the others see, so it is what the preview shows.
+        let mixed = match to_send {
+            Some(std::borrow::Cow::Owned(rgb)) => Some(camera::Frame { width: frame.width, height: frame.height, rgb }),
+            _ => None,
+        };
+        self.decoy.keep_mixed(mixed);
         self.full = Some(frame);
         self.preview_dirty = true;
     }
@@ -185,7 +197,8 @@ impl App {
         if !std::mem::take(&mut self.preview_dirty) {
             return;
         }
-        let Some(frame) = self.full.as_ref().or(self.stand_in.as_ref()) else { return };
+        // While a clip is sent (or fades back to live) the preview shows what the others see.
+        let Some(frame) = self.decoy.on_air().or(self.full.as_ref()).or(self.stand_in.as_ref()) else { return };
         let img = camera::make_preview(frame);
         match &mut self.cam_tex {
             Some(t) => t.set(img, egui::TextureOptions::LINEAR),

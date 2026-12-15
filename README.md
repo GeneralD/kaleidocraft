@@ -49,6 +49,17 @@ macOS may ask for camera access again after an upgrade.
   goes to OBS Virtual Camera, so Zoom, Meet, Teams and others can use it. There
   is no switch to turn on. After you stop the camera, the others see black until
   you quit the app.
+- **Decoy**: record a clip of yourself (no length limit), then send it to the
+  virtual camera when you step away, so the others still see you at your desk.
+  It plays ping-pong (forwards, then backwards, with no seam), loops, or plays
+  once and fades back to live. Keep several clips, star the ones to keep (the
+  oldest unstarred clips beyond a limit you set in Settings are removed).
+  Clicking a card only sets the clip as your Decoy and previews it on the card;
+  nothing is sent until you press Play Decoy in the side panel (the cross beside
+  it puts the Decoy away, so it cannot go out by mistake), or use
+  <kbd>⌘</kbd> + <kbd>D</kbd> or the menu bar item. While it plays, the side
+  preview shows the clip that is being sent. Clips are recorded as the others would see them (with your background,
+  face and filter), and need `ffmpeg` and OBS Virtual Camera.
 - **Menu bar mode**: hide the Dock icon and keep the app in the menu bar. While
   its menu is open, <kbd>⌘</kbd> + <kbd>O</kbd> shows the window, <kbd>⌘</kbd> +
   <kbd>,</kbd> opens Settings and <kbd>⌘</kbd> + <kbd>Q</kbd> quits.

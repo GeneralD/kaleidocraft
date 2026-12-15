@@ -2,6 +2,7 @@ mod app;
 mod invoke;
 mod bundle;
 mod camera;
+mod decoy;
 mod effects;
 mod filters;
 mod gpu;

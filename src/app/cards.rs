@@ -8,7 +8,10 @@ use crate::icons;
 use crate::theme::{self, pal};
 use eframe::egui::{self, Color32, FontId, Stroke, Vec2};
 
+/// The amber of "a clip is being sent": white text on it is easy to read.
+pub(super) const ON_AIR: Color32 = Color32::from_rgb(0xB4, 0x53, 0x09);
 pub(super) const HEART: Color32 = Color32::from_rgb(0xFF, 0x4D, 0x7D);
+const STAR: Color32 = Color32::from_rgb(0xE8, 0xA3, 0x00);
 /// The paper of an instant photo and the ink written on it; the paper stays light in both themes.
 pub(super) const PAPER: Color32 = Color32::from_rgb(0xFB, 0xF9, 0xF3);
 const PAPER_HOVER: Color32 = Color32::from_rgb(0xF1, 0xEE, 0xE6);
@@ -38,6 +41,8 @@ pub(super) enum Picked {
 #[derive(Default)]
 pub(super) struct Card<'a> {
     pub name: &'a str,
+    /// More about the card, in its tooltip below the name.
+    pub detail: &'a str,
     pub on: bool,
     /// `None`: this card cannot be a favorite.
     pub favorite: Option<bool>,
@@ -47,6 +52,17 @@ pub(super) struct Card<'a> {
     pub picture_size: Option<[f32; 2]>,
     /// `Some(true)` once delete was clicked and waits for a second click.
     pub delete: Option<bool>,
+    /// The mark that keeps the card is a star, not a heart.
+    pub star: bool,
+    /// What the card shows is being sent right now.
+    pub live: bool,
+}
+
+/// What the button that keeps a card looks like.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Keeper {
+    Heart,
+    Star,
 }
 
 /// Whether the window is too low for cards of the usual size.
@@ -115,16 +131,30 @@ pub(super) fn heart_id(card: egui::Id) -> egui::Id {
 
 /// The favorite heart on a card: its own button, reached with Tab after the card.
 pub(super) fn heart_button(ui: &egui::Ui, id: egui::Id, at: egui::Pos2, liked: bool, on_picture: bool, name: &str) -> egui::Response {
+    keeper_button(ui, id, at, liked, on_picture, name, Keeper::Heart)
+}
+
+/// The heart or the star on a card, which keeps it: its own button, reached with Tab after the card.
+pub(super) fn keeper_button(ui: &egui::Ui, id: egui::Id, at: egui::Pos2, kept: bool, on_picture: bool, name: &str, keeper: Keeper) -> egui::Response {
     let area = egui::Rect::from_center_size(at, Vec2::splat(ICON_BUTTON));
     let response = ui.interact(area, heart_id(id), egui::Sense::click());
     let lively = response.hovered() || response.has_focus();
     if on_picture || lively {
         ui.painter().circle_filled(at, if lively { 13.0 } else { 11.0 }, PAPER);
     }
-    let family = if liked { icons::filled_family() } else { icons::family() };
-    corner_text(ui, area, icons::HEART, FontId::new(if lively { 18.0 } else { 16.0 }, family), if liked || lively { HEART } else { FAINT });
-    let said = if liked { format!("Remove {name} from Favorites") } else { format!("Add {name} to Favorites") };
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, liked, &said));
+    let family = if kept { icons::filled_family() } else { icons::family() };
+    let (icon, colour, word) = match keeper {
+        Keeper::Heart => (icons::HEART, HEART, "Favorites"),
+        Keeper::Star => (icons::STAR, STAR, "starred"),
+    };
+    corner_text(ui, area, icon, FontId::new(if lively { 18.0 } else { 16.0 }, family), if kept || lively { colour } else { FAINT });
+    let said = match (keeper, kept) {
+        (Keeper::Heart, true) => format!("Remove {name} from {word}"),
+        (Keeper::Heart, false) => format!("Add {name} to {word}"),
+        (Keeper::Star, true) => format!("Take the star off {name}"),
+        (Keeper::Star, false) => format!("Star {name}, so it is kept"),
+    };
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, kept, &said));
     focus_ring(ui, &response, ICON_BUTTON / 2.0);
     response.on_hover_text(said)
 }
@@ -200,6 +230,11 @@ pub(super) fn card(ui: &mut egui::Ui, id: egui::Id, c: Card) -> Option<Picked> {
                     // Painted, not added: adding would move the next card down.
                     let uv = cover(texture.resolution_vec2(), area.size());
                     egui::Image::new(egui::load::SizedTexture::new(texture.id(), area.size())).uv(uv).corner_radius(CORNER).paint_at(ui, area);
+                    if c.live {
+                        let pill = egui::Rect::from_min_size(area.left_bottom() + Vec2::new(6.0, -24.0), Vec2::new(58.0, 18.0));
+                        ui.painter().rect_filled(pill, 9.0, ON_AIR);
+                        corner_text(ui, pill, "ON AIR", FontId::proportional(11.0), Color32::WHITE);
+                    }
                 }
                 Err(word) => {
                     ui.painter().rect_filled(area, CORNER, pal().preview_bg);
@@ -227,10 +262,10 @@ pub(super) fn card(ui: &mut egui::Ui, id: egui::Id, c: Card) -> Option<Picked> {
         Some(_) => rect.min + Vec2::splat(7.0) + shown - Vec2::splat(14.0),
     };
     let mut picked = resp.clicked().then_some(Picked::Use);
-    let tip = if c.favorite.is_some() { format!("{name}\nClick to use") } else { name.to_string() };
+    let tip = [name, c.detail, if c.favorite.is_some() { "Click to use" } else { "" }].iter().filter(|line| !line.is_empty()).copied().collect::<Vec<_>>().join("\n");
     resp.on_hover_text(tip);
     if let Some(liked) = c.favorite
-        && heart_pressed(ui, id, &heart_button(ui, id, heart_at, liked, c.picture.is_some(), name))
+        && heart_pressed(ui, id, &keeper_button(ui, id, heart_at, liked, c.picture.is_some(), name, if c.star { Keeper::Star } else { Keeper::Heart }))
     {
         picked = Some(Picked::Heart);
     }

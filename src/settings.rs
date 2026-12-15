@@ -1,3 +1,4 @@
+use crate::decoy::PlayMode;
 use crate::effects::looks::SavedLook;
 use crate::effects::{Background, Effects};
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,10 @@ pub struct Settings {
     pub menu_bar_only: bool,
     /// Card pictures are drawn once and a photo does not flash.
     pub reduce_motion: bool,
+    /// How a Decoy clip is played.
+    pub decoy_mode: PlayMode,
+    /// How many Decoy clips without a star are kept; older ones make room for new ones.
+    pub decoy_keep: usize,
 }
 
 impl Default for Settings {
@@ -48,6 +53,8 @@ impl Default for Settings {
             favorite_backgrounds: vec![],
             menu_bar_only: false,
             reduce_motion: false,
+            decoy_mode: PlayMode::default(),
+            decoy_keep: 10,
         }
     }
 }

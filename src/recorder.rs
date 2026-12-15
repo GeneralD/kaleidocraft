@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::thread::JoinHandle;
 
 pub struct Recorder {
@@ -68,10 +68,16 @@ fn encoder_args() -> Vec<&'static str> {
 
 impl Recorder {
     pub fn start(width: usize, height: usize, fps: u32, mirror: bool, name: &str) -> Result<Recorder, String> {
+        Self::start_at(video_dir().join(name), width, height, fps, mirror, None)
+    }
+
+    /// Record to `path`. With `keyframe_gap`, a picture that can be decoded alone comes that often,
+    /// so that a piece of the video can be played without the rest.
+    pub fn start_at(path: PathBuf, width: usize, height: usize, fps: u32, mirror: bool, keyframe_gap: Option<u32>) -> Result<Recorder, String> {
         let ffmpeg = ffmpeg_path().ok_or("ffmpeg was not found. Install it (for example `brew install ffmpeg`) to record video.")?;
-        let dir = video_dir();
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create the video folder: {e}"))?;
-        let path = dir.join(name);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create the video folder: {e}"))?;
+        }
         let mut vf = String::from("scale=trunc(iw/2)*2:trunc(ih/2)*2");
         if mirror {
             vf = format!("hflip,{vf}");
@@ -81,6 +87,7 @@ impl Recorder {
             .arg(format!("{width}x{height}"))
             .args(["-framerate", &fps.to_string(), "-i", "-", "-vf", &vf])
             .args(encoder_args())
+            .args(keyframe_gap.into_iter().flat_map(|gap| ["-g".to_string(), gap.to_string()]))
             .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"])
             .arg(&path)
             .stdin(Stdio::piped())
@@ -100,16 +107,13 @@ impl Recorder {
         Ok(Recorder { tx: Some(tx), child, writer: Some(writer), path, width, height, started: std::time::Instant::now() })
     }
 
-    /// Hand over one picture without waiting. Wrong-sized pictures are skipped.
-    pub fn push(&self, rgb: &[u8], w: usize, h: usize) {
+    /// Hand over one picture without waiting. Wrong-sized pictures are skipped, and so is one the
+    /// writer is too far behind to take. Says whether it was taken.
+    pub fn push(&self, rgb: &[u8], w: usize, h: usize) -> bool {
         if w != self.width || h != self.height {
-            return;
+            return false;
         }
-        if let Some(tx) = &self.tx {
-            if let Err(TrySendError::Disconnected(_)) | Err(TrySendError::Full(_)) = tx.try_send(rgb.to_vec()) {
-                // writer is behind or gone: drop this picture
-            }
-        }
+        self.tx.as_ref().is_some_and(|tx| tx.try_send(rgb.to_vec()).is_ok())
     }
 
     /// Close the input and wait until ffmpeg has finished the file.
