@@ -9,15 +9,14 @@ use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
 use nokhwa::Camera;
 use std::time::Duration;
 
-/// Cameras the app can read. The virtual camera we send to is left out, or the picture would loop.
-fn inputs() -> Vec<nokhwa::utils::CameraInfo> {
-    nokhwa::query(nokhwa::utils::ApiBackend::Auto)
-        .map(|v| v.into_iter().filter(|i| i.human_name() != crate::vcam::DEVICE_NAME).collect())
-        .unwrap_or_default()
+/// Everything plugged in, exactly as the system reports it. Which of them the app may use
+/// is the parent module's decision — this is the hardware question and nothing more.
+fn query_inputs() -> Vec<nokhwa::utils::CameraInfo> {
+    nokhwa::query(nokhwa::utils::ApiBackend::Auto).unwrap_or_default()
 }
 
 pub fn list_cameras() -> Vec<String> {
-    inputs().into_iter().map(|i| i.human_name()).collect()
+    super::usable(query_inputs(), |i| i.human_name()).into_iter().map(|i| i.human_name()).collect()
 }
 
 /// True once the system lets this process use the camera. On a mac the first use asks the person,
@@ -46,8 +45,12 @@ pub struct NokhwaCam(Camera);
 
 pub fn connect(index: usize) -> Result<NokhwaCam, String> {
     let fmt = RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
-    let chosen = inputs().get(index).map(|i| i.index().clone()).unwrap_or(CameraIndex::Index(index as u32));
-    Camera::new(chosen, fmt).map(NokhwaCam).map_err(|e| e.to_string())
+    let usable = super::usable(query_inputs(), |i| i.human_name());
+    let index = match super::chosen(&usable, index) {
+        super::Choice::Usable(info) => info.index().clone(),
+        super::Choice::Raw(raw) => CameraIndex::Index(raw as u32),
+    };
+    Camera::new(index, fmt).map(NokhwaCam).map_err(|e| e.to_string())
 }
 
 impl Cam for NokhwaCam {

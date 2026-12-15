@@ -59,6 +59,31 @@ pub fn make_preview(f: &Frame) -> egui::ColorImage {
     egui::ColorImage::from_rgb([w, h], &out)
 }
 
+/// Cameras the app can read: everything the system reports but the virtual camera we feed —
+/// reading that one back would loop the picture into itself. The decision is pure data in,
+/// data out, so the tests exercise it with names alone.
+pub(crate) fn usable<T>(cameras: impl IntoIterator<Item = T>, name: impl Fn(&T) -> String) -> Vec<T> {
+    cameras.into_iter().filter(|c| name(c) != crate::vcam::DEVICE_NAME).collect()
+}
+
+/// What a camera number means once the unusable ones are filtered out.
+pub(crate) enum Choice<'a, T> {
+    /// The n-th camera the app can use.
+    Usable(&'a T),
+    /// Asked past the end: the raw position in the system's own numbering, so a camera the
+    /// filter hid is still reachable by its absolute number.
+    Raw(usize),
+}
+
+/// Which camera a position number means: the n-th usable one, or — past the end — the raw
+/// system position. Pure decision apart from the hardware types, so the tests pin it down.
+pub(crate) fn chosen<T>(cameras: &[T], index: usize) -> Choice<'_, T> {
+    match cameras.get(index) {
+        Some(c) => Choice::Usable(c),
+        None => Choice::Raw(index),
+    }
+}
+
 /// What the pumping loop needs from a camera. nokhwa's camera in production — thin forwarding
 /// in `camera::nokhwa` — and a script in the tests, so every decision the loop makes (when to
 /// reconnect, what to say, when to stop) is covered without hardware.
@@ -188,6 +213,20 @@ mod tests {
         assert_eq!(img.resolution(), [w / 2, 4]);
         // Pixel (1, 1) of the preview is pixel (2, 2) of the original: red 2, green 2.
         assert_eq!(img[(1, 1)], egui::Color32::from_rgb(2, 2, 0), "sampled pixel");
+    }
+
+    #[test]
+    fn the_virtual_camera_is_never_an_input() {
+        let names = vec!["FaceTime HD".to_string(), crate::vcam::DEVICE_NAME.to_string(), "Cam Link".to_string()];
+        assert_eq!(usable(names, |n| n.clone()), vec!["FaceTime HD".to_string(), "Cam Link".to_string()], "only the loop-back camera is hidden");
+    }
+
+    #[test]
+    fn a_camera_number_is_the_n_th_usable_one_or_the_raw_position() {
+        let cams = ["a", "b", "c"];
+        assert!(matches!(chosen(&cams, 0), Choice::Usable(c) if *c == "a"));
+        assert!(matches!(chosen(&cams, 2), Choice::Usable(c) if *c == "c"));
+        assert!(matches!(chosen(&cams, 3), Choice::Raw(3)), "past the end the raw system position is the answer");
     }
 
     #[test]

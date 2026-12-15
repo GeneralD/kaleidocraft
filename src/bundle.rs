@@ -26,7 +26,7 @@ pub fn relaunch_as_bundle(args: &[String]) -> bool {
     };
     if !fresh || !plist.exists() {
         let _ = std::fs::remove_dir_all(&app);
-        if !write_bundle(&app, &exe) {
+        if !written_bundle(&app, &exe) {
             return false;
         }
     }
@@ -62,6 +62,18 @@ fn already_bundled(exe: &str) -> bool {
 #[cfg(target_os = "macos")]
 fn fresh_copy(exe: &std::fs::Metadata, inner: &std::fs::Metadata) -> bool {
     exe.len() == inner.len() && exe.modified().ok() <= inner.modified().ok()
+}
+
+/// A freshly written bundle, or nothing at all: a half-written one is worse than none,
+/// because the next start would mistake it for a finished one — same size, description in
+/// place — and keep reusing it, possibly unsigned, forever.
+#[cfg(target_os = "macos")]
+fn written_bundle(app: &std::path::Path, exe: &std::path::Path) -> bool {
+    if write_bundle(app, exe) {
+        return true;
+    }
+    let _ = std::fs::remove_dir_all(app);
+    false
 }
 
 /// The bundle itself: the program copied in, its description and icon, ad-hoc signed so the
@@ -129,6 +141,22 @@ mod tests {
             perms.set_mode(0o755);
             std::fs::set_permissions(&ro, perms)?;
         }
+        std::fs::remove_dir_all(&dir).ok();
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_leaves_nothing_behind() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kaleidocraft-halfwrite-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir)?;
+        let exe = dir.join("not-a-program");
+        std::fs::create_dir_all(&exe)?; // a directory cannot be copied in as the program
+        let app = dir.join("Test.app");
+        assert!(!write_bundle(&app, &exe), "a directory is not a program to copy");
+        assert!(app.exists(), "the write failed half way: the folder was already made");
+        assert!(!written_bundle(&app, &exe), "the answer is still no");
+        assert!(!app.exists(), "and the half-made bundle is gone, so the next start writes it clean");
         std::fs::remove_dir_all(&dir).ok();
         Ok(())
     }
