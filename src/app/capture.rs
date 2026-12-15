@@ -356,9 +356,9 @@ mod tests {
     #[test]
     fn a_photo_is_saved_and_the_flash_is_set() {
         let mut app = test_app();
+        let dir = crate::app::pages::isolated_photo_dir();
         app.full = Some(frame(8, 8));
         app.take_photo();
-        let dir = crate::app::pages::photo_dir();
         let photos: Vec<_> = std::fs::read_dir(&dir).map(|d| d.filter_map(|e| e.ok()).collect()).unwrap_or_default();
         assert_eq!(photos.len(), 1, "one photo in the folder");
         assert!(app.flash_at.is_some());
@@ -385,8 +385,8 @@ mod tests {
         }
         app.full = Some(camera::Frame { width: 8, height: 8, rgb });
         app.settings.mirror_preview = true;
+        let dir = crate::app::pages::isolated_photo_dir();
         app.take_photo();
-        let dir = crate::app::pages::photo_dir();
         let entry = std::fs::read_dir(&dir).ok().and_then(|mut d| d.next()).and_then(|e| e.ok());
         let Some(entry) = entry else { panic!("no photo written") };
         let img = image::open(entry.path()).map(|i| i.to_rgb8());

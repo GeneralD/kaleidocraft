@@ -16,9 +16,29 @@ use std::path::PathBuf;
 const PREFERENCES_WIDTH: f32 = 560.0;
 
 pub(super) fn photo_dir() -> PathBuf {
-    // The tests keep theirs apart from the person's.
+    // The tests keep theirs apart from the person's — and from one another's.
+    #[cfg(test)]
+    if let Some(dir) = TEST_PHOTO_DIR.with(|d| d.borrow().clone()) {
+        return dir;
+    }
     let base = if cfg!(test) { std::env::temp_dir().join(format!("kaleidocraft-test-{}", std::process::id())) } else { dirs::picture_dir().unwrap_or_else(std::env::temp_dir) };
     base.join("KaleidoCraft Photo")
+}
+
+/// A photo folder only this test thread writes to, so tests that save a picture never read
+/// another test's. Every call makes a fresh one, even for a reused thread.
+#[cfg(test)]
+pub(crate) fn isolated_photo_dir() -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!("kaleidocraft-test-{}-photos-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    TEST_PHOTO_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
+    dir
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_PHOTO_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 impl App {
