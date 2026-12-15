@@ -181,5 +181,9 @@ mod tests {
             assert_eq!(take_request(), Some(request));
             assert_eq!(take_request(), None);
         }
+        assert!(!quitting(), "asking is not quitting");
+        begin_quit();
+        assert!(quitting());
     }
 }
+

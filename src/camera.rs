@@ -186,7 +186,7 @@ mod tests {
     fn a_small_picture_is_copied_as_it_is() {
         let f = frame(4, 4);
         let img = make_preview(&f);
-        assert_eq!(img.size(), [4, 4]);
+        assert_eq!(img.resolution(), [4, 4]);
     }
 
     #[test]
@@ -194,7 +194,7 @@ mod tests {
         let w = PREVIEW_MAX_WIDTH * 2;
         let f = frame(w, 8);
         let img = make_preview(&f);
-        assert_eq!(img.size(), [w / 2, 4]);
+        assert_eq!(img.resolution(), [w / 2, 4]);
         // Pixel (1, 1) of the preview is pixel (2, 2) of the original: red 2, green 2.
         assert_eq!(img[(1, 1)], egui::Color32::from_rgb(2, 2, 0), "sampled pixel");
     }

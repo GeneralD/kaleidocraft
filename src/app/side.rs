@@ -323,11 +323,6 @@ mod tests {
         assert_eq!(virtual_camera_line(None, false).1, Tone::Quiet);
     }
 
-    fn running_app() -> crate::app::App {
-        let mut app = crate::app::test_window(|_, _| {}).into_state();
-        app.cam = Some(camera::CameraHandle::pretend());
-        app
-    }
 
     fn offer_frame(app: &mut crate::app::App) {
         let f = camera::Frame { width: 8, height: 8, rgb: vec![128u8; 8 * 8 * 3] };

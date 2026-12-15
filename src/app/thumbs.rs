@@ -158,4 +158,46 @@ mod tests {
         assert!(source.outdates(false, false) && !source.outdates(false, true));
         Ok(())
     }
+
+    #[test]
+    fn the_small_copy_steps_down_wide_pictures() {
+        let frame = camera::Frame { width: 768, height: 4, rgb: vec![7u8; 768 * 4 * 3] };
+        let (w, h, rgb, _) = small_copy(&frame);
+        assert_eq!((w, h), (192, 1));
+        assert_eq!(rgb.len(), w * h * 3);
+    }
+
+    #[test]
+    fn due_cards_are_drawn_on_the_graphics_card() {
+        let Some(gl) = crate::gpu::testgl::context() else { return };
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.gpu = crate::gpu::Gpu::new(gl).ok();
+        app.wanted = vec![1, 2];
+        let ctx = egui::Context::default();
+        app.draw_thumbs(&ctx);
+        assert!(app.thumbs.contains_key(&1) && app.thumbs.contains_key(&2), "both cards drawn");
+        assert!(matches!(app.thumbs.get(&1), Some((Thumb::Ready(_), _, _))), "a working filter paints");
+        assert!(app.wanted.is_empty(), "the wish list is taken over");
+        // Once drawn nothing is due, so the graphics card is left alone.
+        app.thumbs.clear();
+    }
+
+    #[test]
+    fn a_card_for_a_filter_that_cannot_run_is_marked_not_drawn() {
+        let Some(gl) = crate::gpu::testgl::context() else { return };
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.gpu = crate::gpu::Gpu::new(gl).ok();
+        if let Some(f) = app.filters.get_mut(1) {
+            std::sync::Arc::get_mut(f).map(|f| f.unsupported = Some("test".to_string()));
+        }
+        let supported = app.filters.get(1).is_some_and(|f| f.unsupported.is_none());
+        app.wanted = vec![1];
+        app.draw_thumbs(&egui::Context::default());
+        if supported {
+            // Nothing unsupported to check on this machine: the card still must be there.
+            assert!(app.thumbs.contains_key(&1));
+        } else {
+            assert!(matches!(app.thumbs.get(&1), Some((Thumb::Failed(_), _, _))));
+        }
+    }
 }

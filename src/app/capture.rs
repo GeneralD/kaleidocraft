@@ -422,4 +422,100 @@ mod tests {
         app.open_virtual_camera(&ctx);
         assert!(app.vcam.is_none());
     }
+
+    #[test]
+    fn a_frame_is_filtered_on_the_graphics_card() {
+        let Some(gl) = crate::gpu::testgl::context() else { return };
+        let mut app = test_app();
+        app.gpu = crate::gpu::Gpu::new(gl).ok();
+        app.filter_idx = 1;
+        let mut rgb = vec![0u8; 8 * 8 * 3];
+        for y in 0..8 {
+            for x in 4..8 {
+                for c in 0..3 {
+                    rgb[(y * 8 + x) * 3 + c] = 255;
+                }
+            }
+        }
+        offer(&mut app, camera::Frame { width: 8, height: 8, rgb });
+        app.pump();
+        assert!(app.full.is_some(), "the frame went through the pipeline");
+        assert!(app.effects_error.is_none(), "no effects trouble: {:?}", app.effects_error);
+    }
+
+    #[test]
+    fn effects_that_cannot_run_black_the_picture_when_the_background_is_replaced() {
+        let mut app = test_app();
+        // No graphics card: a replaced background must never show the room.
+        app.settings.effects.background = crate::effects::Background::Blur;
+        offer(&mut app, frame(8, 8));
+        app.pump();
+        let full = app.full.as_ref().expect("a frame");
+        assert!(full.rgb.iter().all(|v| *v == 0), "the room stays hidden");
+        assert!(app.effects_error.is_some(), "the failure is remembered");
+    }
+
+    #[test]
+    fn the_preview_is_updated_from_the_newest_frame() {
+        let mut app = test_app();
+        offer(&mut app, frame(8, 8));
+        app.pump();
+        let ctx = egui::Context::default();
+        app.update_preview(&ctx);
+        assert!(!app.preview_dirty, "the preview took the frame");
+    }
+
+    #[test]
+    fn recording_without_ffmpeg_or_a_frame_is_answered_in_words() {
+        let mut app = test_app();
+        // No picture yet: the answer is words, not a file.
+        app.toggle_recording();
+        assert!(app.recorder.is_none());
+        assert!(app.messages.texts().iter().any(|t| t.contains("Start the camera first")), "{:?}", app.messages.texts());
+    }
+
+    #[test]
+    fn a_recording_is_started_and_finished() {
+        let mut app = test_app();
+        app.full = Some(frame(8, 8));
+        app.toggle_recording();
+        if app.recorder.is_none() {
+            // A machine without ffmpeg is told so in words; either way nothing breaks.
+            assert!(app.messages.texts().iter().any(|t| t.contains("ffmpeg")), "{:?}", app.messages.texts());
+            return;
+        }
+        assert!(app.messages.texts().iter().any(|t| t.contains("Recording")), "{:?}", app.messages.texts());
+        offer(&mut app, frame(8, 8));
+        app.pump();
+        app.toggle_recording();
+        assert!(app.recorder.is_none(), "finishing hands the file over");
+        assert!(app.messages.texts().iter().any(|t| t.contains("Finishing")), "{:?}", app.messages.texts());
+    }
+
+    #[test]
+    fn the_second_preview_reuses_its_texture() {
+        let mut app = test_app();
+        let ctx = egui::Context::default();
+        offer(&mut app, frame(8, 8));
+        app.pump();
+        app.update_preview(&ctx);
+        assert!(app.cam_tex.is_some());
+        offer(&mut app, frame(8, 8));
+        app.pump();
+        app.update_preview(&ctx);
+        assert!(app.cam_tex.is_some(), "the same texture is drawn into again");
+    }
+
+    #[test]
+    fn the_virtual_camera_opens_once_the_camera_paints() {
+        let mut app = test_app();
+        app.cam = Some(camera::CameraHandle::pretend());
+        app.full = Some(frame(8, 8));
+        let ctx = egui::Context::default();
+        app.open_virtual_camera(&ctx);
+        assert!(app.vcam.is_some(), "the first picture opens the connection");
+        let before = app.vcam.as_ref().map(|v| v.state());
+        app.open_virtual_camera(&ctx);
+        assert_eq!(app.vcam.as_ref().map(|v| v.state()), before, "not opened twice");
+    }
 }
