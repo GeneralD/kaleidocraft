@@ -147,7 +147,11 @@ fn run(shared: &Shared, source: Arc<dyn Segments>, info: Info, wake: &dyn Fn()) 
                 .unwrap_or_else(Instant::now);
         }
         let tick = (began.elapsed().as_secs_f64() * fps) as u64;
-        let Some(index) = frame_index(mode, info.frames, tick) else {
+        // A clip played once always shows its last picture before it ends, even when this thread
+        // woke up late and the clock has already run past it.
+        let last = info.frames.checked_sub(1);
+        let owed = (mode == PlayMode::Once && shown != last).then_some(last).flatten();
+        let Some(index) = frame_index(mode, info.frames, tick).or(owed) else {
             *locked(&shared.state) = State::Ended;
             return;
         };
@@ -375,7 +379,12 @@ mod tests {
         let player = Player::start(Scripted::new(10), info(10), PlayMode::Loop, move || {
             counter.fetch_add(1, Ordering::Relaxed);
         });
-        shown(&player, Duration::from_millis(100));
+        // Until ten pictures have come, however slow the machine is (the limit only ends a hang).
+        let limit = Instant::now() + Duration::from_secs(20);
+        while woken.load(Ordering::Relaxed) < 10 && Instant::now() < limit {
+            player.take();
+            std::thread::sleep(Duration::from_millis(1));
+        }
         drop(player);
         let after = woken.load(Ordering::Relaxed);
         assert!(after >= 10, "{after}");
