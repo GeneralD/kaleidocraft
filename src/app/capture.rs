@@ -343,10 +343,14 @@ mod tests {
             shader: Some("this is not glsl at all".into()),
             unsupported: None,
         });
-        app.filters.insert(0, broken);
-        app.filter_idx = 0;
+        // Behind the "none" entry, so the fallback has somewhere real to land: inserting at 0
+        // would make the broken filter its own fallback and the test could not tell.
+        app.filters.insert(1, broken);
+        app.filter_idx = 1;
         let mut f = frame(4, 4);
         app.apply_filter(&mut f);
+        assert_eq!(app.filter_idx, 0, "the selection falls back");
+        assert_eq!(app.filters[app.filter_idx].id, "none", "to the empty filter");
         assert!(app.messages.texts().iter().any(|t| t.contains("Broken") && t.contains("stopped")), "the failure is said");
     }
 
