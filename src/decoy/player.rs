@@ -286,10 +286,23 @@ mod tests {
         seen
     }
 
+    /// The picture numbers taken until the player is no longer playing, however slow the machine
+    /// is (the wait is long only to end a hang), plus the one left when it stopped.
+    fn shown_to_the_end(player: &Player) -> Vec<u8> {
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut seen = vec![];
+        while Instant::now() < end && player.state() == State::Playing {
+            seen.extend(player.take().map(|f| f.rgb[0]));
+            std::thread::sleep(Duration::from_micros(300));
+        }
+        seen.extend(player.take().map(|f| f.rgb[0]));
+        seen
+    }
+
     #[test]
     fn a_clip_played_once_shows_its_pictures_in_order_and_ends() {
         let player = Player::start(Scripted::new(40), info(40), PlayMode::Once, || {});
-        let seen = shown(&player, Duration::from_millis(400));
+        let seen = shown_to_the_end(&player);
         assert_eq!(player.state(), State::Ended);
         // One replaced before it is taken may be missed, but none is seen twice or out of order,
         // and the first and the last are seen.
@@ -351,7 +364,7 @@ mod tests {
             delay: Duration::from_millis(30),
         });
         let player = Player::start(source, info(30), PlayMode::Once, || {});
-        let seen = shown(&player, Duration::from_millis(600));
+        let seen = shown_to_the_end(&player);
         assert_eq!(seen.last(), Some(&29), "{seen:?}");
     }
 
