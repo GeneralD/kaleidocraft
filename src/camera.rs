@@ -66,6 +66,13 @@ impl CameraHandle {
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
+
+    /// A handle with no camera behind it, for the tests: `camera_on` answers true and nothing
+    /// ever turns the machine's camera light on.
+    #[cfg(test)]
+    pub(crate) fn pretend() -> CameraHandle {
+        CameraHandle { stop: Arc::new(AtomicBool::new(false)) }
+    }
 }
 
 impl Drop for CameraHandle {
@@ -157,3 +164,46 @@ pub fn start(index: usize, tx: Sender<CamMsg>, shared: Arc<Shared>, repaint: egu
     });
     CameraHandle { stop }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(w: usize, h: usize) -> Frame {
+        // Every pixel its own colour: x in red, y in green, so a wrong pick shows.
+        let mut rgb = vec![0u8; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 3;
+                rgb[i] = x as u8;
+                rgb[i + 1] = y as u8;
+            }
+        }
+        Frame { width: w, height: h, rgb }
+    }
+
+    #[test]
+    fn a_small_picture_is_copied_as_it_is() {
+        let f = frame(4, 4);
+        let img = make_preview(&f);
+        assert_eq!(img.size(), [4, 4]);
+    }
+
+    #[test]
+    fn a_wide_picture_is_stepped_down() {
+        let w = PREVIEW_MAX_WIDTH * 2;
+        let f = frame(w, 8);
+        let img = make_preview(&f);
+        assert_eq!(img.size(), [w / 2, 4]);
+        // Pixel (1, 1) of the preview is pixel (2, 2) of the original: red 2, green 2.
+        assert_eq!(img[(1, 1)], egui::Color32::from_rgb(2, 2, 0), "sampled pixel");
+    }
+
+    #[test]
+    fn a_handle_without_a_camera_stops_cleanly() {
+        let h = CameraHandle::pretend();
+        h.stop();
+        drop(h);
+    }
+}
+
