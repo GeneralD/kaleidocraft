@@ -102,11 +102,16 @@ fn effects_from(list: &str) -> Effects {
 
 impl App {
     pub(super) fn prepare_shot(&mut self, path: String) {
-        let var = |name: &str| std::env::var(name).unwrap_or_default();
-        let idle = std::env::var_os("KALEIDOCRAFT_IDLE").is_some();
-        let search = std::env::var("KALEIDOCRAFT_SEARCH").ok();
+        self.prepare_shot_vars(path, &|name: &str| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()));
+    }
+
+    /// The same, with the environment handed in: the tests never touch the real one.
+    fn prepare_shot_vars(&mut self, path: String, env: &dyn Fn(&str) -> Option<String>) {
+        let var = |name: &str| env(name).unwrap_or_default();
+        let idle = env("KALEIDOCRAFT_IDLE").is_some();
+        let search = env("KALEIDOCRAFT_SEARCH");
         self.shot = Some(Shot { path, source: source_picture(), ready_at: None, idle, search });
-        self.cam_error = std::env::var("KALEIDOCRAFT_CAMERA_ERROR").ok().filter(|_| idle);
+        self.cam_error = env("KALEIDOCRAFT_CAMERA_ERROR").filter(|_| idle);
         if !idle {
             self.cam_status = "Camera started!".into();
         }
@@ -249,5 +254,90 @@ mod tests {
         assert!(asked.recv_timeout(std::time::Duration::from_secs(5))?.contains("q=calm%20lake"));
         assert!(app.shot.as_ref().is_some_and(|shot| shot.search.is_none()), "asked once");
         Ok(())
+    }
+
+    fn vars(pairs: &[(&str, &str)]) -> Box<dyn Fn(&str) -> Option<String>> {
+        let owned: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        Box::new(move |name: &str| owned.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()))
+    }
+
+    #[test]
+    fn the_sample_picture_has_sky_a_sun_hills_and_bars() {
+        let (w, h, rgb) = sample_picture();
+        assert_eq!(rgb.len(), w * h * 3);
+        let px = |x: usize, y: usize| {
+            let i = (y * w + x) * 3;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        // The sun is in the top left sky, the hills green below the middle, the bars along the bottom.
+        assert!(px(w / 5, h / 4)[0] > 200, "the sun is warm");
+        assert!(px(w / 2, h * 3 / 4)[1] > px(w / 2, h * 3 / 4)[0], "the hills are green");
+        let top = px(w / 2, h / 8);
+        assert!(top[2] > top[0], "the sky is blue");
+        assert_ne!(px(w / 12, h - 2), px(w * 11 / 12, h - 2), "the bars change colour");
+    }
+
+    #[test]
+    fn effects_words_pick_blur_scenes_touch_ups_and_looks() {
+        let fx = effects_from("blur");
+        assert_eq!(fx.background, Background::Blur);
+        let scene = effects::SCENES.first().map(|s| s.1).unwrap_or("");
+        let fx = effects_from(scene);
+        assert_eq!(fx.background, Background::Scene(scene.to_string()));
+        let fx = effects_from("subtle");
+        assert!(fx.smooth > 0.0 || fx.under_eye > 0.0 || fx.bright_eyes > 0.0, "a touch-up sets its sliders");
+        let unknown = effects_from("not-a-thing");
+        assert!(unknown.is_off(), "unknown words keep everything off: {unknown:?}");
+    }
+
+    #[test]
+    fn a_shot_is_prepared_from_its_variables() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        let env = vars(&[
+            ("KALEIDOCRAFT_IDLE", "1"),
+            ("KALEIDOCRAFT_CAMERA_ERROR", "no camera here"),
+            ("KALEIDOCRAFT_EFFECTS", "blur"),
+            ("KALEIDOCRAFT_FAVORITES", "mono"),
+            ("KALEIDOCRAFT_MY_LOOKS", "everyday,party*"),
+            ("KALEIDOCRAFT_TAB", "face"),
+            ("KALEIDOCRAFT_CATEGORY", "mine"),
+        ]);
+        app.prepare_shot_vars("x.png".into(), &env);
+        assert!(app.shot.as_ref().is_some_and(|s| !s.running()), "idle shots do not run");
+        assert_eq!(app.cam_error.as_deref(), Some("no camera here"));
+        assert_eq!(app.settings.effects.background, Background::Blur);
+        assert_eq!(app.settings.favorite_filters, vec!["mono".to_string()]);
+        assert_eq!(app.settings.saved_looks.len(), 2);
+        assert!(app.settings.saved_looks[1].favorite && app.settings.saved_looks[1].name == "party");
+        assert!(!app.settings.saved_looks[0].favorite);
+        assert_eq!(app.tab, Tab::Face);
+        assert_eq!(app.face_section, FaceSection::Mine);
+    }
+
+    #[test]
+    fn a_running_shot_says_the_camera_started_and_picks_filters() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        let id = app.filters.get(1).map(|f| f.id.clone()).unwrap_or_default();
+        let env = vars(&[("KALEIDOCRAFT_FILTER", id.as_str()), ("KALEIDOCRAFT_TAB", "background"), ("KALEIDOCRAFT_CATEGORY", "adjust")]);
+        app.prepare_shot_vars("x.png".into(), &env);
+        assert_eq!(app.cam_status, "Camera started!");
+        assert_eq!(app.filter_idx, 1, "the named filter is on");
+        assert_eq!(app.tab, Tab::Background);
+        assert!(app.shot.as_ref().is_some_and(|s| s.running()));
+    }
+
+    #[test]
+    fn the_frame_is_fed_until_the_wait_is_over() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        let env = vars(&[]);
+        app.prepare_shot_vars("x.png".into(), &env);
+        let ctx = egui::Context::default();
+        app.frames = 1;
+        app.drive_shot(&ctx);
+        assert!(app.cam_shared.raw.lock().is_ok_and(|mut s| s.take().is_some()), "the still picture is fed as a camera frame");
+        // Past the longest wait the shot is made ready no matter what answered.
+        app.frames = LONGEST_WAIT;
+        app.drive_shot(&ctx);
+        assert!(app.shot.as_ref().is_some_and(|s| s.ready_at.is_some()));
     }
 }
