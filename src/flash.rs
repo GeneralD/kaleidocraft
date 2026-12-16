@@ -50,7 +50,8 @@ fn lights(rgb: &[u8], width: usize, height: usize) -> (Vec<f32>, [f32; PARTS]) {
 }
 
 /// Whether `after` has the light where `before` had the dark, over a picture with enough of both.
-/// Motion and noise do not do this; bands or patterns swapping places do.
+/// Noise and ordinary motion do not do this; bands or patterns swapping places do, and so does a
+/// regular stripe pattern sliding fast, which is flashing all the same and held like it.
 fn opposed(before: &[f32], after: &[f32]) -> bool {
     if before.len() != after.len() || before.is_empty() {
         return false;
@@ -112,6 +113,7 @@ impl Guard {
     /// picture must not stand in for it. The turns counted so far stay.
     pub fn forget_picture(&mut self) {
         self.held = None;
+        self.pixels.clear();
     }
 
     /// Count the picture `rgb`, which goes out at `now`. With `limit`, a picture that would flash

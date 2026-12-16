@@ -588,6 +588,8 @@ impl App {
         // The clip's picture with the FX on it goes with the clip.
         self.fx.over = None;
         self.forget_held();
+        // A picture of the clip still owed must not go out after it.
+        self.fx.sent_clean = None;
         // The preview goes back to what the camera shows (or to the fade from the clip).
         self.preview_dirty = true;
         match self.decoy.last_sent.take() {
@@ -598,8 +600,6 @@ impl App {
                 })
             }
             _ => {
-                // Black is what is sent now, not the clip.
-                self.fx.sent_clean = None;
                 if let Some(v) = &self.vcam {
                     v.blank();
                 }

@@ -138,6 +138,11 @@ impl App {
             if let Some(v) = &self.vcam {
                 v.push(&rgb, width, height);
             }
+            // Where the preview shows the camera, it shows what went out: a held picture may
+            // still be on it, and a stopped camera sends no other.
+            if self.full.is_some() && self.decoy.on_air().is_none() {
+                self.full = Some(Frame { width, height, rgb: rgb.clone() });
+            }
             self.decoy.replace_mix(Frame { width, height, rgb });
             self.fx.over = None;
             self.preview_dirty = true;
@@ -695,6 +700,7 @@ mod tests {
         }
         assert!(app.fx.sent_clean.is_some(), "the held picture is owed");
         let before = sent(&seen, 0).len();
+        app.full = Some(picture(0));
         app.fx.running = Some((negative, Instant::now() - Duration::from_secs(5)));
         app.pump_fx(&ctx);
         assert!(app.fx.sent_clean.is_some(), "it waits");
@@ -704,6 +710,7 @@ mod tests {
             app.pump_fx(&ctx);
         }
         assert!(app.fx.sent_clean.is_none() && sent(&seen, before + 1).len() > before, "and then goes out");
+        assert_eq!(app.full.as_ref().map(|f| f.rgb[0]), Some(255), "and the preview shows it too");
     }
 
     #[test]
