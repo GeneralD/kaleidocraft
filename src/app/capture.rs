@@ -58,6 +58,8 @@ impl App {
         self.preview_dirty = false;
         // A clip that plays goes on without the camera; only the live picture ends here.
         self.decoy.cancel_fade();
+        self.decoy.keep_mixed(None);
+        self.forget_held();
         if let (Some(v), false) = (&self.vcam, self.decoy_playing()) {
             v.blank();
         }

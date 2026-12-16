@@ -1,32 +1,42 @@
-//! A limit on flashing, whatever makes it: an effect over a striped room, or one effect fired
-//! after another. A picture that would swing the brightness of the whole picture, or of a ninth
-//! of it, more than three times back and forth within a second is not let out; the one before it
-//! stays instead (WCAG 2.3.1).
+//! A limit on flashing around the effects, whatever makes it there: an effect over a striped
+//! room, or one effect fired after another. A picture that would swing the brightness more than
+//! three times back and forth within a second is not let out; the one before it stays instead
+//! (WCAG 2.3.1). Without an effect nothing is held back.
 
 use std::collections::VecDeque;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-/// The whole picture and its ninths.
-const PARTS: usize = 10;
+/// The whole picture and its ninths, judged by their average brightness.
+const AVERAGES: usize = 10;
+/// Small cells, judged together: an inversion can leave every average as it was.
+const COLUMNS: usize = 16;
+const ROWS: usize = 12;
+const PARTS: usize = AVERAGES + COLUMNS * ROWS;
+/// This many cells turning at once are too many.
+const AREA: usize = COLUMNS * ROWS / 4;
 /// A change of this much relative luminance counts.
 const SWING: f32 = 0.1;
 /// Turns of the brightness within [`SPAN`]: a flash is a pair of opposing changes.
 const MOST: usize = 6;
 const SPAN: Duration = Duration::from_secs(1);
-/// Only every so many pixels are looked at; odd, so that stripes are not stepped over.
-const STRIDE: usize = 7;
+/// About this many pixels of a cell are looked at: fewer, and fine noise would look like a change.
+const SAMPLES: usize = 256;
 
 static LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| std::array::from_fn(|v| (v as f32 / 255.0).powf(2.2)));
 
-/// The relative luminance of the parts of an RGB picture.
+/// The relative luminance of the parts of an RGB picture: the averages first, then the cells.
 fn lights(rgb: &[u8], width: usize, height: usize) -> [f32; PARTS] {
     let (w, h) = (width.max(1), height.max(1));
+    // Odd, so that stripes are not stepped over.
+    let stride = (w * h / (COLUMNS * ROWS * SAMPLES)) | 1;
     let mut sums = [(0.0f32, 0u32); PARTS];
-    for (i, p) in rgb.as_chunks::<3>().0.iter().enumerate().step_by(STRIDE) {
+    for (i, p) in rgb.as_chunks::<3>().0.iter().enumerate().step_by(stride) {
         let light = 0.2126 * LINEAR[usize::from(p[0])] + 0.7152 * LINEAR[usize::from(p[1])] + 0.0722 * LINEAR[usize::from(p[2])];
-        let tile = (i / w * 3 / h).min(2) * 3 + (i % w * 3 / w).min(2);
-        for at in [tile, PARTS - 1] {
+        let (x, y) = (i % w, i / w);
+        let ninth = (y * 3 / h).min(2) * 3 + (x * 3 / w).min(2);
+        let cell = AVERAGES + (y * ROWS / h).min(ROWS - 1) * COLUMNS + (x * COLUMNS / w).min(COLUMNS - 1);
+        for at in [ninth, AVERAGES - 1, cell] {
             sums[at] = (sums[at].0 + light, sums[at].1 + 1);
         }
     }
@@ -58,8 +68,13 @@ impl Part {
     }
 }
 
+impl Default for Guard {
+    fn default() -> Self {
+        Self { parts: std::array::from_fn(|_| Part::default()), held: None, seen: None }
+    }
+}
+
 /// The limit for one stream of pictures.
-#[derive(Default)]
 pub struct Guard {
     parts: [Part; PARTS],
     /// The last picture let out, with its size.
@@ -69,6 +84,12 @@ pub struct Guard {
 }
 
 impl Guard {
+    /// Forget the last picture let out: what is sent comes from somewhere else now, and the old
+    /// picture must not stand in for it. The turns counted so far stay.
+    pub fn forget_picture(&mut self) {
+        self.held = None;
+    }
+
     /// Count the picture `rgb`, which goes out at `now`. With `limit`, a picture that would flash
     /// too often is replaced by the one before.
     pub fn pass(&mut self, rgb: &mut Vec<u8>, width: usize, height: usize, now: Instant, limit: bool) {
@@ -84,7 +105,9 @@ impl Guard {
                 part.turns.pop_front();
             }
         }
-        let too_many = self.parts.iter().zip(lights).any(|(part, light)| part.turns.len() >= MOST && part.turns_at(light));
+        let over: [bool; PARTS] = std::array::from_fn(|i| self.parts[i].turns.len() >= MOST && self.parts[i].turns_at(lights[i]));
+        let (averages, cells) = over.split_at(AVERAGES);
+        let too_many = averages.contains(&true) || cells.iter().filter(|c| **c).count() >= AREA;
         if limit
             && too_many
             && let Some((_, _, before)) = self.held.as_ref().filter(|(w, h, _)| (*w, *h) == (width, height))
@@ -111,6 +134,28 @@ mod tests {
 
     fn flat(value: u8) -> Vec<u8> {
         vec![value; 30 * 30 * 3]
+    }
+
+    /// Black and white bands of equal area: swapping them keeps the brightness of the whole.
+    fn bands(shift: u32) -> Vec<u8> {
+        (0..64 * 48 * 3).map(|i| if (i / (64 * 3) / 8 + shift).is_multiple_of(2) { 0 } else { 255 }).collect()
+    }
+
+    #[test]
+    fn bands_that_swap_are_held_though_the_picture_stays_as_bright() {
+        let (mut guard, start) = (Guard::default(), Instant::now());
+        let out: Vec<Vec<u8>> = (0..10)
+            .map(|n| {
+                let mut rgb = bands(n % 2);
+                guard.pass(&mut rgb, 64, 48, at(start, n), true);
+                rgb
+            })
+            .collect();
+        assert_eq!(out[7], out[6], "held");
+        guard.forget_picture();
+        let mut other = bands(1);
+        guard.pass(&mut other, 64, 48, at(start, 10), true);
+        assert_eq!(other, bands(1), "nothing to hold after the source changed");
     }
 
     #[test]

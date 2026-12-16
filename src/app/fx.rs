@@ -92,6 +92,11 @@ impl App {
         }
     }
 
+    /// What is sent comes from somewhere else now: the flash limit must not repeat an old picture.
+    pub(super) fn forget_held(&mut self) {
+        self.fx.guards.iter_mut().for_each(flash::Guard::forget_picture);
+    }
+
     /// Keep pictures coming while an effect runs, and put the plain one back when it is over.
     pub(super) fn pump_fx(&mut self, ctx: &egui::Context) {
         let Some((at, began)) = self.fx.running else {
@@ -102,6 +107,8 @@ impl App {
             self.fx.running = None;
             self.stand_in_at = None;
             self.settle_fx();
+            // The plain picture follows; the last one with the effect must not stand in for it.
+            self.forget_held();
             self.preview_dirty = true;
         }
         ctx.request_repaint();
@@ -632,5 +639,23 @@ mod tests {
         app.pump_fx(&egui::Context::default());
         assert_eq!(app.decoy.on_air().map(|f| f.rgb.clone()), plain, "the preview of the fade is plain again");
         assert!(sent(&seen, before + 1).len() > before);
+    }
+
+    /// The limit is a safety net: no effect on its own over an ordinary picture meets it.
+    #[test]
+    fn no_single_effect_is_held_back_over_the_sample_portrait() {
+        let Some(mut gpu) = crate::gpu::testgl::gpu() else { return };
+        let (w, h, portrait) = stand_in::small();
+        for (at, b) in BURSTS.iter().enumerate() {
+            let (mut guard, start) = (flash::Guard::default(), Instant::now());
+            for n in 0..(b.lasts.as_millis() * 30 / 1000) {
+                let time = n as f32 / 30.0;
+                let out = drawn(&mut gpu, at, portrait, (*w, *h), time, (time / b.lasts.as_secs_f32()).min(1.0));
+                assert!(out.is_ok(), "{}: {:?}", b.id, out.as_ref().err());
+                let mut let_out = out.clone().unwrap_or_default();
+                guard.pass(&mut let_out, *w, *h, start + Duration::from_millis(n as u64 * 1000 / 30), true);
+                assert!(Ok(let_out) == out, "{} is held at {time:.2}", b.id);
+            }
+        }
     }
 }

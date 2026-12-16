@@ -389,22 +389,15 @@ impl App {
         let (state, picture) = (playing.player.state(), playing.player.take());
         if let Some(frame) = picture {
             // The clip's picture is kept as it is; the FX goes on the copy that is sent and shown.
-            let over = self.fx.running.map(|_| {
-                let mut rgb = frame.rgb.clone();
-                self.burst_over(&mut rgb, frame.width, frame.height, Stream::Sent);
-                crate::camera::Frame { width: frame.width, height: frame.height, rgb }
-            });
-            self.fx.sent_clean = over.as_ref().map(|_| crate::camera::Frame { width: frame.width, height: frame.height, rgb: frame.rgb.clone() });
-            if over.is_none() {
-                // Counted for the flash limit of an effect fired next.
-                let mut rgb = frame.rgb.clone();
-                self.burst_over(&mut rgb, frame.width, frame.height, Stream::Sent);
-            }
+            // The copy is also what the flash limit lets out.
+            let mut rgb = frame.rgb.clone();
+            self.burst_over(&mut rgb, frame.width, frame.height, Stream::Sent);
+            let (width, height) = (frame.width, frame.height);
+            self.fx.sent_clean = self.fx.running.map(|_| crate::camera::Frame { width, height, rgb: frame.rgb.clone() });
             if let Some(v) = &self.vcam {
-                let sent = over.as_ref().unwrap_or(&frame);
-                v.push(&sent.rgb, sent.width, sent.height);
+                v.push(&rgb, width, height);
             }
-            self.fx.over = over;
+            self.fx.over = (rgb != frame.rgb).then_some(crate::camera::Frame { width, height, rgb });
             self.decoy.last_sent = Some(frame);
             self.decoy.sent_serial += 1;
             // The preview shows what is sent, not the camera.
@@ -561,6 +554,7 @@ impl App {
 
     /// Send the clip now, whatever the virtual camera is doing.
     pub(super) fn start_playing(&mut self, ctx: &egui::Context, id: &str) {
+        self.forget_held();
         let Some(clip) = self.decoy.store.clip(id).cloned().filter(|c| c.frames > 0) else {
             return;
         };
@@ -591,6 +585,7 @@ impl App {
         std::thread::spawn(move || drop(playing));
         // The clip's picture with the FX on it goes with the clip.
         self.fx.over = None;
+        self.forget_held();
         // The preview goes back to what the camera shows (or to the fade from the clip).
         self.preview_dirty = true;
         match self.decoy.last_sent.take() {
