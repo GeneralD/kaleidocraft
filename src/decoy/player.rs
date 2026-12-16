@@ -358,11 +358,8 @@ mod tests {
         assert_eq!(player.state(), State::Playing);
         // The turning picture itself may fall between two looks on a busy machine, so the turn is
         // told by the sequence: up to near the end, and then down again.
-        let top = seen.iter().copied().max().unwrap_or(0);
-        assert!(
-            top >= 15 && seen.iter().skip_while(|n| **n != top).any(|n| *n < top),
-            "it went up and came back: {seen:?}"
-        );
+        let turned = seen.windows(2).any(|pair| pair[0] >= 15 && pair[1] < pair[0]);
+        assert!(turned, "it went up and came back: {seen:?}");
         let asked = locked(&source.asked).clone();
         assert!(asked.contains(&0) && asked.contains(&1), "{asked:?}");
         assert!(asked.len() > 2, "{asked:?}");
