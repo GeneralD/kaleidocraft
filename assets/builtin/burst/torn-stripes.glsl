@@ -1,7 +1,7 @@
 // Torn Stripes - red, yellow and pink lines tear down the picture
 uniform float progress;
 vec3 effect(vec2 uv) {
-    float tick = floor(time * 14.0);
+    float tick = floor(time * 2.0);
     float column = floor(uv.x * 90.0);
     float pick = hash(vec2(column, tick));
     vec3 tint = pick < 0.33 ? vec3(1.0, 0.08, 0.12) : pick < 0.66 ? vec3(1.0, 0.88, 0.05) : vec3(1.0, 0.18, 0.66);

@@ -1,6 +1,7 @@
 //! Decoy in the window: recording a clip, sending one to the virtual camera in place of the live
 //! picture, and the fade back to live. The tab that shows it all is in `decoy_tab`.
 
+use super::fx::Stream;
 use super::capture::unix_seconds;
 use super::delete::{Doomed, confirmed};
 use super::toasts::{Action, Toast};
@@ -174,6 +175,13 @@ impl Decoy {
         self.mixed = mixed;
     }
 
+    /// Put `clean` in place of a kept mix, which has an effect on it that is over now.
+    pub(super) fn replace_mix(&mut self, clean: Frame) {
+        if self.mixed.is_some() {
+            self.mixed = Some(clean);
+        }
+    }
+
     /// The live picture is gone, so a fade back to it has nothing to fade to.
     pub(super) fn cancel_fade(&mut self) {
         self.fade = None;
@@ -223,11 +231,12 @@ impl App {
             self.say("Saving the Decoy clip...");
             return;
         }
-        // The card's picture is taken from the camera picture without FX.
-        let Some(frame) = self.fx.clean.as_ref().or(self.full.as_ref()) else {
+        let Some(live) = self.full.as_ref() else {
             self.say("Start the camera first");
             return;
         };
+        // The card's picture is taken from the camera picture without FX.
+        let frame = self.fx.clean.as_ref().unwrap_or(live);
         if ffmpeg_path().is_none() {
             self.show(
                 Toast::error("Recording a Decoy clip needs ffmpeg, which was not found.")
@@ -380,16 +389,14 @@ impl App {
         let (state, picture) = (playing.player.state(), playing.player.take());
         if let Some(frame) = picture {
             // The clip's picture is kept as it is; the FX goes on the copy that is sent and shown.
-            let over = self.fx.running.map(|_| {
-                let mut rgb = frame.rgb.clone();
-                self.burst_over(&mut rgb, frame.width, frame.height);
-                crate::camera::Frame { width: frame.width, height: frame.height, rgb }
-            });
+            // The copy is also what the flash limit lets out.
+            let mut rgb = frame.rgb.clone();
+            self.burst_over(&mut rgb, frame.width, frame.height, Stream::Sent);
+            let (width, height) = (frame.width, frame.height);
             if let Some(v) = &self.vcam {
-                let sent = over.as_ref().unwrap_or(&frame);
-                v.push(&sent.rgb, sent.width, sent.height);
+                v.push(&rgb, width, height);
             }
-            self.fx.over = over;
+            self.fx.over = (rgb != frame.rgb).then_some(crate::camera::Frame { width, height, rgb });
             self.decoy.last_sent = Some(frame);
             self.decoy.sent_serial += 1;
             // The preview shows what is sent, not the camera.
@@ -550,6 +557,9 @@ impl App {
             return;
         };
         self.decoy.waiting = None;
+        // A live picture still owed to the others must not go out in the middle of the clip.
+        self.fx.sent_clean = None;
+        self.fx.over = None;
         let player = self.clip_player(ctx, &clip);
         // The earlier clip's thread may be busy with ffmpeg: it is let go of off the window thread.
         if let Some(old) = self.decoy.playing.take() {
@@ -576,6 +586,8 @@ impl App {
         std::thread::spawn(move || drop(playing));
         // The clip's picture with the FX on it goes with the clip.
         self.fx.over = None;
+        // A picture of the clip still owed must not go out after it.
+        self.fx.sent_clean = None;
         // The preview goes back to what the camera shows (or to the fade from the clip).
         self.preview_dirty = true;
         match self.decoy.last_sent.take() {
@@ -586,6 +598,7 @@ impl App {
                 })
             }
             _ => {
+                self.blank_held();
                 if let Some(v) = &self.vcam {
                     v.blank();
                 }
@@ -863,6 +876,9 @@ mod tests {
         app.page = Page::Main;
         app.tab = Tab::Decoy;
         app.full = Some(picture(8, 8, 90));
+        // A stand-in for the virtual camera: without one the Decoy opens the real one, and stops
+        // on a machine that has none.
+        app.vcam = Some(live_vcam(&Arc::new(Mutex::new(vec![]))));
         app.decoy_demo(Demo::Playing);
         let ctx = egui::Context::default();
         let id = app.decoy.playing_id().map(str::to_string).unwrap_or_default();

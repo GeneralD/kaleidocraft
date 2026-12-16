@@ -1,5 +1,6 @@
 //! What happens to camera pictures: effects, filter, then recording, virtual camera and preview.
 
+use super::fx::Stream;
 use super::{Action, App, Toast, stand_in};
 use crate::effects::Background;
 use crate::{camera, filters, recorder, vcam};
@@ -46,14 +47,24 @@ impl App {
         self.cam_shared = Arc::new(camera::Shared::new());
         self.cam_tex = None;
         self.full = None;
+        self.fx.clean = None;
+        // A clip that plays is still what is sent.
+        if !self.decoy_playing() {
+            self.fx.sent_clean = None;
+        }
         self.card_source = Default::default();
         self.thumbs.clear();
         self.studio = Default::default();
         self.preview_dirty = false;
         // A clip that plays goes on without the camera; only the live picture ends here.
         self.decoy.cancel_fade();
-        if let (Some(v), false) = (&self.vcam, self.decoy_playing()) {
-            v.blank();
+        self.decoy.keep_mixed(None);
+        // A clip that plays is still on the others' screen, so it stays the picture to hold.
+        if !self.decoy_playing() {
+            self.blank_held();
+            if let Some(v) = &self.vcam {
+                v.blank();
+            }
         }
         self.cam_status = "Camera not started".into();
     }
@@ -165,12 +176,12 @@ impl App {
         };
         let (width, height) = (frame.width, frame.height);
         self.fx.clean = self.fx.running.map(|_| camera::Frame { width, height, rgb: frame.rgb.clone() });
-        self.burst_over(&mut frame.rgb, width, height);
+        self.burst_over(&mut frame.rgb, width, height, if live { Stream::Sent } else { Stream::Kept });
         if let Some(rec) = &self.recorder {
             rec.push(&frame.rgb, width, height);
         }
         if let Some(rgb) = mixed.as_mut() {
-            self.burst_over(rgb, width, height);
+            self.burst_over(rgb, width, height, Stream::Sent);
         }
         if let (Some(rgb), Some(v)) = (mixed.as_ref().or(live.then_some(&frame.rgb)), &self.vcam) {
             v.push(rgb, width, height);
@@ -179,6 +190,11 @@ impl App {
         self.decoy.keep_mixed(mixed.map(|rgb| camera::Frame { width, height, rgb }));
         self.full = Some(frame);
         self.preview_dirty = true;
+    }
+
+    #[cfg(test)]
+    pub(super) fn process_stand_in_for_test(&mut self) {
+        self.process_stand_in();
     }
 
     /// Without a camera the sample portrait stands in. It goes to the preview and nowhere else:
@@ -192,7 +208,7 @@ impl App {
         let mut frame = camera::Frame { width, height, rgb };
         self.apply_effects(&mut frame);
         self.apply_filter(&mut frame);
-        self.burst_over(&mut frame.rgb, width, height);
+        self.burst_over(&mut frame.rgb, width, height, Stream::Kept);
         self.stand_in = Some(frame);
         self.preview_dirty = true;
     }

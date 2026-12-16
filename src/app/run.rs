@@ -300,6 +300,16 @@ mod tests {
     }
 
     #[test]
+    fn the_fx_tab_is_drawn_in_the_main_window() {
+        let mut window = crate::app::test_window(|ui, app| app.drawn(ui));
+        window.state_mut().page = Page::Main;
+        window.state_mut().tab = crate::app::Tab::Fx;
+        window.step();
+        window.step();
+        assert!(window.query_all_by_label("Color Bars").next().is_some());
+    }
+
+    #[test]
     fn the_startup_sequence_runs_frame_by_frame() {
         let mut window = crate::app::test_window(|ui, app| app.drawn(ui));
         window.state_mut().page = Page::Main;
