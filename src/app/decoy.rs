@@ -655,6 +655,11 @@ impl App {
 
     /// Tell the menu-bar item whether a clip plays, when that has changed.
     pub(super) fn tell_menu_bar(&mut self) {
+        let favorites = self.menu_favorites();
+        if self.menu_favorites_told.as_ref() != Some(&favorites) {
+            crate::menu_bar::set_favorites(favorites.clone());
+            self.menu_favorites_told = Some(favorites);
+        }
         let playing = self.decoy_playing();
         if self.decoy.menu_told.replace(playing) != Some(playing) {
             crate::menu_bar::decoy_playing(playing);

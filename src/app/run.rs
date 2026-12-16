@@ -41,7 +41,7 @@ impl App {
             ctx.request_repaint();
         }
         if self.frames == 3 {
-            menu_bar::set(self.settings.menu_bar_only, ctx);
+            self.show_menu_bar(ctx);
             if !self.settings.menu_bar_only {
                 bring_forward(ctx);
             }
@@ -72,6 +72,8 @@ impl App {
                 bring_forward(ctx);
             }
             Some(menu_bar::Request::Decoy) => self.toggle_decoy(ctx),
+            Some(menu_bar::Request::Fx(at)) if at < crate::burst::BURSTS.len() => self.fire(at),
+            Some(menu_bar::Request::Fx(_)) => {}
             Some(menu_bar::Request::Quit) => {
                 menu_bar::begin_quit();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -86,14 +88,28 @@ impl App {
     }
 
     /// Apply the menu-bar switch from Settings; turning it off brings the window back.
-    pub(super) fn apply_menu_bar_mode(&self, ctx: &egui::Context) {
-        menu_bar::set(self.settings.menu_bar_only, ctx);
+    pub(super) fn apply_menu_bar_mode(&mut self, ctx: &egui::Context) {
+        self.show_menu_bar(ctx);
         if !self.settings.menu_bar_only {
             bring_forward(ctx);
         }
     }
 
+    /// The menu-bar item is there in menu-bar mode, and whenever a shortcut is to open it.
+    fn show_menu_bar(&mut self, ctx: &egui::Context) {
+        // A screenshot run takes no shortcut from the person's own copy of the app.
+        let shortcut = if self.shot.is_none() { self.settings.menu_shortcut.clone() } else { String::new() };
+        menu_bar::set(self.settings.menu_bar_only, self.settings.menu_bar_only || !shortcut.is_empty(), ctx);
+        if let Err(e) = menu_bar::set_shortcut(&shortcut) {
+            self.say_error(format!("Can't use {} to open the menu: {e}", menu_bar::shortcut::shown(&shortcut)));
+        }
+    }
+
     fn hotkeys(&mut self, ctx: &egui::Context) {
+        // While a new shortcut is being typed, its keys are not commands.
+        if self.recording_shortcut {
+            return;
+        }
         use egui::Key::*;
         if pressed_with_command(ctx, Comma) {
             self.page = Page::Settings;

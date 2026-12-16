@@ -7,6 +7,7 @@ use super::{App, Page, Tab, stand_in};
 use crate::burst::{self, BURSTS};
 use crate::camera::{self, Frame};
 use crate::gpu::{Gpu, Params};
+use crate::menu_bar::Favorite;
 use crate::theme::pal;
 use eframe::egui::{self, RichText};
 use std::collections::HashMap;
@@ -104,6 +105,17 @@ impl App {
                 self.fire(at);
             }
         }
+    }
+
+    /// The favorite effects in the order of their keys, for the menu-bar item.
+    pub(super) fn menu_favorites(&self) -> Vec<Favorite> {
+        burst::KEYS
+            .into_iter()
+            .filter_map(|key| {
+                let effect = burst::on_key(&self.settings.fx_keys, key)?;
+                Some(Favorite { key, name: BURSTS[effect].filter().name, effect })
+            })
+            .collect()
     }
 
     fn toggle_fx_favorite(&mut self, at: usize) {

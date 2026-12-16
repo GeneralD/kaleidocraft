@@ -180,6 +180,7 @@ impl App {
             self.save_settings();
             self.apply_menu_bar_mode(ui.ctx());
         }
+        self.shortcut_row(ui);
     }
 
     fn file_settings(&mut self, ui: &mut egui::Ui) {
