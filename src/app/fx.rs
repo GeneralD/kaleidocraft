@@ -66,13 +66,19 @@ impl App {
 
     /// Put the running effect on `rgb`. Without one (or once its time is up) nothing changes.
     pub(super) fn burst_over(&mut self, rgb: &mut Vec<u8>, width: usize, height: usize, stream: Stream) {
-        self.paint_burst(rgb, width, height);
         let now = Instant::now();
         if self.fx.running.is_some() {
             self.fx.limit_until = Some(now + Duration::from_secs(1));
         }
         let limit = self.fx.limit_until.is_some_and(|until| now < until);
+        // What is sent is remembered plain, to go out once the effect or the limit lets it.
+        let plain = (limit && matches!(stream, Stream::Sent)).then(|| rgb.clone());
+        self.paint_burst(rgb, width, height);
         self.fx.guards[stream as usize].pass(rgb, width, height, now, limit);
+        if matches!(stream, Stream::Sent) {
+            let owed = plain.filter(|plain| self.fx.running.is_some() || plain != rgb);
+            self.fx.sent_clean = owed.map(|rgb| Frame { width, height, rgb });
+        }
     }
 
     fn paint_burst(&mut self, rgb: &mut Vec<u8>, width: usize, height: usize) {
@@ -101,14 +107,19 @@ impl App {
     pub(super) fn pump_fx(&mut self, ctx: &egui::Context) {
         let Some((at, began)) = self.fx.running else {
             self.settle_fx();
+            if self.fx.sent_clean.is_some() {
+                ctx.request_repaint();
+            }
             return;
         };
         if began.elapsed() >= BURSTS[at].lasts {
             self.fx.running = None;
             self.stand_in_at = None;
+            // A picture that is not sent goes at once; a sent one once the plain one is out.
+            if self.fx.sent_clean.is_none() {
+                self.fx.over = None;
+            }
             self.settle_fx();
-            // The plain picture follows; the last one with the effect must not stand in for it.
-            self.forget_held();
             self.preview_dirty = true;
         }
         ctx.request_repaint();
@@ -117,12 +128,19 @@ impl App {
     /// Nothing of the effect stays on screen, even when no new picture comes (a camera that
     /// stopped answering would otherwise leave it on the preview and in the next photo).
     fn settle_fx(&mut self) {
-        self.fx.over = None;
-        if let Some(clean) = self.fx.sent_clean.take() {
-            if let Some(v) = &self.vcam {
-                v.push(&clean.rgb, clean.width, clean.height);
+        if let Some(Frame { width, height, mut rgb }) = self.fx.sent_clean.take() {
+            // Going back to the plain picture is a change like any other: the limit counts it,
+            // and may make it wait.
+            self.burst_over(&mut rgb, width, height, Stream::Sent);
+            if self.fx.sent_clean.is_some() {
+                return;
             }
-            self.decoy.replace_mix(clean);
+            if let Some(v) = &self.vcam {
+                v.push(&rgb, width, height);
+            }
+            self.decoy.replace_mix(Frame { width, height, rgb });
+            self.fx.over = None;
+            self.preview_dirty = true;
         }
         if let Some(clean) = self.fx.clean.take()
             && self.full.is_some()
@@ -657,5 +675,47 @@ mod tests {
                 assert!(Ok(let_out) == out, "{} is held at {time:.2}", b.id);
             }
         }
+    }
+
+    #[test]
+    fn going_back_to_the_plain_picture_waits_for_the_limit_and_then_goes() {
+        let mut app = app();
+        if app.gpu.is_none() {
+            return;
+        }
+        let seen = listening(&mut app);
+        let ctx = egui::Context::default();
+        let negative = BURSTS.iter().position(|b| b.id == "fx-negative").unwrap_or(0);
+        // Six turns, then a seventh that is held while the plain picture is still owed.
+        for value in [0, 255, 0, 255, 0, 255, 0, 255] {
+            app.fx.running = None;
+            app.fx.limit_until = Some(Instant::now() + Duration::from_secs(1));
+            let mut rgb = picture(value).rgb;
+            app.burst_over(&mut rgb, 64, 48, Stream::Sent);
+        }
+        assert!(app.fx.sent_clean.is_some(), "the held picture is owed");
+        let before = sent(&seen, 0).len();
+        app.fx.running = Some((negative, Instant::now() - Duration::from_secs(5)));
+        app.pump_fx(&ctx);
+        assert!(app.fx.sent_clean.is_some(), "it waits");
+        let start = Instant::now();
+        while app.fx.sent_clean.is_some() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+            app.pump_fx(&ctx);
+        }
+        assert!(app.fx.sent_clean.is_none() && sent(&seen, before + 1).len() > before, "and then goes out");
+    }
+
+    #[test]
+    fn a_clip_that_starts_drops_the_picture_still_owed() {
+        use crate::app::decoy_demo::Demo;
+        let mut app = app();
+        if crate::recorder::ffmpeg_path().is_none() {
+            return;
+        }
+        app.decoy.scratch = Some(std::env::temp_dir().join(format!("kaleido-fx-owed-{}", std::process::id())));
+        app.fx.sent_clean = Some(picture(40));
+        app.decoy_demo(Demo::Playing);
+        assert!(app.fx.sent_clean.is_none());
     }
 }

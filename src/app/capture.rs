@@ -173,10 +173,6 @@ impl App {
         };
         let (width, height) = (frame.width, frame.height);
         self.fx.clean = self.fx.running.map(|_| camera::Frame { width, height, rgb: frame.rgb.clone() });
-        if self.fx.running.is_some() {
-            let sent = mixed.as_ref().or(live.then_some(&frame.rgb));
-            self.fx.sent_clean = sent.map(|rgb| camera::Frame { width, height, rgb: rgb.clone() }).or(self.fx.sent_clean.take());
-        }
         self.burst_over(&mut frame.rgb, width, height, if live { Stream::Sent } else { Stream::Kept });
         if let Some(rec) = &self.recorder {
             rec.push(&frame.rgb, width, height);

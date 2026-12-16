@@ -393,7 +393,6 @@ impl App {
             let mut rgb = frame.rgb.clone();
             self.burst_over(&mut rgb, frame.width, frame.height, Stream::Sent);
             let (width, height) = (frame.width, frame.height);
-            self.fx.sent_clean = self.fx.running.map(|_| crate::camera::Frame { width, height, rgb: frame.rgb.clone() });
             if let Some(v) = &self.vcam {
                 v.push(&rgb, width, height);
             }
@@ -559,6 +558,9 @@ impl App {
             return;
         };
         self.decoy.waiting = None;
+        // A live picture still owed to the others must not go out in the middle of the clip.
+        self.fx.sent_clean = None;
+        self.fx.over = None;
         let player = self.clip_player(ctx, &clip);
         // The earlier clip's thread may be busy with ffmpeg: it is let go of off the window thread.
         if let Some(old) = self.decoy.playing.take() {

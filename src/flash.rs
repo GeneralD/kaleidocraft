@@ -25,14 +25,20 @@ const SAMPLES: usize = 256;
 
 static LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| std::array::from_fn(|v| (v as f32 / 255.0).powf(2.2)));
 
-/// The relative luminance of the parts of an RGB picture: the averages first, then the cells.
-fn lights(rgb: &[u8], width: usize, height: usize) -> [f32; PARTS] {
+/// Two pictures this much opposed, light for dark, are one turn, whatever their averages say.
+const OPPOSED: f32 = -0.5;
+
+/// The relative luminance of the pixels looked at, and of the parts of the picture they make up:
+/// the averages first, then the cells.
+fn lights(rgb: &[u8], width: usize, height: usize) -> (Vec<f32>, [f32; PARTS]) {
     let (w, h) = (width.max(1), height.max(1));
     // Odd, so that stripes are not stepped over.
     let stride = (w * h / (COLUMNS * ROWS * SAMPLES)) | 1;
     let mut sums = [(0.0f32, 0u32); PARTS];
+    let mut pixels = Vec::with_capacity(w * h / stride + 1);
     for (i, p) in rgb.as_chunks::<3>().0.iter().enumerate().step_by(stride) {
         let light = 0.2126 * LINEAR[usize::from(p[0])] + 0.7152 * LINEAR[usize::from(p[1])] + 0.0722 * LINEAR[usize::from(p[2])];
+        pixels.push(light);
         let (x, y) = (i % w, i / w);
         let ninth = (y * 3 / h).min(2) * 3 + (x * 3 / w).min(2);
         let cell = AVERAGES + (y * ROWS / h).min(ROWS - 1) * COLUMNS + (x * COLUMNS / w).min(COLUMNS - 1);
@@ -40,7 +46,22 @@ fn lights(rgb: &[u8], width: usize, height: usize) -> [f32; PARTS] {
             sums[at] = (sums[at].0 + light, sums[at].1 + 1);
         }
     }
-    sums.map(|(sum, n)| sum / n.max(1) as f32)
+    (pixels, sums.map(|(sum, n)| sum / n.max(1) as f32))
+}
+
+/// Whether `after` has the light where `before` had the dark, over a picture with enough of both.
+/// Motion and noise do not do this; bands or patterns swapping places do.
+fn opposed(before: &[f32], after: &[f32]) -> bool {
+    if before.len() != after.len() || before.is_empty() {
+        return false;
+    }
+    let n = before.len() as f32;
+    let (mean_before, mean_after) = (before.iter().sum::<f32>() / n, after.iter().sum::<f32>() / n);
+    let (both, spread_before, spread_after) = before.iter().zip(after).fold((0.0, 0.0, 0.0), |(both, a, b), (x, y)| {
+        let (x, y) = (x - mean_before, y - mean_after);
+        (both + x * y, a + x * x, b + y * y)
+    });
+    spread_before.min(spread_after) / n >= (SWING / 2.0) * (SWING / 2.0) && both / (spread_before * spread_after).sqrt() < OPPOSED
 }
 
 #[derive(Default)]
@@ -70,13 +91,16 @@ impl Part {
 
 impl Default for Guard {
     fn default() -> Self {
-        Self { parts: std::array::from_fn(|_| Part::default()), held: None, seen: None }
+        Self { parts: std::array::from_fn(|_| Part::default()), pixels: Vec::new(), swaps: VecDeque::new(), held: None, seen: None }
     }
 }
 
 /// The limit for one stream of pictures.
 pub struct Guard {
     parts: [Part; PARTS],
+    /// The pixels looked at in the last picture let out, and when light and dark swapped places.
+    pixels: Vec<f32>,
+    swaps: VecDeque<Instant>,
     /// The last picture let out, with its size.
     held: Option<(usize, usize, Vec<u8>)>,
     /// When a picture was last seen: after a pause the measuring starts again.
@@ -93,9 +117,17 @@ impl Guard {
     /// Count the picture `rgb`, which goes out at `now`. With `limit`, a picture that would flash
     /// too often is replaced by the one before.
     pub fn pass(&mut self, rgb: &mut Vec<u8>, width: usize, height: usize, now: Instant, limit: bool) {
-        let lights = lights(rgb, width, height);
+        let (pixels, lights) = lights(rgb, width, height);
         let fresh = self.seen.is_none_or(|at| now.duration_since(at) >= SPAN);
         self.seen = Some(now);
+        if fresh {
+            self.pixels.clear();
+            self.swaps.clear();
+        }
+        while self.swaps.front().is_some_and(|at| now.duration_since(*at) >= SPAN) {
+            self.swaps.pop_front();
+        }
+        let swapped = opposed(&self.pixels, &pixels);
         for (part, light) in self.parts.iter_mut().zip(lights) {
             if fresh {
                 part.from = light;
@@ -107,7 +139,7 @@ impl Guard {
         }
         let over: [bool; PARTS] = std::array::from_fn(|i| self.parts[i].turns.len() >= MOST && self.parts[i].turns_at(lights[i]));
         let (averages, cells) = over.split_at(AVERAGES);
-        let too_many = averages.contains(&true) || cells.iter().filter(|c| **c).count() >= AREA;
+        let too_many = averages.contains(&true) || cells.iter().filter(|c| **c).count() >= AREA || (swapped && self.swaps.len() >= MOST);
         if limit
             && too_many
             && let Some((_, _, before)) = self.held.as_ref().filter(|(w, h, _)| (*w, *h) == (width, height))
@@ -118,6 +150,10 @@ impl Guard {
         for (part, light) in self.parts.iter_mut().zip(lights) {
             part.take(light, now);
         }
+        if swapped {
+            self.swaps.push_back(now);
+        }
+        self.pixels = pixels;
         let held = self.held.get_or_insert_default();
         (held.0, held.1) = (width, height);
         held.2.clone_from(rgb);
@@ -152,6 +188,18 @@ mod tests {
             })
             .collect();
         assert_eq!(out[7], out[6], "held");
+        // Bands finer than a cell cancel out in every average.
+        let (mut guard, fine) = (Guard::default(), |shift: u32| -> Vec<u8> {
+            (0..1280 * 720 * 3).map(|i| if (i / (1280 * 3) / 8 + shift as usize).is_multiple_of(2) { 0 } else { 255 }).collect()
+        });
+        let out: Vec<Vec<u8>> = (0..10)
+            .map(|n| {
+                let mut rgb = fine(n % 2);
+                guard.pass(&mut rgb, 1280, 720, at(start, n), true);
+                rgb
+            })
+            .collect();
+        assert!(out[7] == out[6], "fine bands are held");
         guard.forget_picture();
         let mut other = bands(1);
         guard.pass(&mut other, 64, 48, at(start, 10), true);
