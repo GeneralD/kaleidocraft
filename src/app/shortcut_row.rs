@@ -33,6 +33,13 @@ impl App {
         ui.add(egui::Label::new(RichText::new("Then press a number for a favorite effect, or D for the Decoy.").size(12.0).color(pal().muted)).wrap());
     }
 
+    /// Stop waiting for keys, and take the shortcut there was before.
+    pub(super) fn cancel_shortcut_recording(&mut self, ctx: &egui::Context) {
+        if self.recording_shortcut {
+            self.use_shortcut(self.settings.menu_shortcut.clone(), ctx);
+        }
+    }
+
     /// Wait for the keys of the new shortcut.
     fn take_shortcut(&mut self, ctx: &egui::Context) {
         let pressed = ctx.input(|i| {

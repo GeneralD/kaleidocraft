@@ -4,16 +4,18 @@
 use eframe::egui::{Key, Modifiers};
 
 /// The shortcut for a key pressed with its modifiers; `None` for a key that cannot be one.
-/// It needs Control, Option or Command, or it would take an ordinary key from every app.
+/// It needs Control or Option: a bare key, or Command alone (copy, paste, quit), would be taken
+/// from every app.
 pub fn typed(key: Key, modifiers: Modifiers) -> Option<String> {
-    if !(modifiers.ctrl || modifiers.alt || modifiers.mac_cmd) {
+    if !(modifiers.ctrl || modifiers.alt) {
         return None;
     }
     let name = key.name();
     let code = match name.as_bytes() {
         [letter] if letter.is_ascii_uppercase() => format!("Key{name}"),
         [digit] if digit.is_ascii_digit() => format!("Digit{name}"),
-        [b'F', rest @ ..] if !rest.is_empty() && rest.iter().all(u8::is_ascii_digit) => name.to_string(),
+        // F21 and up read, but macOS has no such key to register.
+        [b'F', ..] if name[1..].parse::<u8>().is_ok_and(|n| n <= 20) => name.to_string(),
         _ if key == Key::Space => "Space".to_string(),
         _ => return None,
     };
@@ -47,9 +49,9 @@ mod tests {
     }
 
     #[test]
-    fn a_key_with_control_option_or_command_makes_a_shortcut() {
+    fn a_key_with_control_or_option_makes_a_shortcut() {
         assert_eq!(typed(Key::K, held(true, true, false, false)).as_deref(), Some("control+alt+KeyK"));
-        assert_eq!(typed(Key::Num3, held(false, false, true, true)).as_deref(), Some("shift+super+Digit3"));
+        assert_eq!(typed(Key::Num3, held(false, true, true, true)).as_deref(), Some("alt+shift+super+Digit3"));
         assert_eq!(typed(Key::F5, held(true, false, false, false)).as_deref(), Some("control+F5"));
         assert_eq!(typed(Key::Space, held(false, true, false, false)).as_deref(), Some("alt+Space"));
     }
@@ -58,7 +60,9 @@ mod tests {
     fn a_bare_key_or_one_that_cannot_be_a_shortcut_is_refused() {
         assert_eq!(typed(Key::K, Modifiers::NONE), None);
         assert_eq!(typed(Key::K, held(false, false, true, false)), None, "Shift alone types a capital");
+        assert_eq!(typed(Key::C, held(false, false, false, true)), None, "Command alone is every app's own");
         assert_eq!(typed(Key::Escape, held(true, false, false, false)), None);
+        assert_eq!(typed(Key::F21, held(true, false, false, false)), None);
     }
 
     #[test]

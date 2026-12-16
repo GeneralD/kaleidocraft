@@ -99,7 +99,7 @@ impl App {
     fn preferences(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             // Esc goes back too, unless it is closing an open list or answering a question.
-            let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx()) && self.asking.is_none();
+            let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(ui.ctx()) && self.asking.is_none() && !self.recording_shortcut;
             if icon_button(ui, icons::regular(icons::ARROW_LEFT), "Back").clicked() || escaped {
                 self.page = Page::Main;
             }

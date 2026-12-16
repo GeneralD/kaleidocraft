@@ -63,6 +63,8 @@ impl App {
     /// Settings or quits.
     fn menu_bar_window(&mut self, ctx: &egui::Context) {
         match menu_bar::take_request() {
+            // Nothing is sent or fired from under the welcome page.
+            Some(menu_bar::Request::Decoy | menu_bar::Request::Fx(_)) if self.page == Page::Onboarding => {}
             Some(menu_bar::Request::Show) => bring_forward(ctx),
             Some(menu_bar::Request::Settings) => {
                 // The welcome page is finished first.
@@ -82,6 +84,8 @@ impl App {
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
         if closing && self.settings.menu_bar_only && !menu_bar::quitting() {
+            // Hidden, nobody types the new shortcut: the one before is taken again.
+            self.cancel_shortcut_recording(ctx);
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
@@ -106,9 +110,13 @@ impl App {
     }
 
     fn hotkeys(&mut self, ctx: &egui::Context) {
-        // While a new shortcut is being typed, its keys are not commands.
+        // While a new shortcut is being typed, its keys are not commands. Leaving Settings,
+        // however it is left, gives the typing up.
         if self.recording_shortcut {
-            return;
+            if self.page == Page::Settings {
+                return;
+            }
+            self.cancel_shortcut_recording(ctx);
         }
         use egui::Key::*;
         if pressed_with_command(ctx, Comma) {
@@ -491,6 +499,34 @@ mod tests {
             window.state_mut().tab = tab;
             window.step();
         }
+    }
+
+    #[test]
+    fn typing_a_shortcut_is_given_up_on_leaving_and_esc_only_cancels_it() {
+        let mut window = crate::app::test_window(|ui, app| app.drawn(ui));
+        window.state_mut().page = Page::Settings;
+        window.state_mut().recording_shortcut = true;
+        window.step();
+        window.key_press(egui::Key::Escape);
+        window.step();
+        window.step();
+        assert!(window.state().page == Page::Settings, "Esc cancels the typing, not the page");
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Main;
+        app.recording_shortcut = true;
+        app.hotkeys(&egui::Context::default());
+        assert!(!app.recording_shortcut);
+    }
+
+    #[test]
+    fn the_menu_sends_nothing_from_under_the_welcome_page() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Onboarding;
+        let ctx = egui::Context::default();
+        let _turn = menu_bar::test_turn();
+        menu_bar::request(menu_bar::DECOY);
+        app.menu_bar_window(&ctx);
+        assert!(app.page == Page::Onboarding && app.tab != crate::app::Tab::Decoy);
     }
 
     #[test]
