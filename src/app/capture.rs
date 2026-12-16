@@ -164,6 +164,7 @@ impl App {
             Some(std::borrow::Cow::Owned(rgb)) => (false, Some(rgb)),
         };
         let (width, height) = (frame.width, frame.height);
+        self.fx.clean = self.fx.running.map(|_| camera::Frame { width, height, rgb: frame.rgb.clone() });
         self.burst_over(&mut frame.rgb, width, height);
         if let Some(rec) = &self.recorder {
             rec.push(&frame.rgb, width, height);

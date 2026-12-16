@@ -25,7 +25,7 @@ impl App {
     /// The favorites, recents and hotkeys kept at the moment.
     fn picks(&self) -> [(usize, &'static str); 3] {
         let s = &self.settings;
-        let favorites = s.favorite_filters.len() + s.favorite_looks.len() + s.favorite_backgrounds.len() + s.saved_looks.iter().filter(|l| l.favorite).count();
+        let favorites = s.favorite_filters.len() + s.favorite_looks.len() + s.favorite_backgrounds.len() + s.saved_looks.iter().filter(|l| l.favorite).count() + s.fx_keys.iter().filter(|id| !id.is_empty()).count();
         [(favorites, "favorite"), (s.recent_filters.len(), "recent filter"), (s.hotkeys.len(), "hotkey")]
     }
 
@@ -33,13 +33,14 @@ impl App {
         counted(&self.picks()).is_some()
     }
 
-    fn forget_picks(&mut self) {
+    pub(super) fn forget_picks(&mut self) {
         self.settings.favorite_looks.clear();
         self.settings.favorite_backgrounds.clear();
         self.settings.saved_looks.iter_mut().for_each(|l| l.favorite = false);
         self.settings.favorite_filters.clear();
         self.settings.recent_filters.clear();
         self.settings.hotkeys.clear();
+        self.settings.fx_keys.clear();
         self.save_settings();
         self.say("Favorites and recents cleared");
     }

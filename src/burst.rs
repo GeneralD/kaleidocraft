@@ -1,4 +1,4 @@
-//! FX: short effects that take over the picture for a moment (`assets/burst/`, plain GLSL text
+//! FX: short effects that take over the picture for a moment (`assets/builtin/burst/`, plain GLSL text
 //! like the filters, with `progress` going from 0 to 1), and the ten keys that favorites take.
 
 use crate::filters::{self, Filter};
@@ -26,7 +26,7 @@ macro_rules! burst {
         Burst {
             id: concat!("fx-", $name),
             lasts: Duration::from_millis($millis), still: $still,
-            source: include_str!(concat!("../assets/burst/", $name, ".glsl")),
+            source: include_str!(concat!("../assets/builtin/burst/", $name, ".glsl")),
         }
     };
 }

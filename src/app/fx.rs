@@ -18,6 +18,9 @@ pub(super) struct Fx {
     pub(super) running: Option<(usize, Instant)>,
     /// The Decoy picture with the effect on it, for the preview.
     pub(super) over: Option<Frame>,
+    /// The newest camera picture without the effect: what stays once the effect is over, and
+    /// what a Decoy clip takes its card picture from.
+    pub(super) clean: Option<Frame>,
     thumbs: HashMap<usize, egui::TextureHandle>,
 }
 
@@ -65,16 +68,28 @@ impl App {
     /// Keep pictures coming while an effect runs, and put the plain one back when it is over.
     pub(super) fn pump_fx(&mut self, ctx: &egui::Context) {
         let Some((at, began)) = self.fx.running else {
-            self.fx.over = None;
+            self.settle_fx();
             return;
         };
         if began.elapsed() >= BURSTS[at].lasts {
             self.fx.running = None;
-            self.fx.over = None;
             self.stand_in_at = None;
+            self.settle_fx();
             self.preview_dirty = true;
         }
         ctx.request_repaint();
+    }
+
+    /// Nothing of the effect stays on screen, even when no new picture comes (a camera that
+    /// stopped answering would otherwise leave it on the preview and in the next photo).
+    fn settle_fx(&mut self) {
+        self.fx.over = None;
+        if let Some(clean) = self.fx.clean.take()
+            && self.full.is_some()
+        {
+            self.full = Some(clean);
+            self.preview_dirty = true;
+        }
     }
 
     /// A number key alone fires the favorite that has it, on any tab; not while text is typed.
@@ -298,5 +313,84 @@ mod tests {
         window.step();
         window.step();
         assert_eq!(window.state().settings.fx_keys, ["fx-color-bars"]);
+    }
+
+    #[test]
+    fn nothing_of_the_effect_stays_when_no_new_picture_comes() {
+        let mut app = app();
+        if app.gpu.is_none() {
+            return;
+        }
+        let flash = BURSTS.iter().position(|b| b.id == "fx-flash").unwrap_or(0);
+        app.fx.running = Some((flash, Instant::now() - Duration::from_millis(64)));
+        app.process_frame(picture(40));
+        assert!(app.full.as_ref().is_some_and(|f| f.rgb[0] > 150));
+        assert!(app.fx.clean.as_ref().is_some_and(|f| f.rgb[0] == 40));
+        // Time runs out and the camera has stopped answering.
+        app.fx.running = Some((flash, Instant::now() - Duration::from_secs(5)));
+        app.pump_fx(&egui::Context::default());
+        assert!(app.full.as_ref().is_some_and(|f| f.rgb[0] == 40) && app.fx.clean.is_none());
+    }
+
+    /// How often the brightness of the whole picture, or of a ninth of it, swings by a tenth of
+    /// full white within the busiest second (WCAG 2.3.1 allows three flashes).
+    #[test]
+    fn no_effect_flashes_more_than_three_times_in_a_second() {
+        let Some(mut gpu) = crate::gpu::testgl::gpu() else { return };
+        let (w, h, portrait) = stand_in::small();
+        let (w, h) = (*w, *h);
+        let linear = |v: u8| (f32::from(v) / 255.0).powf(2.2);
+        let ninths = |rgb: &[u8]| -> Vec<f32> {
+            let mut sums = [(0.0f32, 0u32); 10];
+            for (i, p) in rgb.as_chunks::<3>().0.iter().enumerate() {
+                let light = 0.2126 * linear(p[0]) + 0.7152 * linear(p[1]) + 0.0722 * linear(p[2]);
+                let tile = (i / w * 3 / h).min(2) * 3 + (i % w * 3 / w).min(2);
+                for at in [tile, 9] {
+                    sums[at] = (sums[at].0 + light, sums[at].1 + 1);
+                }
+            }
+            sums.iter().map(|(sum, n)| sum / (*n).max(1) as f32).collect()
+        };
+        for (at, b) in BURSTS.iter().enumerate() {
+            let lasts = b.lasts.as_secs_f32();
+            let pictures = (lasts * 30.0) as usize;
+            let seen: Vec<Vec<f32>> = (0..=pictures)
+                .map(|n| {
+                    let time = n as f32 / 30.0;
+                    let out = drawn(&mut gpu, at, portrait, (w, h), time, (time / lasts).min(1.0));
+                    ninths(&out.unwrap_or_default())
+                })
+                .collect();
+            let most = (0..10)
+                .map(|tile| {
+                    // The moments the brightness turned around after moving by a tenth.
+                    let (mut turns, mut from, mut way) = (vec![], seen[0][tile], 0.0f32);
+                    for (n, lights) in seen.iter().enumerate() {
+                        let now = lights[tile];
+                        if (now - from).abs() >= 0.1 && (now - from).signum() != way {
+                            way = (now - from).signum();
+                            turns.push(n);
+                            from = now;
+                        } else if (now - from).signum() == way {
+                            from = now;
+                        }
+                    }
+                    turns.iter().map(|start| turns.iter().filter(|t| (*start..*start + 30).contains(t)).count()).max().unwrap_or(0)
+                })
+                .max()
+                .unwrap_or(0);
+            println!("{}: {most} swings in a second", b.id);
+            // A flash is a pair of opposing changes.
+            assert!(most <= 6, "{}: {most}", b.id);
+        }
+    }
+
+    #[test]
+    fn clearing_the_favorites_frees_the_number_keys_too() {
+        let mut app = app();
+        app.settings.fx_keys = vec!["fx-flash".into(), String::new()];
+        assert!(app.has_picks(), "a star on an effect is something to clear");
+        app.forget_picks();
+        assert!(app.settings.fx_keys.is_empty());
     }
 }

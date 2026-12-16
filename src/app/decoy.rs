@@ -223,7 +223,8 @@ impl App {
             self.say("Saving the Decoy clip...");
             return;
         }
-        let Some(frame) = self.full.as_ref() else {
+        // The card's picture is taken from the camera picture without FX.
+        let Some(frame) = self.fx.clean.as_ref().or(self.full.as_ref()) else {
             self.say("Start the camera first");
             return;
         };
@@ -573,6 +574,8 @@ impl App {
         };
         // Stopping it may wait for ffmpeg: not on the window thread.
         std::thread::spawn(move || drop(playing));
+        // The clip's picture with the FX on it goes with the clip.
+        self.fx.over = None;
         // The preview goes back to what the camera shows (or to the fade from the clip).
         self.preview_dirty = true;
         match self.decoy.last_sent.take() {

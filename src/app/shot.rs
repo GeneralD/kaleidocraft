@@ -137,7 +137,7 @@ impl App {
         self.settings.favorite_filters = favorites.clone();
         self.settings.favorite_backgrounds = favorites.iter().filter(|f| effects::SCENES.iter().any(|s| s.1 == *f)).map(|f| Background::Scene(f.clone())).collect();
         // The FX keys too: the named effects take them in order.
-        self.settings.fx_keys = favorites.clone();
+        self.settings.fx_keys = favorites.iter().filter(|f| crate::burst::BURSTS.iter().any(|b| b.id == f.as_str())).cloned().collect();
         self.settings.recent_filters = favorites;
         self.settings.saved_looks = var("KALEIDOCRAFT_MY_LOOKS")
             .split(',')
