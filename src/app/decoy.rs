@@ -1,6 +1,7 @@
 //! Decoy in the window: recording a clip, sending one to the virtual camera in place of the live
 //! picture, and the fade back to live. The tab that shows it all is in `decoy_tab`.
 
+use super::fx::Stream;
 use super::capture::unix_seconds;
 use super::delete::{Doomed, confirmed};
 use super::toasts::{Action, Toast};
@@ -174,6 +175,13 @@ impl Decoy {
         self.mixed = mixed;
     }
 
+    /// Put `clean` in place of a kept mix, which has an effect on it that is over now.
+    pub(super) fn replace_mix(&mut self, clean: Frame) {
+        if self.mixed.is_some() {
+            self.mixed = Some(clean);
+        }
+    }
+
     /// The live picture is gone, so a fade back to it has nothing to fade to.
     pub(super) fn cancel_fade(&mut self) {
         self.fade = None;
@@ -223,11 +231,12 @@ impl App {
             self.say("Saving the Decoy clip...");
             return;
         }
-        // The card's picture is taken from the camera picture without FX.
-        let Some(frame) = self.fx.clean.as_ref().or(self.full.as_ref()) else {
+        let Some(live) = self.full.as_ref() else {
             self.say("Start the camera first");
             return;
         };
+        // The card's picture is taken from the camera picture without FX.
+        let frame = self.fx.clean.as_ref().unwrap_or(live);
         if ffmpeg_path().is_none() {
             self.show(
                 Toast::error("Recording a Decoy clip needs ffmpeg, which was not found.")
@@ -382,9 +391,15 @@ impl App {
             // The clip's picture is kept as it is; the FX goes on the copy that is sent and shown.
             let over = self.fx.running.map(|_| {
                 let mut rgb = frame.rgb.clone();
-                self.burst_over(&mut rgb, frame.width, frame.height);
+                self.burst_over(&mut rgb, frame.width, frame.height, Stream::Sent);
                 crate::camera::Frame { width: frame.width, height: frame.height, rgb }
             });
+            self.fx.sent_clean = over.as_ref().map(|_| crate::camera::Frame { width: frame.width, height: frame.height, rgb: frame.rgb.clone() });
+            if over.is_none() {
+                // Counted for the flash limit of an effect fired next.
+                let mut rgb = frame.rgb.clone();
+                self.burst_over(&mut rgb, frame.width, frame.height, Stream::Sent);
+            }
             if let Some(v) = &self.vcam {
                 let sent = over.as_ref().unwrap_or(&frame);
                 v.push(&sent.rgb, sent.width, sent.height);
@@ -586,6 +601,8 @@ impl App {
                 })
             }
             _ => {
+                // Black is what is sent now, not the clip.
+                self.fx.sent_clean = None;
                 if let Some(v) = &self.vcam {
                     v.blank();
                 }
