@@ -737,7 +737,8 @@ mod tests {
     fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
         let start = Instant::now();
         while !done() {
-            assert!(start.elapsed() < Duration::from_secs(10), "waited for {what}");
+            // Generous: on a build machine every test runs at once, ffmpeg among them.
+            assert!(start.elapsed() < Duration::from_secs(60), "waited for {what}");
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -877,6 +878,10 @@ mod tests {
         let id = app.decoy.playing_id().map(str::to_string).unwrap_or_default();
         assert!(app.decoy.on_air().is_none(), "before its first picture there is nothing on air");
         wait_for("the first picture of the clip", || {
+            // A clip that cannot be played says why here, not as a wait that runs out.
+            if let Some(State::Failed(why)) = app.decoy.playing.as_ref().map(|p| p.player.state()) {
+                panic!("the clip cannot be played: {why}");
+            }
             app.pump_decoy();
             app.decoy.on_air().is_some()
         });
