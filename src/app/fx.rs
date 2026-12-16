@@ -98,7 +98,7 @@ impl App {
         }
     }
 
-    /// What is sent comes from somewhere else now: the flash limit must not repeat an old picture.
+    /// The others no longer see the last picture: the flash limit must not bring it back.
     pub(super) fn forget_held(&mut self) {
         self.fx.guards.iter_mut().for_each(flash::Guard::forget_picture);
     }

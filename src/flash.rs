@@ -61,12 +61,12 @@ fn lights(rgb: &[u8], width: usize, height: usize) -> Seen {
     Seen { pixels, cells, parts: sums.map(|(sum, n)| sum / n.max(1) as f32) }
 }
 
-/// The number of cells that have the light where `before` had the dark, with enough of both.
+/// The cells that have the light where `before` had the dark, with enough of both.
 /// Noise and ordinary motion do not do this to many at once; bands or patterns swapping places
 /// do, and so does a regular stripe pattern sliding fast, which is flashing all the same.
-fn opposed(before: &[f32], after: &Seen) -> usize {
+fn opposed(before: &[f32], after: &Seen) -> [bool; COLUMNS * ROWS] {
     if before.len() != after.pixels.len() {
-        return 0;
+        return [false; COLUMNS * ROWS];
     }
     // Per cell: the count, and the sums of x, y, xx, yy and xy.
     let mut sums = [[0.0f64; 6]; COLUMNS * ROWS];
@@ -77,22 +77,10 @@ fn opposed(before: &[f32], after: &Seen) -> usize {
         }
     }
     let least = f64::from(SWING / 2.0).powi(2);
-    sums.iter()
-        .filter(|[n, x, y, xx, yy, xy]| {
+    sums.map(|[n, x, y, xx, yy, xy]| {
             let n = n.max(1.0);
             let (spread_x, spread_y, both) = (xx / n - (x / n).powi(2), yy / n - (y / n).powi(2), xy / n - (x / n) * (y / n));
             spread_x.min(spread_y) >= least && both / (spread_x * spread_y).sqrt() < OPPOSED
-        })
-        .count()
-}
-
-/// One colour as bright as the picture is on average: nothing of what it showed is left in it.
-fn average(rgb: &[u8]) -> [u8; 3] {
-    let pixels = rgb.as_chunks::<3>().0;
-    let n = pixels.len().max(1) as f32;
-    std::array::from_fn(|c| {
-        let mean = pixels.iter().map(|p| LINEAR[usize::from(p[c])]).sum::<f32>() / n;
-        (mean.powf(1.0 / 2.2) * 255.0).round() as u8
     })
 }
 
@@ -123,7 +111,7 @@ impl Part {
 
 impl Default for Guard {
     fn default() -> Self {
-        Self { parts: std::array::from_fn(|_| Part::default()), pixels: Vec::new(), turns: VecDeque::new(), held: None, left: None, seen: None }
+        Self { parts: std::array::from_fn(|_| Part::default()), pixels: Vec::new(), held: None, seen: None }
     }
 }
 
@@ -132,51 +120,49 @@ pub struct Guard {
     parts: [Part; PARTS],
     /// The pixels looked at in the last picture let out.
     pixels: Vec<f32>,
-    /// When the picture as a whole turned: its brightness, or light and dark swapping places.
-    turns: VecDeque<Instant>,
     /// The last picture let out, with its size.
     held: Option<(usize, usize, Vec<u8>)>,
-    /// The average colour of a picture that was forgotten, to stand in when one is held.
-    left: Option<[u8; 3]>,
     /// When a picture was last seen: after a pause the measuring starts again.
     seen: Option<Instant>,
 }
 
 impl Guard {
-    /// Forget the last picture let out: what is sent comes from somewhere else now, and the old
-    /// picture must not stand in for it. Only its average colour may, and the turns stay counted.
+    /// Forget the last picture let out, for when the others no longer see it (the virtual camera
+    /// was blanked): it must not come back. The turns stay counted.
     pub fn forget_picture(&mut self) {
-        self.left = self.held.take().map(|(_, _, rgb)| average(&rgb)).or(self.left);
-        self.pixels.clear();
+        self.held = None;
     }
 
-    /// Put in place of `rgb` what may go out instead: false when nothing was let out yet.
+    /// Put the picture let out last in place of `rgb`, at the size of `rgb`: false when there is
+    /// none. The others have seen it, whatever it is sent from now.
     fn hold(&self, rgb: &mut Vec<u8>, width: usize, height: usize) -> bool {
-        let colour = match &self.held {
-            Some((w, h, before)) if (*w, *h) == (width, height) => {
-                rgb.clone_from(before);
-                return true;
-            }
-            Some((_, _, before)) => Some(average(before)),
-            None => self.left,
-        };
-        let Some(colour) = colour else { return false };
-        rgb.as_chunks_mut::<3>().0.fill(colour);
+        let Some((w, h, before)) = &self.held else { return false };
+        if (*w, *h) == (width, height) {
+            rgb.clone_from(before);
+            return true;
+        }
+        rgb.as_chunks_mut::<3>().0.iter_mut().enumerate().for_each(|(i, pixel)| {
+            let (x, y) = (i % width * w / width, i / width * h / height);
+            pixel.copy_from_slice(&before[(y * w + x) * 3..][..3]);
+        });
         true
+    }
+
+    /// Whether each part turns with this picture: its brightness, or, for a cell, light and dark
+    /// swapping places in it. Either way it is one turn of that part's one budget.
+    fn turning(&self, seen: &Seen) -> [bool; PARTS] {
+        let swapped = opposed(&self.pixels, seen);
+        std::array::from_fn(|i| self.parts[i].turns_at(seen.parts[i]) || i.checked_sub(AVERAGES).is_some_and(|cell| swapped[cell]))
     }
 
     /// Count the picture `rgb`, which goes out at `now`. With `limit`, a picture that would flash
     /// too often is replaced by the one before.
     pub fn pass(&mut self, rgb: &mut Vec<u8>, width: usize, height: usize, now: Instant, limit: bool) {
-        let seen = lights(rgb, width, height);
+        let mut seen = lights(rgb, width, height);
         let fresh = self.seen.is_none_or(|at| now.duration_since(at) >= SPAN);
         self.seen = Some(now);
         if fresh {
             self.pixels.clear();
-            self.turns.clear();
-        }
-        while self.turns.front().is_some_and(|at| now.duration_since(*at) >= SPAN) {
-            self.turns.pop_front();
         }
         for (part, light) in self.parts.iter_mut().zip(seen.parts) {
             if fresh {
@@ -187,19 +173,21 @@ impl Guard {
                 part.turns.pop_front();
             }
         }
-        // The whole picture turning, one way of seeing it or the other, is one count of one budget.
-        let turned = opposed(&self.pixels, &seen) >= AREA || self.parts[AVERAGES - 1].turns_at(seen.parts[AVERAGES - 1]);
-        let over: [bool; PARTS] = std::array::from_fn(|i| self.parts[i].turns.len() >= MOST && self.parts[i].turns_at(seen.parts[i]));
+        let turning = self.turning(&seen);
+        let over: [bool; PARTS] = std::array::from_fn(|i| self.parts[i].turns.len() >= MOST && turning[i]);
         let (averages, cells) = over.split_at(AVERAGES);
-        let too_many = averages.contains(&true) || cells.iter().filter(|c| **c).count() >= AREA || (turned && self.turns.len() >= MOST);
+        let too_many = averages.contains(&true) || cells.iter().filter(|c| **c).count() >= AREA;
+        // What is counted is what goes out, whichever picture that turns out to be.
         if limit && too_many && self.hold(rgb, width, height) {
-            return;
+            seen = lights(rgb, width, height);
         }
-        for (part, light) in self.parts.iter_mut().zip(seen.parts) {
+        let turning = self.turning(&seen);
+        for ((part, light), turns) in self.parts.iter_mut().zip(seen.parts).zip(turning) {
+            let before = part.turns.len();
             part.take(light, now);
-        }
-        if turned {
-            self.turns.push_back(now);
+            if turns && part.turns.len() == before {
+                part.turns.push_back(now);
+            }
         }
         self.pixels = seen.pixels;
         let held = self.held.get_or_insert_default();
@@ -248,14 +236,11 @@ mod tests {
             })
             .collect();
         assert!(out[7] == out[6], "fine bands are held");
-        // From another source nothing of the old picture is shown: one even colour stands in.
+        // Once the others have been sent black, the old picture must not come back.
         guard.forget_picture();
-        let mut other = vec![255u8; 32 * 24 * 3];
-        for n in 10..14 {
-            other = vec![if n % 2 == 0 { 0 } else { 255 }; 32 * 24 * 3];
-            guard.pass(&mut other, 32, 24, at(start, n), true);
-        }
-        assert!(other.iter().all(|v| (1..255).contains(v)), "{}", other[0]);
+        let mut other = bands(1);
+        guard.pass(&mut other, 64, 48, at(start, 10), true);
+        assert_eq!(other, bands(1));
     }
 
     #[test]
@@ -292,14 +277,14 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_of_another_size_gets_an_even_colour_not_the_old_picture() {
+    fn a_picture_of_another_size_is_replaced_by_the_one_before_at_that_size() {
         let (mut guard, start) = (Guard::default(), Instant::now());
         for n in 0..8 {
             guard.pass(&mut flat(if n % 2 == 0 { 0 } else { 255 }), 30, 30, at(start, n), true);
         }
         let mut other = vec![255; 10 * 10 * 3];
         guard.pass(&mut other, 10, 10, at(start, 8), true);
-        assert!(other.len() == 10 * 10 * 3 && other.iter().all(|v| *v == other[0] && *v < 255));
+        assert_eq!(other, vec![0; 10 * 10 * 3], "the eighth would be a seventh turn");
     }
 
     /// Black and white bands 8 pixels high over the top `rows` of a picture of 1280 by 720.
@@ -333,5 +318,20 @@ mod tests {
         let flat = |n: usize| vec![if n.is_multiple_of(2) { 0 } else { 255 }; 1280 * 720 * 3];
         let swaps_first = (0..7).map(|n| stripes(n % 2, 720)).chain((0..6).map(flat));
         assert!(let_out(swaps_first) <= 8, "the plain ones after six swaps are held");
+    }
+
+    /// Turns of a region by any means count together: fine bands swapping over the upper half,
+    /// then its two quarters trading black and white, the whole staying as bright.
+    #[test]
+    fn a_region_has_one_budget_for_bands_and_plain_colours() {
+        let picture = |upper: &dyn Fn(usize, usize) -> u8| -> Vec<u8> {
+            (0..1280 * 720 * 3).map(|i| {
+                let (x, y) = (i / 3 % 1280, i / (1280 * 3));
+                if y < 360 { upper(x, y) } else { 128 }
+            }).collect()
+        };
+        let bands = (0..7).map(|n| picture(&|_, y| if (y / 4 + n) % 2 == 0 { 0 } else { 255 }));
+        let quarters = (0..6).map(|n| picture(&|x, _| if (usize::from(x < 640) + n) % 2 == 0 { 0 } else { 255 }));
+        assert!(let_out(bands.chain(quarters)) <= 8);
     }
 }
