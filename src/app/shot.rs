@@ -16,7 +16,7 @@
 use super::background_tab::kinds;
 use super::face_tab::FaceSection;
 use super::online_tab::ONLINE_KIND;
-use super::{App, Tab, stand_in};
+use super::{App, Page, Tab, stand_in};
 use crate::effects::looks::{SavedLook, TOUCH_UPS, ready_made};
 use crate::effects::{self, Background, Effects};
 use crate::{camera, filters};
@@ -151,6 +151,9 @@ impl App {
             "fx" => Tab::Fx,
             _ => Tab::Filters,
         };
+        if var("KALEIDOCRAFT_TAB") == "settings" {
+            self.page = Page::Settings;
+        }
         if let Some(demo) = super::decoy_demo::Demo::named(&var("KALEIDOCRAFT_DECOY_DEMO")) {
             self.decoy_demo(demo);
         }
