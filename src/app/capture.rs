@@ -59,9 +59,12 @@ impl App {
         // A clip that plays goes on without the camera; only the live picture ends here.
         self.decoy.cancel_fade();
         self.decoy.keep_mixed(None);
-        self.forget_held();
-        if let (Some(v), false) = (&self.vcam, self.decoy_playing()) {
-            v.blank();
+        // A clip that plays is still on the others' screen, so it stays the picture to hold.
+        if !self.decoy_playing() {
+            self.blank_held();
+            if let Some(v) = &self.vcam {
+                v.blank();
+            }
         }
         self.cam_status = "Camera not started".into();
     }

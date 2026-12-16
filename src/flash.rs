@@ -2,6 +2,12 @@
 //! room, or one effect fired after another. A picture that would swing the brightness more than
 //! three times back and forth within a second is not let out; the one before it stays instead
 //! (WCAG 2.3.1). Without an effect nothing is held back.
+//!
+//! This is a safety net, not a proof. It does not see: fine patterns that slide a fraction of
+//! their period with each picture (no cell changes its average, and no picture is the opposite of
+//! the one before); flashes over less than a quarter of the picture; turns of saturated red at
+//! one brightness; and fine patterns that come out differently when a held picture is scaled to
+//! another size. The effects themselves stay within three flashes a second, which a test holds.
 
 use std::collections::VecDeque;
 use std::sync::LazyLock;
@@ -127,10 +133,11 @@ pub struct Guard {
 }
 
 impl Guard {
-    /// Forget the last picture let out, for when the others no longer see it (the virtual camera
-    /// was blanked): it must not come back. The turns stay counted.
-    pub fn forget_picture(&mut self) {
-        self.held = None;
+    /// The others were just sent black: that is the picture they see now, so the one before must
+    /// not come back, and the change to black counts like any other.
+    pub fn blanked(&mut self, now: Instant) {
+        let Some((width, height, _)) = self.held else { return };
+        self.pass(&mut vec![0; width * height * 3], width, height, now, false);
     }
 
     /// Put the picture let out last in place of `rgb`, at the size of `rgb`: false when there is
@@ -236,11 +243,11 @@ mod tests {
             })
             .collect();
         assert!(out[7] == out[6], "fine bands are held");
-        // Once the others have been sent black, the old picture must not come back.
-        guard.forget_picture();
+        // Once the others have been sent black, black is what is held, not the picture before.
+        guard.blanked(at(start, 10));
         let mut other = bands(1);
-        guard.pass(&mut other, 64, 48, at(start, 10), true);
-        assert_eq!(other, bands(1));
+        guard.pass(&mut other, 64, 48, at(start, 11), true);
+        assert!(other.iter().all(|v| *v == 0), "the budget is still spent");
     }
 
     #[test]

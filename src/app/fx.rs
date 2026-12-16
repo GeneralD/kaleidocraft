@@ -98,9 +98,10 @@ impl App {
         }
     }
 
-    /// The others no longer see the last picture: the flash limit must not bring it back.
-    pub(super) fn forget_held(&mut self) {
-        self.fx.guards.iter_mut().for_each(flash::Guard::forget_picture);
+    /// The picture was blanked: the flash limit must not bring the one before back.
+    pub(super) fn blank_held(&mut self) {
+        let now = Instant::now();
+        self.fx.guards.iter_mut().for_each(|guard| guard.blanked(now));
     }
 
     /// Keep pictures coming while an effect runs, and put the plain one back when it is over.
@@ -724,5 +725,32 @@ mod tests {
         app.fx.sent_clean = Some(picture(40));
         app.decoy_demo(Demo::Playing);
         assert!(app.fx.sent_clean.is_none());
+    }
+
+    /// Stopping the camera under a clip blanks nothing, so the picture to hold stays.
+    #[test]
+    fn stopping_the_camera_keeps_what_is_held_only_while_a_clip_is_sent() {
+        use crate::app::decoy_demo::Demo;
+        let mut app = app();
+        if crate::recorder::ffmpeg_path().is_none() {
+            return;
+        }
+        app.decoy.scratch = Some(std::env::temp_dir().join(format!("kaleido-fx-blank-{}", std::process::id())));
+        let held_after_stop = |app: &mut App| {
+            for value in [0, 255, 0, 255, 0, 255, 0] {
+                app.fx.limit_until = Some(Instant::now() + Duration::from_secs(1));
+                app.burst_over(&mut picture(value).rgb, 64, 48, Stream::Sent);
+            }
+            app.stop_camera();
+            app.fx.limit_until = Some(Instant::now() + Duration::from_secs(1));
+            let mut rgb = picture(255).rgb;
+            app.burst_over(&mut rgb, 64, 48, Stream::Sent);
+            rgb[0]
+        };
+        assert_eq!(held_after_stop(&mut app), 0, "black was sent, and black is held");
+        app.fx.guards = Default::default();
+        app.decoy_demo(Demo::Playing);
+        app.fx.guards = Default::default();
+        assert_eq!(held_after_stop(&mut app), 0, "the clip's picture stays held");
     }
 }

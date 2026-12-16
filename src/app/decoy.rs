@@ -598,6 +598,7 @@ impl App {
                 })
             }
             _ => {
+                self.blank_held();
                 if let Some(v) = &self.vcam {
                     v.blank();
                 }
