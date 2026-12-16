@@ -111,6 +111,7 @@ impl App {
         if pressed_with_command(ctx, D) {
             self.toggle_decoy(ctx);
         }
+        self.fx_keys(ctx);
         for (digit, key) in (1u8..).zip([Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9]) {
             if !ctx.input(|i| i.modifiers.command && i.key_pressed(key)) {
                 continue;
@@ -149,6 +150,7 @@ impl App {
                 Tab::Background => self.background_tab(ui),
                 Tab::Filters => self.filters_tab(ui),
                 Tab::Decoy => self.decoy_tab(ui),
+                Tab::Fx => self.fx_tab(ui),
             }
         });
     }
@@ -163,6 +165,7 @@ impl App {
         self.open_virtual_camera(ctx);
         self.menu_bar_window(ctx);
         self.tell_menu_bar();
+        self.pump_fx(ctx);
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 

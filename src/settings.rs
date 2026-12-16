@@ -19,6 +19,8 @@ pub struct Settings {
     pub favorite_filters: Vec<String>,
     /// Ids of the filters used lately, newest first.
     pub recent_filters: Vec<String>,
+    /// The FX favorites, one per number key (1-9 then 0); an empty string is a free key.
+    pub fx_keys: Vec<String>,
     /// Face and background, applied before the filter.
     pub effects: Effects,
     /// Names of the favorite ready-made face looks.
@@ -46,6 +48,7 @@ impl Default for Settings {
             auto_start_camera: true,
             hotkeys: vec![],
             favorite_filters: vec![],
+            fx_keys: vec![],
             recent_filters: vec![],
             effects: Effects::default(),
             favorite_looks: vec![],

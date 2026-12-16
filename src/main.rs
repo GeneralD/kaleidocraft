@@ -1,6 +1,7 @@
 mod app;
 mod invoke;
 mod bundle;
+mod burst;
 mod camera;
 mod decoy;
 mod effects;

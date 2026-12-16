@@ -56,6 +56,8 @@ pub(super) struct Card<'a> {
     pub star: bool,
     /// What the card shows is being sent right now.
     pub live: bool,
+    /// The key that fires the card, shown in the corner of its picture.
+    pub badge: Option<char>,
 }
 
 /// What the button that keeps a card looks like.
@@ -252,6 +254,11 @@ pub(super) fn card(ui: &mut egui::Ui, id: egui::Id, c: Card) -> Option<Picked> {
     ui.painter_at(rect).text(name_at, egui::Align2::LEFT_TOP, name, font, INK);
     if c.on {
         tick(ui, rect);
+    }
+    if let Some(key) = c.badge {
+        let at = rect.min + Vec2::splat(19.0);
+        ui.painter().circle_filled(at, 10.0, INK);
+        ui.painter().text(at, egui::Align2::CENTER_CENTER, key, FontId::proportional(13.0), PAPER);
     }
     let (on, name) = (c.on, c.name);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));

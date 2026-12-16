@@ -183,6 +183,7 @@ impl App {
                     detail: &detail,
                     on: armed,
                     live: playing,
+                    badge: None,
                     favorite: Some(clip.starred),
                     star: true,
                     picture: Some(thumb.as_ref().ok_or("No picture")),

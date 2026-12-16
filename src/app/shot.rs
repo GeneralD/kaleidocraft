@@ -136,6 +136,8 @@ impl App {
         self.settings.favorite_looks = favorites.clone();
         self.settings.favorite_filters = favorites.clone();
         self.settings.favorite_backgrounds = favorites.iter().filter(|f| effects::SCENES.iter().any(|s| s.1 == *f)).map(|f| Background::Scene(f.clone())).collect();
+        // The FX keys too: the named effects take them in order.
+        self.settings.fx_keys = favorites.clone();
         self.settings.recent_filters = favorites;
         self.settings.saved_looks = var("KALEIDOCRAFT_MY_LOOKS")
             .split(',')
@@ -146,6 +148,7 @@ impl App {
             "face" => Tab::Face,
             "background" => Tab::Background,
             "decoy" => Tab::Decoy,
+            "fx" => Tab::Fx,
             _ => Tab::Filters,
         };
         if let Some(demo) = super::decoy_demo::Demo::named(&var("KALEIDOCRAFT_DECOY_DEMO")) {

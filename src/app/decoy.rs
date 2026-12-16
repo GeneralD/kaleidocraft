@@ -378,9 +378,17 @@ impl App {
         // The state first: the last picture may arrive in between, and is then sent next time.
         let (state, picture) = (playing.player.state(), playing.player.take());
         if let Some(frame) = picture {
+            // The clip's picture is kept as it is; the FX goes on the copy that is sent and shown.
+            let over = self.fx.running.map(|_| {
+                let mut rgb = frame.rgb.clone();
+                self.burst_over(&mut rgb, frame.width, frame.height);
+                crate::camera::Frame { width: frame.width, height: frame.height, rgb }
+            });
             if let Some(v) = &self.vcam {
-                v.push(&frame.rgb, frame.width, frame.height);
+                let sent = over.as_ref().unwrap_or(&frame);
+                v.push(&sent.rgb, sent.width, sent.height);
             }
+            self.fx.over = over;
             self.decoy.last_sent = Some(frame);
             self.decoy.sent_serial += 1;
             // The preview shows what is sent, not the camera.

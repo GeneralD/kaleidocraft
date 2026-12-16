@@ -49,6 +49,12 @@ macOS may ask for camera access again after an upgrade.
   goes to OBS Virtual Camera, so Zoom, Meet, Teams and others can use it. There
   is no switch to turn on. After you stop the camera, the others see black until
   you quit the app.
+- **FX**: twelve short effects (station colour bars, torn stripes, static,
+  lost sync, flash, moiré, scan lines, a tube switching off, block noise and
+  more), 0.8 to 3 seconds each. Click a card and it lies over whatever you
+  send, the live picture or a Decoy clip, so it can hide the moment you switch.
+  Star up to ten and the number keys 1 to 0 fire them from any tab. A Decoy
+  recording never includes them.
 - **Decoy**: record a clip of yourself (no length limit), then send it to the
   virtual camera when you step away, so the others still see you at your desk.
   It plays ping-pong (forwards, then backwards, with no seam), loops, or plays
