@@ -45,34 +45,95 @@ private final class Mailbox: @unchecked Sendable {
 private let mailbox = Mailbox()
 
 #if !KC_STUB
+/// One listening session: the microphone, the recognizer and the task reading its results.
+/// Whoever ends it (the user, a language change, a failure) calls `shutdown`, which is safe to
+/// call any number of times and from any thread, and which stops all of it without waiting.
+@available(macOS 26.0, *)
+private final class Session: @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+    let engine = AVAudioEngine()
+    let analyzer: SpeechAnalyzer
+    let input: AsyncStream<AnalyzerInput>.Continuation
+    var reader: Task<Void, Error>?
+
+    init(analyzer: SpeechAnalyzer, input: AsyncStream<AnalyzerInput>.Continuation) {
+        self.analyzer = analyzer
+        self.input = input
+    }
+
+    /// Open the microphone, unless the session was ended in the meantime.
+    func start() throws {
+        lock.lock(); defer { lock.unlock() }
+        guard !closed else { throw CancellationError() }
+        engine.prepare()
+        try engine.start()
+    }
+
+    func shutdown() {
+        lock.lock()
+        let first = !closed
+        closed = true
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        lock.unlock()
+        guard first else { return }
+        input.finish()
+        reader?.cancel()
+        let analyzer = analyzer
+        Task { await analyzer.cancelAndFinishNow() }
+    }
+}
+
 @available(macOS 26.0, *)
 private final class Listener: @unchecked Sendable {
+    private let lock = NSLock()
+    private var generation = 0
     private var task: Task<Void, Never>?
-    private var engine: AVAudioEngine?
+    private var session: Session?
+
+    /// Every start and every stop is a new generation: a task of an older one may still be
+    /// running, and must neither open the microphone nor touch the status.
+    private func isCurrent(_ generation: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return self.generation == generation
+    }
 
     func start(_ localeID: String) {
-        stop()
+        lock.lock()
+        generation += 1
+        let mine = generation
+        let (oldTask, oldSession) = (task, session)
+        session = nil
+        lock.unlock()
+        oldTask?.cancel()
+        oldSession?.shutdown()
         mailbox.clear()
         mailbox.set("preparing:Starting")
-        task = Task { [self] in
+        let started = Task { [self] in
             do {
-                try await run(localeID)
+                try await run(localeID, mine)
             } catch {
-                // Stopping cancels the task on purpose; only a real failure is reported.
-                guard !(error is CancellationError) else { return }
+                // Stopping cancels the task on purpose; only a real failure of the current session is reported.
+                guard !(error is CancellationError), isCurrent(mine) else { return }
                 mailbox.set("error:\(error.localizedDescription)")
             }
         }
+        lock.lock()
+        // A stop that came in meanwhile has already moved on; this task is then stale.
+        if generation == mine { task = started } else { started.cancel() }
+        lock.unlock()
     }
 
     func stop() {
-        task?.cancel()
-        task = nil
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-        }
-        engine = nil
+        lock.lock()
+        generation += 1
+        let (oldTask, oldSession) = (task, session)
+        (task, session) = (nil, nil)
+        lock.unlock()
+        oldTask?.cancel()
+        oldSession?.shutdown()
+        mailbox.clear()
         mailbox.set("idle")
     }
 
@@ -84,36 +145,38 @@ private final class Listener: @unchecked Sendable {
         }
     }
 
-    private func run(_ localeID: String) async throws {
-        mailbox.set("preparing:Waiting for microphone access")
+    private func report(_ status: String, _ generation: Int) {
+        if isCurrent(generation) { mailbox.set(status) }
+    }
+
+    private func run(_ localeID: String, _ generation: Int) async throws {
+        report("preparing:Waiting for microphone access", generation)
         guard await microphoneAllowed() else {
-            mailbox.set("error:Microphone access is off. Allow KaleidoCraft in System Settings > Privacy & Security > Microphone.")
+            report("error:Microphone access is off. Allow KaleidoCraft in System Settings > Privacy & Security > Microphone.", generation)
             return
         }
         let wanted = localeID.isEmpty ? Locale.current : Locale(identifier: localeID)
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) else {
-            mailbox.set("error:Speech recognition does not know this language (\(wanted.identifier)).")
+            report("error:Speech recognition does not know this language (\(wanted.identifier)).", generation)
             return
         }
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-            mailbox.set("preparing:Downloading the speech model")
+            report("preparing:Downloading the speech model", generation)
             try await request.downloadAndInstall()
         }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            mailbox.set("error:Speech recognition has no audio format it can use.")
+            report("error:Speech recognition has no audio format it can use.", generation)
             return
         }
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
         let (stream, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
-
-        let engine = AVAudioEngine()
-        let micFormat = engine.inputNode.outputFormat(forBus: 0)
+        let session = Session(analyzer: SpeechAnalyzer(modules: [transcriber]), input: input)
+        let micFormat = session.engine.inputNode.outputFormat(forBus: 0)
         guard micFormat.sampleRate > 0, let converter = AVAudioConverter(from: micFormat, to: format) else {
-            mailbox.set("error:No microphone is available.")
+            report("error:No microphone is available.", generation)
             return
         }
-        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
+        session.engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
             let room = AVAudioFrameCount(Double(buffer.frameLength) * format.sampleRate / micFormat.sampleRate) + 16
             guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: room) else { return }
             var given = false
@@ -126,22 +189,26 @@ private final class Listener: @unchecked Sendable {
             }
             if failure == nil { input.yield(AnalyzerInput(buffer: out)) }
         }
-        engine.prepare()
-        try engine.start()
-        self.engine = engine
+        // From here on the session owns the microphone, and whatever way out this function
+        // takes ends the session.
+        defer { session.shutdown() }
+        lock.lock()
+        guard self.generation == generation else {
+            lock.unlock()
+            throw CancellationError()
+        }
+        self.session = session
+        lock.unlock()
 
-        let reader = Task {
-            for try await result in transcriber.results {
+        session.reader = Task {
+            for try await result in transcriber.results where self.isCurrent(generation) {
                 mailbox.push(String(result.text.characters), result.isFinal)
             }
         }
-        try await analyzer.start(inputSequence: stream)
-        mailbox.set("listening")
-        defer {
-            input.finish()
-            reader.cancel()
-        }
-        try await reader.value
+        try session.start()
+        try await session.analyzer.start(inputSequence: stream)
+        report("listening", generation)
+        try await session.reader?.value
     }
 }
 

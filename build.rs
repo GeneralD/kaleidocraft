@@ -26,6 +26,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// as a stub that reports "not available", so the program still builds everywhere.
 fn captions_bridge(manifest: &str) -> Result<(), Box<dyn std::error::Error>> {
     use std::process::Command;
+    // What decides whether the bridge is the real one or the stub.
+    ["KC_REQUIRE_CAPTIONS", "DEVELOPER_DIR", "SDKROOT"].iter().for_each(|name| println!("cargo:rerun-if-env-changed={name}"));
     let source = format!("{manifest}/src/captions/Captions.swift");
     println!("cargo:rerun-if-changed={source}");
     let out = std::env::var("OUT_DIR")?;

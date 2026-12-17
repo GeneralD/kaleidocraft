@@ -38,7 +38,7 @@ pub trait Hearing {
     /// Whether this computer can recognize speech on its own (macOS 26 or later).
     fn available(&self) -> bool;
     /// Begin listening in `locale` ("ja-JP"); empty is the language the computer is set to.
-    fn start(&mut self, locale: &str);
+    fn start(&mut self, locale: &str) -> Result<(), String>;
     fn stop(&mut self);
     /// Everything recognized since the last call, oldest first.
     fn poll(&mut self) -> Vec<Heard>;
@@ -81,9 +81,14 @@ fn tail(text: &str) -> &str {
     let start = text.char_indices().nth(count - MAX_CHARS).map_or(0, |(i, _)| i);
     let kept = &text[start..];
     // A sentence that begins inside the kept part reads better than one cut in the middle.
-    kept.char_indices()
-        .filter(|&(_, c)| matches!(c, '。' | '！' | '？' | '.' | '!' | '?'))
-        .map(|(i, c)| i + c.len_utf8())
+    // A point between two digits is a decimal point, not a sentence end.
+    let chars: Vec<(usize, char)> = kept.char_indices().collect();
+    let digit = |at: Option<&(usize, char)>| at.is_some_and(|(_, c)| c.is_ascii_digit());
+    chars
+        .iter()
+        .enumerate()
+        .filter(|&(n, &(_, c))| matches!(c, '。' | '！' | '？' | '.' | '!' | '?') && !(c == '.' && n > 0 && digit(chars.get(n - 1)) && digit(chars.get(n + 1))))
+        .map(|(_, &(i, c))| i + c.len_utf8())
         .find(|&i| i < kept.len())
         .map_or(kept, |i| kept[i..].trim_start())
 }
@@ -109,10 +114,11 @@ impl Telop {
     }
 }
 
-/// The drawn telop for some text at some picture width, kept until either changes.
+/// The drawn telop for some text at some picture width and font size, kept until one changes.
 struct Drawn {
     text: String,
     width: usize,
+    font: usize,
     bitmap: Option<Bitmap>,
 }
 
@@ -121,13 +127,15 @@ pub struct Captions {
     painter: Box<dyn Painter>,
     on: bool,
     locale: String,
+    /// Why listening could not begin, until the next start.
+    refused: Option<String>,
     telop: Telop,
     drawn: Option<Drawn>,
 }
 
 impl Captions {
     pub fn new(hearing: Box<dyn Hearing>, painter: Box<dyn Painter>) -> Self {
-        Self { hearing, painter, on: false, locale: String::new(), telop: Telop::default(), drawn: None }
+        Self { hearing, painter, on: false, locale: String::new(), refused: None, telop: Telop::default(), drawn: None }
     }
 
     /// This computer's own recognizer and the system font.
@@ -157,7 +165,7 @@ impl Captions {
         self.locale = locale.to_string();
         if self.on {
             self.hearing.stop();
-            self.hearing.start(&self.locale);
+            self.begin();
         }
     }
 
@@ -168,19 +176,25 @@ impl Captions {
         }
         self.on = on && self.hearing.available();
         match self.on {
-            true => self.hearing.start(&self.locale),
+            true => self.begin(),
             false => {
                 self.hearing.stop();
+                self.refused = None;
                 self.telop = Telop::default();
                 self.drawn = None;
             }
         }
     }
 
+    fn begin(&mut self) {
+        self.refused = self.hearing.start(&self.locale).err();
+    }
+
     pub fn state(&mut self) -> State {
-        match self.on {
-            true => parsed_status(&self.hearing.status()),
-            false => State::Off,
+        match (self.on, &self.refused) {
+            (false, _) => State::Off,
+            (true, Some(why)) => State::Failed(why.clone()),
+            (true, None) => parsed_status(&self.hearing.status()),
         }
     }
 
@@ -198,10 +212,11 @@ impl Captions {
     /// Put the telop on the bottom of `rgb` (a `width` × `height` picture) while it is due.
     pub fn over(&mut self, rgb: &mut [u8], width: usize, height: usize, now: Instant) {
         let Some(text) = self.telop.shown(now).map(str::to_owned) else { return };
-        let stale = self.drawn.as_ref().is_none_or(|d| d.text != text || d.width != width);
+        let font = (height / 18).clamp(16, 64);
+        let stale = self.drawn.as_ref().is_none_or(|d| d.text != text || d.width != width || d.font != font);
         if stale {
-            let bitmap = self.painter.paint(&text, width * 9 / 10, (height / 18).clamp(16, 64));
-            self.drawn = Some(Drawn { text, width, bitmap });
+            let bitmap = self.painter.paint(&text, width * 9 / 10, font);
+            self.drawn = Some(Drawn { text, width, font, bitmap });
         }
         if let Some(Drawn { bitmap: Some(bitmap), .. }) = &self.drawn {
             blend(rgb, width, height, bitmap);
@@ -236,7 +251,9 @@ impl Hearing for Unavailable {
     fn available(&self) -> bool {
         false
     }
-    fn start(&mut self, _: &str) {}
+    fn start(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn stop(&mut self) {}
     fn poll(&mut self) -> Vec<Heard> {
         vec![]

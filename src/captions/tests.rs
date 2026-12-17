@@ -19,6 +19,7 @@ pub(crate) struct Script {
     pub(crate) started: u32,
     pub(crate) stopped: u32,
     pub(crate) locales: Vec<String>,
+    pub(crate) refusing: Option<String>,
 }
 
 struct Scripted(Shared<Script>);
@@ -27,9 +28,11 @@ impl Hearing for Scripted {
     fn available(&self) -> bool {
         self.0.borrow().available
     }
-    fn start(&mut self, locale: &str) {
-        self.0.borrow_mut().started += 1;
-        self.0.borrow_mut().locales.push(locale.to_string());
+    fn start(&mut self, locale: &str) -> Result<(), String> {
+        let mut script = self.0.borrow_mut();
+        script.started += 1;
+        script.locales.push(locale.to_string());
+        script.refusing.clone().map_or(Ok(()), Err)
     }
     fn stop(&mut self) {
         self.0.borrow_mut().stopped += 1;
@@ -123,6 +126,15 @@ fn the_status_line_becomes_a_state() {
 }
 
 #[test]
+fn a_decimal_point_is_not_a_sentence_end() {
+    let long = format!("{}。合計は12.50ドルです。ありがとうございました。", "あ".repeat(60));
+    assert_eq!(tail(&long), "合計は12.50ドルです。ありがとうございました。");
+    // Cut in front of the number's own point, the whole number is still kept together.
+    let money = format!("{}合計は12.50ドルです", "あ".repeat(60));
+    assert!(tail(&money).contains("12.50"));
+}
+
+#[test]
 fn a_short_text_is_shown_whole() {
     assert_eq!(tail("  こんにちは。  "), "こんにちは。");
     assert_eq!(tail(""), "");
@@ -185,6 +197,37 @@ fn the_language_is_given_at_the_start_and_a_change_restarts() {
     rig.captions.set_locale("en-US");
     assert_eq!((rig.script.borrow().started, rig.script.borrow().stopped), (2, 1));
     assert_eq!(rig.script.borrow().locales, ["ja-JP", "en-US"]);
+}
+
+#[test]
+fn a_refused_start_is_said_and_cleared_when_it_works_or_stops() {
+    let mut rig = rig(true, false);
+    rig.script.borrow_mut().refusing = Some("the language is not valid".into());
+    rig.captions.set_on(true);
+    assert_eq!(rig.captions.state(), State::Failed("the language is not valid".into()));
+    rig.script.borrow_mut().refusing = None;
+    rig.captions.set_locale("ja-JP");
+    assert_eq!(rig.captions.state(), State::Listening);
+    rig.script.borrow_mut().refusing = Some("again".into());
+    rig.captions.set_locale("en-US");
+    assert_eq!(rig.captions.state(), State::Failed("again".into()));
+    rig.captions.set_on(false);
+    assert_eq!(rig.captions.state(), State::Off);
+}
+
+#[test]
+fn a_new_picture_height_draws_again_at_its_own_font_size() {
+    let mut rig = rig(true, false);
+    rig.captions.set_on(true);
+    let now = Instant::now();
+    say(&rig, "hello", false);
+    rig.captions.pump(now);
+    rig.captions.over(&mut black(40, 40), 40, 40, now);
+    rig.captions.over(&mut black(40, 40), 40, 40, now);
+    assert_eq!(rig.drawn.borrow().len(), 1);
+    // The same width and text, but a taller picture asks for a bigger font.
+    rig.captions.over(&mut black(40, 1000), 40, 1000, now);
+    assert_eq!(rig.drawn.borrow().len(), 2);
 }
 
 #[test]

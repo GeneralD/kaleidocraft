@@ -30,10 +30,11 @@ impl Hearing for Speech {
         unsafe { kc_captions_available() }
     }
 
-    fn start(&mut self, locale: &str) {
-        let Ok(locale) = CString::new(locale) else { return };
+    fn start(&mut self, locale: &str) -> Result<(), String> {
+        let locale = CString::new(locale).map_err(|_| "The language in the settings is not valid. Pick one again.".to_string())?;
         // SAFETY: the string outlives the call, and Swift copies what it keeps.
-        unsafe { kc_captions_start(locale.as_ptr()) }
+        unsafe { kc_captions_start(locale.as_ptr()) };
+        Ok(())
     }
 
     fn stop(&mut self) {
@@ -127,6 +128,12 @@ mod tests {
     }
 
     #[test]
+    fn a_language_name_with_a_nul_is_refused_not_started() {
+        let refused = Speech.start("ja\0JP").expect_err("a NUL cannot be passed on");
+        assert!(refused.contains("not valid"));
+    }
+
+    #[test]
     fn availability_is_a_plain_answer() {
         let _ = Speech.available();
     }
@@ -136,7 +143,7 @@ mod tests {
     #[ignore = "needs the microphone and a person speaking"]
     fn listens() {
         let mut speech = Speech;
-        speech.start(&std::env::var("KC_CAPTIONS_LOCALE").unwrap_or_default());
+        assert!(speech.start(&std::env::var("KC_CAPTIONS_LOCALE").unwrap_or_default()).is_ok());
         let seen = (0..40)
             .flat_map(|_| {
                 std::thread::sleep(std::time::Duration::from_millis(500));
