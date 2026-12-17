@@ -67,6 +67,8 @@ pub(super) struct Decoy {
     sent_serial: u64,
     /// The mix of the clip and the live picture while it fades, as the others see it.
     mixed: Option<Frame>,
+    /// The same mix before the words went on, kept while words are on it.
+    mixed_plain: Option<Frame>,
     /// The clip that is set as the Decoy: only this one is sent when the side panel says so. A click
     /// on a card sets it (and again takes it away); nothing is sent by that.
     pub(super) armed: Option<String>,
@@ -111,6 +113,7 @@ impl Decoy {
             last_sent: None,
             sent_serial: 0,
             mixed: None,
+            mixed_plain: None,
             armed: None,
             card: None,
             card_tex: None,
@@ -173,12 +176,24 @@ impl Decoy {
     /// What is sent when the mix of clip and live picture is made: kept, so the preview shows it.
     pub(super) fn keep_mixed(&mut self, mixed: Option<Frame>) {
         self.mixed = mixed;
+        self.mixed_plain = None;
+    }
+
+    /// The plain picture of the kept mix, while words are on the mix.
+    pub(super) fn keep_mixed_plain(&mut self, plain: Option<Frame>) {
+        self.mixed_plain = plain.filter(|_| self.mixed.is_some());
+    }
+
+    /// The plain picture of the kept mix, to put back once its words are gone.
+    pub(super) fn take_mixed_plain(&mut self) -> Option<Frame> {
+        self.mixed_plain.take().filter(|_| self.mixed.is_some())
     }
 
     /// Put `clean` in place of a kept mix, which has an effect on it that is over now.
-    pub(super) fn replace_mix(&mut self, clean: Frame) {
+    pub(super) fn replace_mix(&mut self, clean: Frame, plain: Option<Frame>) {
         if self.mixed.is_some() {
             self.mixed = Some(clean);
+            self.mixed_plain = plain;
         }
     }
 
@@ -236,7 +251,7 @@ impl App {
             return;
         };
         // The card's picture is taken from the camera picture without FX.
-        let frame = self.fx.clean.as_ref().unwrap_or(live);
+        let frame = self.fx.clean.as_ref().or(self.captionless.as_ref()).unwrap_or(live);
         if ffmpeg_path().is_none() {
             self.show(
                 Toast::error("Recording a Decoy clip needs ffmpeg, which was not found.")
@@ -393,6 +408,8 @@ impl App {
             let mut rgb = frame.rgb.clone();
             self.burst_over(&mut rgb, frame.width, frame.height, Stream::Sent);
             let (width, height) = (frame.width, frame.height);
+            // What is said goes over the clip too; the others do not see a mirror.
+            self.captions.over(&mut rgb, width, height, std::time::Instant::now(), false);
             if let Some(v) = &self.vcam {
                 v.push(&rgb, width, height);
             }
@@ -495,12 +512,18 @@ impl App {
     }
 
     /// The picture sent last, if it was not shown on the card yet.
-    fn sent_picture_for_card(&mut self) -> Option<egui::ColorImage> {
+    pub(super) fn sent_picture_for_card(&mut self) -> Option<egui::ColorImage> {
         let fresh = self.decoy.card_serial != self.decoy.sent_serial;
         self.decoy.card_serial = self.decoy.sent_serial;
-        fresh
-            .then(|| self.decoy.last_sent.as_ref().map(crate::camera::make_preview))
-            .flatten()
+        let now = std::time::Instant::now();
+        let sent = self.decoy.last_sent.as_ref().filter(|_| fresh)?;
+        if !self.captions.showing(now) {
+            return Some(crate::camera::make_preview(sent));
+        }
+        // The card shows what is sent, and the words are on that.
+        let mut shown = sent.clone();
+        self.captions.over(&mut shown.rgb, shown.width, shown.height, now, false);
+        Some(crate::camera::make_preview(&shown))
     }
 
     /// The newest picture of the card's own player, which starts when the clip is set and again
@@ -573,6 +596,7 @@ impl App {
         self.decoy.fade = None;
         self.decoy.last_sent = None;
         self.decoy.mixed = None;
+        self.decoy.mixed_plain = None;
         self.decoy.armed = Some(id.to_string());
         self.say("Decoy is on: the others see the clip until you stop it");
     }
@@ -677,6 +701,7 @@ impl App {
         if self.decoy.menu_told.replace(playing) != Some(playing) {
             crate::menu_bar::decoy_playing(playing);
         }
+        self.tell_menu_bar_captions();
     }
 }
 
@@ -690,6 +715,22 @@ mod tests {
 
     fn picture(width: usize, height: usize, level: u8) -> Frame {
         Frame { width, height, rgb: vec![level; width * height * 3] }
+    }
+
+    #[test]
+    fn the_playing_card_shows_what_is_sent_with_the_words() -> Result<(), Box<dyn std::error::Error>> {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        let (captions, script) = crate::captions::tests::scripted(true);
+        app.captions = captions;
+        app.settings.captions = true;
+        script.borrow_mut().queued.push(crate::captions::Heard { text: "hello".into(), done: false });
+        app.pump_captions();
+        app.decoy.last_sent = Some(picture(64, 48, 0));
+        app.decoy.sent_serial = 1;
+        let card = app.sent_picture_for_card().ok_or("a new picture")?;
+        assert!(card.pixels().iter().any(|p| p.r() != 0 || p.g() != 0 || p.b() != 0), "the words are on the card");
+        assert!(app.sent_picture_for_card().is_none(), "shown once");
+        Ok(())
     }
 
     /// A window whose clips are in a folder of its own, so that tests do not share them.

@@ -14,6 +14,7 @@
 	<key>NSHighResolutionCapable</key><true/>
 	<!-- Keep sending the picture at full speed while a meeting window covers ours. -->
 	<key>NSAppSleepDisabled</key><true/>
+	<key>NSMicrophoneUsageDescription</key><string>KaleidoCraft turns what you say into captions on your picture. The voice is recognized on this Mac and never leaves it.</string>
 	<key>NSCameraUsageDescription</key><string>KaleidoCraft shows your camera picture with filters and effects, and saves photos and videos you take.</string>
 </dict>
 </plist>

@@ -47,6 +47,7 @@ impl App {
         self.cam_shared = Arc::new(camera::Shared::new());
         self.cam_tex = None;
         self.full = None;
+        self.captionless = None;
         self.fx.clean = None;
         // A clip that plays is still what is sent.
         if !self.decoy_playing() {
@@ -86,6 +87,7 @@ impl App {
 
     pub(super) fn pump(&mut self) {
         self.pump_decoy();
+        self.pump_captions();
         while let Ok(t) = self.rx.try_recv() {
             self.show(t);
         }
@@ -117,7 +119,7 @@ impl App {
         match newest {
             Some(raw) => self.process_frame(raw),
             None if !self.camera_on() => self.process_stand_in(),
-            None => {}
+            None => self.clear_stale_captions(),
         }
     }
 
@@ -177,17 +179,28 @@ impl App {
         let (width, height) = (frame.width, frame.height);
         self.fx.clean = self.fx.running.map(|_| camera::Frame { width, height, rgb: frame.rgb.clone() });
         self.burst_over(&mut frame.rgb, width, height, if live { Stream::Sent } else { Stream::Kept });
-        if let Some(rec) = &self.recorder {
-            rec.push(&frame.rgb, width, height);
+        let spoken = Instant::now();
+        let plain = self.captions.showing(spoken).then(|| camera::Frame { width, height, rgb: frame.rgb.clone() });
+        let sent_live = self.caption_frame(&mut frame.rgb, width, height, live, spoken);
+        if let Some(mirror) = self.recorder.as_ref().map(|rec| rec.mirror) {
+            let copy = self.video_copy(plain.as_ref(), mirror, spoken);
+            if let Some(rec) = &self.recorder {
+                rec.push(copy.as_deref().unwrap_or(&frame.rgb), width, height);
+            }
         }
+        let mut mixed_plain = None;
         if let Some(rgb) = mixed.as_mut() {
             self.burst_over(rgb, width, height, Stream::Sent);
+            mixed_plain = self.captions.showing(spoken).then(|| camera::Frame { width, height, rgb: rgb.clone() });
+            self.captions.over(rgb, width, height, spoken, false);
         }
-        if let (Some(rgb), Some(v)) = (mixed.as_ref().or(live.then_some(&frame.rgb)), &self.vcam) {
+        if let (Some(rgb), Some(v)) = (mixed.as_ref().or(live.then(|| sent_live.as_ref().unwrap_or(&frame.rgb))), &self.vcam) {
             v.push(rgb, width, height);
         }
         // The fade from a clip is what the others see, so it is what the preview shows.
         self.decoy.keep_mixed(mixed.map(|rgb| camera::Frame { width, height, rgb }));
+        self.decoy.keep_mixed_plain(mixed_plain);
+        self.captionless = plain;
         self.full = Some(frame);
         self.preview_dirty = true;
     }

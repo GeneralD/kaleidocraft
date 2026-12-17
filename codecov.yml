@@ -18,4 +18,5 @@ ignore:
   - "src/main.rs" # the composition root: viewport building and run_native — its decisions live tested in src/invoke.rs
   - "src/camera/nokhwa.rs" # nokhwa + OS camera permission wiring behind the Cam seam
   - "src/vcam/mac.rs" # CoreMediaIO / CoreMedia / CoreVideo FFI wiring behind the Sink seam
+  - "src/captions/mac.rs" # the Swift bridge (SpeechAnalyzer and the system font) behind the Hearing and Painter seams
   - "src/menu_bar/mac.rs" # NSStatusItem / AppKit wiring; the request logic lives in the parent

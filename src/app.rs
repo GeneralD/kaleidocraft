@@ -4,6 +4,8 @@ mod ask;
 mod background_tab;
 mod brand;
 mod capture;
+mod captions_settings;
+mod telop_tab;
 mod cards;
 mod controls;
 mod culling;
@@ -42,6 +44,7 @@ enum Tab {
     Face,
     Decoy,
     Fx,
+    Telop,
 }
 
 #[derive(PartialEq, Debug)]
@@ -122,6 +125,9 @@ pub struct App {
     effects_error: Option<String>,
     /// Newest finished full-size picture (photos are taken from it).
     full: Option<camera::Frame>,
+    /// The picture in `full` as it was before the words went on, kept while words are on it: the
+    /// Decoy card, a camera that stalled and the end of an effect start from it.
+    captionless: Option<camera::Frame>,
     /// A small copy of a new picture BEFORE the filter, which the filter cards are drawn from.
     card_source: thumbs::CardSource,
     recorder: Option<recorder::Recorder>,
@@ -130,6 +136,14 @@ pub struct App {
     /// Feeds the picture to the virtual camera other apps can pick.
     vcam: Option<vcam::VirtualCamera>,
     fx: fx::Fx,
+    /// What is said, shown over the picture.
+    captions: crate::captions::Captions,
+    /// What the menu-bar item was last told about the captions: whether they exist, whether they are on.
+    captions_told: Option<(bool, bool)>,
+    /// The failure of the captions that was last said, so that it is said once.
+    captions_failure: Option<String>,
+    /// The Telop tab's cards: 0 is the plain picture of the "off" card, 1 and up are the looks in order.
+    telop_thumbs: HashMap<usize, egui::TextureHandle>,
     menu_favorites_told: Option<Vec<crate::menu_bar::Favorite>>,
     /// Settings waits for the keys of a new menu shortcut.
     recording_shortcut: bool,
@@ -200,11 +214,16 @@ impl App {
             studio: effects::Studio::default(),
             effects_error: None,
             full: None,
+            captionless: None,
             card_source: Default::default(),
             recorder: None,
             decoy: decoy::Decoy::open(screenshot.is_some()),
             vcam: None,
             fx: Default::default(),
+            captions: crate::captions::Captions::system(),
+            captions_told: None,
+            captions_failure: None,
+            telop_thumbs: HashMap::new(),
             menu_favorites_told: None,
             recording_shortcut: false,
             preview_dirty: false,

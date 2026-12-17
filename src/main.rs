@@ -3,6 +3,7 @@ mod invoke;
 mod bundle;
 mod burst;
 mod camera;
+mod captions;
 mod decoy;
 mod effects;
 mod filters;

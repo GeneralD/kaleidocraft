@@ -2,7 +2,7 @@
 //! path a camera picture takes, the window is saved, and the app quits.
 //!
 //! What it shows can be chosen with environment variables: `KALEIDOCRAFT_TAB`
-//! (face/background/decoy/fx), `KALEIDOCRAFT_DECOY_DEMO=idle|set|playing` (clips to show on the Decoy tab), `KALEIDOCRAFT_CATEGORY` (or `recent`; a kind of scene on the Background
+//! (face/background/decoy/fx/telop), `KALEIDOCRAFT_DECOY_DEMO=idle|set|playing` (clips to show on the Decoy tab), `KALEIDOCRAFT_CATEGORY` (or `recent`; a kind of scene on the Background
 //! tab, or `online`; `adjust` or `mine` on the Face tab), `KALEIDOCRAFT_SEARCH=<words>` (search
 //! online for them), `KALEIDOCRAFT_FILTER=id[,id]`,
 //! `KALEIDOCRAFT_EFFECTS=<look>,subtle|smooth,blur|<scene id>` (a look is its name in lower
@@ -150,6 +150,7 @@ impl App {
             "background" => Tab::Background,
             "decoy" => Tab::Decoy,
             "fx" => Tab::Fx,
+            "telop" => Tab::Telop,
             _ => Tab::Filters,
         };
         if var("KALEIDOCRAFT_TAB") == "settings" {

@@ -1,4 +1,4 @@
-use super::{CONTEXT, DECOY, FX, Favorite, QUIT, SETTINGS, SHOW, request};
+use super::{CAPTIONS, CONTEXT, DECOY, FX, Favorite, QUIT, SETTINGS, SHOW, request};
 use eframe::egui;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, Sel};
@@ -30,6 +30,11 @@ define_class!(
         #[unsafe(method(toggleDecoy:))]
         fn toggle_decoy(&self, _sender: Option<&AnyObject>) {
             request(DECOY);
+        }
+
+        #[unsafe(method(toggleCaptions:))]
+        fn toggle_captions(&self, _sender: Option<&AnyObject>) {
+            request(CAPTIONS);
         }
 
         #[unsafe(method(fireEffect:))]
@@ -69,6 +74,7 @@ struct Bar {
     item: Retained<NSStatusItem>,
     menu: Retained<NSMenu>,
     decoy: Retained<NSMenuItem>,
+    captions: Retained<NSMenuItem>,
     /// The favorite effects, with the line that ends their part.
     effects: RefCell<Vec<Retained<NSMenuItem>>>,
     target: Retained<MenuTarget>,
@@ -201,6 +207,10 @@ fn make_bar(mtm: MainThreadMarker) -> Bar {
     // The item may be made while a clip already plays (menu-bar mode switched on meanwhile).
     let decoy = add_item(&menu, mtm, decoy_title(PLAYING.load(Ordering::Relaxed)), "d", sel!(toggleDecoy:), &target);
     decoy.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
+    // Hidden where there is no speech recognition (before macOS 26).
+    let captions = add_item(&menu, mtm, captions_title(CAPTIONS_ON.load(Ordering::Relaxed)), "c", sel!(toggleCaptions:), &target);
+    captions.setKeyEquivalentModifierMask(NSEventModifierFlags::empty());
+    captions.setHidden(!CAPTIONS_AVAILABLE.load(Ordering::Relaxed));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_item(&menu, mtm, "Quit KaleidoCraft", "q", sel!(quitApp:), &target);
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
@@ -208,7 +218,7 @@ fn make_bar(mtm: MainThreadMarker) -> Bar {
         button.setImage(Some(&icon));
     }
     item.setMenu(Some(&menu));
-    let bar = Bar { item, menu, decoy, effects: RefCell::default(), target };
+    let bar = Bar { item, menu, decoy, captions, effects: RefCell::default(), target };
     list_favorites(&bar, mtm);
     bar
 }
@@ -245,6 +255,29 @@ pub fn decoy_playing(playing: bool) {
             bar.decoy.setTitle(&NSString::from_str(decoy_title(playing)));
         }
     });
+}
+
+const CAPTIONS_SHOW: &str = "Show Captions";
+const CAPTIONS_HIDE: &str = "Hide Captions";
+
+/// The captions item exists only where captions can run, and says what it does next.
+pub fn captions(available: bool, on: bool) {
+    CAPTIONS_AVAILABLE.store(available, Ordering::Relaxed);
+    CAPTIONS_ON.store(on, Ordering::Relaxed);
+    BAR.with(|cell| {
+        if let Some(bar) = cell.get() {
+            bar.captions.setHidden(!available);
+            bar.captions.setTitle(&NSString::from_str(captions_title(on)));
+        }
+    });
+}
+
+/// Whether captions exist and are on, as last told: an item made later starts from it.
+static CAPTIONS_AVAILABLE: AtomicBool = AtomicBool::new(false);
+static CAPTIONS_ON: AtomicBool = AtomicBool::new(false);
+
+fn captions_title(on: bool) -> &'static str {
+    if on { CAPTIONS_HIDE } else { CAPTIONS_SHOW }
 }
 
 /// Whether a clip plays, as last told: an item made later starts from it.

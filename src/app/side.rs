@@ -3,6 +3,7 @@
 use super::background_tab::background_name;
 use super::controls::{ICON_BUTTON, filled, icon_button, named};
 use super::{App, Tab};
+use crate::captions::styles::STYLES;
 use crate::effects::Background;
 use crate::effects::Effects;
 use crate::effects::looks::face_name;
@@ -248,6 +249,25 @@ impl App {
         if self.layer_row(ui, icons::SMILEY, "Face", &self.face_label(&fx), fx.touches_face(), Tab::Face) {
             self.wear(Effects::default());
         }
+        if self.captions.available() {
+            if self.layer_row(ui, icons::SUBTITLES, "Telop", &self.telop_name(), self.telop_look().is_some(), Tab::Telop) {
+                self.choose_telop(None);
+            }
+            if let Some(at) = self.telop_look() {
+                self.telop_extras(ui, STYLES[at].id);
+            }
+        }
+    }
+
+    /// The favorite heart of the telop in use, under its row.
+    fn telop_extras(&mut self, ui: &mut egui::Ui, id: &str) {
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
+            let heart = if self.is_telop_favorite(id) { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
+            if icon_button(ui, heart, "Favorite telop").clicked() {
+                self.toggle_telop_favorite(id);
+            }
+        });
     }
 
     /// The favorite heart and the hotkey of the filter in use, under its row.
@@ -369,6 +389,46 @@ mod tests {
         let clip = crate::decoy::store::Clip { id, recorded_at: 1, frames: 90, width: 2, height: 2, bytes: 5, starred: false };
         assert!(app.decoy.store.add(clip, None, 10, None).is_ok());
         window
+    }
+
+    fn side_with_telop() -> egui_kittest::Harness<'static, crate::app::App> {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        let (captions, _) = crate::captions::tests::scripted(true);
+        window.state_mut().captions = captions;
+        window
+    }
+
+    #[test]
+    fn the_telop_row_says_none_then_the_look_and_its_cross_takes_it_off() {
+        let mut window = side_with_telop();
+        window.step();
+        window.get_by_label("Telop");
+        assert_eq!(window.state().telop_name(), "None");
+        window.state_mut().choose_telop(Some(1));
+        window.step();
+        window.get_by_label(crate::captions::styles::STYLES[1].name);
+        window.get_by_label("Take off the telop").click();
+        window.step();
+        assert_eq!(window.state().telop_look(), None);
+    }
+
+    #[test]
+    fn the_heart_under_the_telop_row_keeps_the_look_in_use() {
+        let mut window = side_with_telop();
+        window.state_mut().choose_telop(Some(2));
+        window.step();
+        window.get_by_label("Favorite telop").click();
+        window.step();
+        assert_eq!(window.state().settings.favorite_telops, [crate::captions::styles::STYLES[2].id]);
+    }
+
+    #[test]
+    fn without_recognition_there_is_no_telop_row() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        let (captions, _) = crate::captions::tests::scripted(false);
+        window.state_mut().captions = captions;
+        window.step();
+        assert!(window.query_by_label("Telop").is_none());
     }
 
     /// A virtual camera device that takes every picture and does nothing with it.

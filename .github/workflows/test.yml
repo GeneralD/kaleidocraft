@@ -11,6 +11,13 @@ permissions:
 jobs:
   coverage:
     runs-on: macos-15
+    # A test that waits for something (a font, a download) must not hold a runner for hours.
+    timeout-minutes: 30
+    env:
+      # The captions bridge needs the macOS 26 SDK (SpeechAnalyzer); without it the build would
+      # quietly use the stub and the bridge would never be compiled here.
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      KC_REQUIRE_CAPTIONS: "1"
     steps:
       - uses: actions/checkout@v7
         with:

@@ -1,4 +1,4 @@
-//! The menu-bar item: it shows the window again, opens Settings, plays the Decoy, fires the
+//! The menu-bar item: it shows the window again, opens Settings, plays the Decoy, switches the captions, fires the
 //! favorite effects and quits, and a global shortcut can open it. In menu-bar mode the Dock icon
 //! is hidden and closing the window only hides it. Only macOS has this; elsewhere it does nothing.
 
@@ -11,6 +11,7 @@ pub(crate) const SHOW: u8 = 1;
 pub(crate) const QUIT: u8 = 2;
 pub(crate) const SETTINGS: u8 = 3;
 pub(crate) const DECOY: u8 = 4;
+pub(crate) const CAPTIONS: u8 = 5;
 /// The first of the effect requests: `FX + n` asks for effect `n`.
 pub(crate) const FX: u8 = 16;
 
@@ -28,6 +29,8 @@ pub enum Request {
     Show,
     Settings,
     Decoy,
+    /// Switch the captions on or off.
+    Captions,
     /// Fire the effect with this index.
     Fx(usize),
     Quit,
@@ -48,6 +51,7 @@ pub fn take_request() -> Option<Request> {
         SHOW => Some(Request::Show),
         SETTINGS => Some(Request::Settings),
         DECOY => Some(Request::Decoy),
+        CAPTIONS => Some(Request::Captions),
         QUIT => Some(Request::Quit),
         n if n >= FX => Some(Request::Fx(usize::from(n - FX))),
         _ => None,
@@ -76,7 +80,7 @@ pub(crate) fn test_turn() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{decoy_playing, event_loop_hook, set, set_favorites, set_shortcut};
+pub use mac::{captions, decoy_playing, event_loop_hook, set, set_favorites, set_shortcut};
 
 /// Without a menu bar there is nothing to hide.
 #[cfg(not(target_os = "macos"))]
@@ -102,6 +106,10 @@ pub fn set_shortcut(_shortcut: &str) -> Result<(), String> {
 #[cfg(not(target_os = "macos"))]
 pub fn decoy_playing(_playing: bool) {}
 
+/// Without a menu bar there is no item to tell.
+#[cfg(not(target_os = "macos"))]
+pub fn captions(_available: bool, _on: bool) {}
+
 
 #[cfg(test)]
 mod tests {
@@ -110,7 +118,7 @@ mod tests {
     #[test]
     fn what_the_menu_asked_for_is_handed_over_once() {
         let _turn = test_turn();
-        for (asked, request) in [(SHOW, Request::Show), (SETTINGS, Request::Settings), (DECOY, Request::Decoy), (QUIT, Request::Quit), (FX + 11, Request::Fx(11))] {
+        for (asked, request) in [(SHOW, Request::Show), (SETTINGS, Request::Settings), (DECOY, Request::Decoy), (CAPTIONS, Request::Captions), (QUIT, Request::Quit), (FX + 11, Request::Fx(11))] {
             REQUEST.store(asked, Ordering::Relaxed);
             assert_eq!(take_request(), Some(request));
             assert_eq!(take_request(), None);

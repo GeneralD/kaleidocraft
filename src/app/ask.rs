@@ -25,7 +25,7 @@ impl App {
     /// The favorites, recents and hotkeys kept at the moment.
     fn picks(&self) -> [(usize, &'static str); 3] {
         let s = &self.settings;
-        let favorites = s.favorite_filters.len() + s.favorite_looks.len() + s.favorite_backgrounds.len() + s.saved_looks.iter().filter(|l| l.favorite).count() + s.fx_keys.iter().filter(|id| !id.is_empty()).count();
+        let favorites = s.favorite_filters.len() + s.favorite_looks.len() + s.favorite_backgrounds.len() + s.saved_looks.iter().filter(|l| l.favorite).count() + s.fx_keys.iter().filter(|id| !id.is_empty()).count() + s.favorite_telops.len();
         [(favorites, "favorite"), (s.recent_filters.len(), "recent filter"), (s.hotkeys.len(), "hotkey")]
     }
 
@@ -41,6 +41,7 @@ impl App {
         self.settings.recent_filters.clear();
         self.settings.hotkeys.clear();
         self.settings.fx_keys.clear();
+        self.settings.favorite_telops.clear();
         self.save_settings();
         self.say("Favorites and recents cleared");
     }
