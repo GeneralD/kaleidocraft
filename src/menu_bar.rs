@@ -1,6 +1,6 @@
-//! Menu-bar mode: the Dock icon is hidden, closing the window only hides it, and a 🦎 item in the
-//! menu bar shows the window again, opens Settings or quits. Only macOS has this; elsewhere the
-//! switch does nothing.
+//! The menu-bar item: it shows the window again, opens Settings, plays the Decoy, fires the
+//! favorite effects and quits, and a global shortcut can open it. In menu-bar mode the Dock icon
+//! is hidden and closing the window only hides it. Only macOS has this; elsewhere it does nothing.
 
 use eframe::egui;
 use std::sync::OnceLock;
@@ -11,6 +11,10 @@ pub(crate) const SHOW: u8 = 1;
 pub(crate) const QUIT: u8 = 2;
 pub(crate) const SETTINGS: u8 = 3;
 pub(crate) const DECOY: u8 = 4;
+/// The first of the effect requests: `FX + n` asks for effect `n`.
+pub(crate) const FX: u8 = 16;
+
+pub mod shortcut;
 
 /// What the menu-bar item asked for since the last frame.
 static REQUEST: AtomicU8 = AtomicU8::new(NONE);
@@ -24,7 +28,18 @@ pub enum Request {
     Show,
     Settings,
     Decoy,
+    /// Fire the effect with this index.
+    Fx(usize),
     Quit,
+}
+
+/// A favorite effect as the menu lists it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Favorite {
+    pub key: char,
+    pub name: String,
+    /// Which effect it fires.
+    pub effect: usize,
 }
 
 /// The menu-bar request made since the last call, if any.
@@ -34,6 +49,7 @@ pub fn take_request() -> Option<Request> {
         SETTINGS => Some(Request::Settings),
         DECOY => Some(Request::Decoy),
         QUIT => Some(Request::Quit),
+        n if n >= FX => Some(Request::Fx(usize::from(n - FX))),
         _ => None,
     }
 }
@@ -60,7 +76,7 @@ pub(crate) fn test_turn() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{decoy_playing, event_loop_hook, set};
+pub use mac::{decoy_playing, event_loop_hook, set, set_favorites, set_shortcut};
 
 /// Without a menu bar there is nothing to hide.
 #[cfg(not(target_os = "macos"))]
@@ -70,7 +86,17 @@ pub fn event_loop_hook() -> eframe::EventLoopBuilderHook {
 
 /// Without a menu bar there is nothing to switch on.
 #[cfg(not(target_os = "macos"))]
-pub fn set(_on: bool, _ctx: &egui::Context) {}
+pub fn set(_dock_hidden: bool, _item: bool, _ctx: &egui::Context) {}
+
+/// Without a menu bar there are no items to list.
+#[cfg(not(target_os = "macos"))]
+pub fn set_favorites(_favorites: Vec<Favorite>) {}
+
+/// Global shortcuts are a macOS feature here.
+#[cfg(not(target_os = "macos"))]
+pub fn set_shortcut(_shortcut: &str) -> Result<(), String> {
+    Ok(())
+}
 
 /// Without a menu bar there is no item to tell.
 #[cfg(not(target_os = "macos"))]
@@ -84,7 +110,7 @@ mod tests {
     #[test]
     fn what_the_menu_asked_for_is_handed_over_once() {
         let _turn = test_turn();
-        for (asked, request) in [(SHOW, Request::Show), (SETTINGS, Request::Settings), (DECOY, Request::Decoy), (QUIT, Request::Quit)] {
+        for (asked, request) in [(SHOW, Request::Show), (SETTINGS, Request::Settings), (DECOY, Request::Decoy), (QUIT, Request::Quit), (FX + 11, Request::Fx(11))] {
             REQUEST.store(asked, Ordering::Relaxed);
             assert_eq!(take_request(), Some(request));
             assert_eq!(take_request(), None);

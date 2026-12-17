@@ -41,7 +41,7 @@ impl App {
             ctx.request_repaint();
         }
         if self.frames == 3 {
-            menu_bar::set(self.settings.menu_bar_only, ctx);
+            self.show_menu_bar(ctx);
             if !self.settings.menu_bar_only {
                 bring_forward(ctx);
             }
@@ -63,6 +63,8 @@ impl App {
     /// Settings or quits.
     fn menu_bar_window(&mut self, ctx: &egui::Context) {
         match menu_bar::take_request() {
+            // Nothing is sent or fired from under the welcome page.
+            Some(menu_bar::Request::Decoy | menu_bar::Request::Fx(_)) if self.page == Page::Onboarding => {}
             Some(menu_bar::Request::Show) => bring_forward(ctx),
             Some(menu_bar::Request::Settings) => {
                 // The welcome page is finished first.
@@ -72,6 +74,8 @@ impl App {
                 bring_forward(ctx);
             }
             Some(menu_bar::Request::Decoy) => self.toggle_decoy(ctx),
+            Some(menu_bar::Request::Fx(at)) if at < crate::burst::BURSTS.len() => self.fire(at),
+            Some(menu_bar::Request::Fx(_)) => {}
             Some(menu_bar::Request::Quit) => {
                 menu_bar::begin_quit();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -80,20 +84,54 @@ impl App {
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
         if closing && self.settings.menu_bar_only && !menu_bar::quitting() {
+            // Hidden, nobody types the new shortcut: the one before is taken again.
+            self.cancel_shortcut_recording(ctx);
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
     }
 
     /// Apply the menu-bar switch from Settings; turning it off brings the window back.
-    pub(super) fn apply_menu_bar_mode(&self, ctx: &egui::Context) {
-        menu_bar::set(self.settings.menu_bar_only, ctx);
+    pub(super) fn apply_menu_bar_mode(&mut self, ctx: &egui::Context) {
+        self.show_menu_bar(ctx);
         if !self.settings.menu_bar_only {
             bring_forward(ctx);
         }
     }
 
+    /// The menu-bar item is there in menu-bar mode, and whenever a shortcut is to open it.
+    fn show_menu_bar(&mut self, ctx: &egui::Context) {
+        // The item is there for a saved shortcut even while it is being changed; a screenshot run
+        // takes none from the person's own copy of the app.
+        let saved = if self.shot.is_none() { self.settings.menu_shortcut.as_str() } else { "" };
+        menu_bar::set(self.settings.menu_bar_only, self.settings.menu_bar_only || !saved.is_empty(), ctx);
+        let live = self.live_shortcut();
+        if let Err(e) = menu_bar::set_shortcut(&live) {
+            self.say_error(format!("Can't use {} to open the menu: {e}", menu_bar::shortcut::shown(&live)));
+            // What cannot be taken is not held: a shortcut kept from before would go on opening
+            // the menu while Settings shows this one. A release that fails leaves nothing more to do.
+            menu_bar::set_shortcut("").ok();
+        }
+    }
+
+    /// The shortcut that is to open the menu now: the saved one, but none while a new one is being
+    /// typed (its keys must reach Settings) or in a screenshot run.
+    fn live_shortcut(&self) -> String {
+        match (self.shot.is_none(), self.recording_shortcut) {
+            (true, false) => self.settings.menu_shortcut.clone(),
+            _ => String::new(),
+        }
+    }
+
     fn hotkeys(&mut self, ctx: &egui::Context) {
+        // While a new shortcut is being typed, its keys are not commands. Leaving Settings,
+        // however it is left, gives the typing up.
+        if self.recording_shortcut {
+            if self.page == Page::Settings {
+                return;
+            }
+            self.cancel_shortcut_recording(ctx);
+        }
         use egui::Key::*;
         if pressed_with_command(ctx, Comma) {
             self.page = Page::Settings;
@@ -475,6 +513,98 @@ mod tests {
             window.state_mut().tab = tab;
             window.step();
         }
+    }
+
+    #[test]
+    fn a_favorite_from_the_menu_is_fired_and_one_that_does_not_exist_is_ignored() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Main;
+        let ctx = egui::Context::default();
+        let _turn = menu_bar::test_turn();
+        let said = app.messages.texts().len();
+        menu_bar::request(menu_bar::FX + u8::try_from(crate::burst::BURSTS.len()).unwrap_or(u8::MAX));
+        app.menu_bar_window(&ctx);
+        assert_eq!(app.messages.texts().len(), said, "no such effect, nothing said");
+        menu_bar::request(menu_bar::FX);
+        app.menu_bar_window(&ctx);
+        // With no graphics card here the effect says so; with one it runs.
+        assert!(app.gpu.is_some() || app.messages.texts().iter().any(|t| t.starts_with("Effects need")), "{:?}", app.messages.texts());
+    }
+
+    #[test]
+    fn hiding_the_window_gives_up_typing_a_shortcut() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.settings.menu_bar_only = true;
+        app.recording_shortcut = true;
+        let ctx = egui::Context::default();
+        let _turn = menu_bar::test_turn();
+        let mut raw = egui::RawInput::default();
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        ctx.run_ui(raw, |ui| app.menu_bar_window(ui.ctx())).textures_delta.clear();
+        assert!(!app.recording_shortcut);
+    }
+
+    #[test]
+    fn keys_are_not_commands_while_a_shortcut_is_typed_on_the_preferences() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Settings;
+        app.recording_shortcut = true;
+        with_input(pressing(egui::Key::D), |ctx| app.hotkeys(ctx));
+        assert!(app.recording_shortcut && app.page == Page::Settings && !app.decoy_playing());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_saved_shortcut_that_cannot_be_used_is_said_once_at_the_start() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.settings.menu_shortcut = "KeyK".into();
+        app.show_menu_bar(&egui::Context::default());
+        assert!(app.messages.texts().iter().any(|t| t.starts_with("Can't use K to open the menu")), "{:?}", app.messages.texts());
+    }
+
+    #[test]
+    fn the_saved_shortcut_is_not_live_while_a_new_one_is_typed() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.settings.menu_shortcut = "control+alt+KeyJ".into();
+        assert_eq!(app.live_shortcut(), "control+alt+KeyJ");
+        app.recording_shortcut = true;
+        assert_eq!(app.live_shortcut(), "", "the keys must reach Settings, not open the menu");
+    }
+
+    #[test]
+    fn resetting_gives_up_typing_a_shortcut() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.recording_shortcut = true;
+        app.reset(&egui::Context::default());
+        assert!(!app.recording_shortcut);
+    }
+
+    #[test]
+    fn typing_a_shortcut_is_given_up_on_leaving_and_esc_only_cancels_it() {
+        let mut window = crate::app::test_window(|ui, app| app.drawn(ui));
+        window.state_mut().page = Page::Settings;
+        window.state_mut().recording_shortcut = true;
+        window.step();
+        window.key_press(egui::Key::Escape);
+        window.step();
+        window.step();
+        assert!(window.state().page == Page::Settings, "Esc cancels the typing, not the page");
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Main;
+        app.recording_shortcut = true;
+        app.hotkeys(&egui::Context::default());
+        assert!(!app.recording_shortcut);
+    }
+
+    #[test]
+    fn the_menu_sends_nothing_from_under_the_welcome_page() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Onboarding;
+        let ctx = egui::Context::default();
+        let _turn = menu_bar::test_turn();
+        menu_bar::request(menu_bar::DECOY);
+        app.menu_bar_window(&ctx);
+        assert!(app.page == Page::Onboarding && app.tab != crate::app::Tab::Decoy);
     }
 
     #[test]

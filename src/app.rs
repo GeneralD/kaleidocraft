@@ -18,6 +18,7 @@ mod look_thumbs;
 mod online_tab;
 mod pages;
 mod run;
+mod shortcut_row;
 mod shot;
 mod stand_in;
 mod side;
@@ -129,6 +130,9 @@ pub struct App {
     /// Feeds the picture to the virtual camera other apps can pick.
     vcam: Option<vcam::VirtualCamera>,
     fx: fx::Fx,
+    menu_favorites_told: Option<Vec<crate::menu_bar::Favorite>>,
+    /// Settings waits for the keys of a new menu shortcut.
+    recording_shortcut: bool,
     /// The newest picture has not been put on the screen yet.
     preview_dirty: bool,
     started: Instant,
@@ -201,6 +205,8 @@ impl App {
             decoy: decoy::Decoy::open(screenshot.is_some()),
             vcam: None,
             fx: Default::default(),
+            menu_favorites_told: None,
+            recording_shortcut: false,
             preview_dirty: false,
             started: Instant::now(),
             frames: 0,
@@ -297,6 +303,8 @@ impl App {
         self.settings = Settings::default();
         // What is applied once and then stays has to be applied again.
         theme::apply(ctx, &self.settings.theme);
+        // The shortcut of the defaults is taken again, whatever was being typed.
+        self.recording_shortcut = false;
         self.apply_menu_bar_mode(ctx);
         self.tab = Tab::Filters;
         self.category = None;

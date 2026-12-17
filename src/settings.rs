@@ -30,6 +30,8 @@ pub struct Settings {
     pub favorite_backgrounds: Vec<Background>,
     /// Hide the Dock icon; closing the window keeps the app in the menu bar.
     pub menu_bar_only: bool,
+    /// The global shortcut that opens the menu-bar item ("control+alt+KeyK"); empty is off.
+    pub menu_shortcut: String,
     /// Card pictures are drawn once and a photo does not flash.
     pub reduce_motion: bool,
     /// How a Decoy clip is played.
@@ -55,6 +57,7 @@ impl Default for Settings {
             saved_looks: vec![],
             favorite_backgrounds: vec![],
             menu_bar_only: false,
+            menu_shortcut: "control+alt+KeyK".into(),
             reduce_motion: false,
             decoy_mode: PlayMode::default(),
             decoy_keep: 10,

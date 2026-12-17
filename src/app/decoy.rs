@@ -668,6 +668,11 @@ impl App {
 
     /// Tell the menu-bar item whether a clip plays, when that has changed.
     pub(super) fn tell_menu_bar(&mut self) {
+        let favorites = self.menu_favorites();
+        if self.menu_favorites_told.as_ref() != Some(&favorites) {
+            crate::menu_bar::set_favorites(favorites.clone());
+            self.menu_favorites_told = Some(favorites);
+        }
         let playing = self.decoy_playing();
         if self.decoy.menu_told.replace(playing) != Some(playing) {
             crate::menu_bar::decoy_playing(playing);
@@ -860,6 +865,19 @@ mod tests {
         app.pump_decoy();
         assert!(app.decoy.card.is_none(), "a card that is not on the screen is not played");
         forget_folder(&app);
+    }
+
+    #[test]
+    fn the_menu_bar_is_told_of_the_favorites_once_each_time_they_change() {
+        let mut app = app_in("favorites");
+        app.settings.fx_keys = vec!["fx-flash".into()];
+        app.tell_menu_bar();
+        let told = app.menu_favorites_told.clone();
+        app.tell_menu_bar();
+        assert_eq!(app.menu_favorites_told, told, "nothing changed, nothing told");
+        app.settings.fx_keys.clear();
+        app.tell_menu_bar();
+        assert_eq!(app.menu_favorites_told, Some(vec![]));
     }
 
     #[test]

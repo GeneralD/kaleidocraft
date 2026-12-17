@@ -66,9 +66,13 @@ macOS may ask for camera access again after an upgrade.
   <kbd>⌘</kbd> + <kbd>D</kbd> or the menu bar item. While it plays, the side
   preview shows the clip that is being sent. Clips are recorded as the others would see them (with your background,
   face and filter), and need `ffmpeg` and OBS Virtual Camera.
-- **Menu bar mode**: hide the Dock icon and keep the app in the menu bar. While
-  its menu is open, <kbd>⌘</kbd> + <kbd>O</kbd> shows the window, <kbd>⌘</kbd> +
-  <kbd>,</kbd> opens Settings and <kbd>⌘</kbd> + <kbd>Q</kbd> quits.
+- **Menu bar**: <kbd>⌃</kbd> + <kbd>⌥</kbd> + <kbd>K</kbd> opens the menu from
+  any app (change or clear it in Settings). Then a number fires that favorite
+  effect and <kbd>D</kbd> plays or stops the Decoy, so a whole switch is
+  <kbd>⌃⌥K</kbd> <kbd>3</kbd>, <kbd>⌃⌥K</kbd> <kbd>D</kbd>. While the menu is
+  open, <kbd>⌘</kbd> + <kbd>O</kbd> shows the window, <kbd>⌘</kbd> +
+  <kbd>,</kbd> opens Settings and <kbd>⌘</kbd> + <kbd>Q</kbd> quits. Menu bar
+  mode also hides the Dock icon and keeps the app there.
 - **Private by design**: the app goes on the network only when you search under
   **Online**: your search words and the pictures you look at go to and from
   wallhaven.cc. Camera pictures never leave your Mac through the app itself (the
