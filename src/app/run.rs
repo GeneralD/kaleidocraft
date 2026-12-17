@@ -190,6 +190,7 @@ impl App {
                 Tab::Filters => self.filters_tab(ui),
                 Tab::Decoy => self.decoy_tab(ui),
                 Tab::Fx => self.fx_tab(ui),
+                Tab::Telop => self.telop_tab(ui),
             }
         });
     }

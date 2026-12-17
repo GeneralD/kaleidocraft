@@ -1,6 +1,7 @@
 //! The Swift side of live captions (`Captions.swift`), called through C functions.
 //! Wiring only — what the captions say and when is decided in the parent module.
 
+use super::styles::Style;
 use super::{Bitmap, Heard, Hearing, Painter};
 use std::ffi::{CStr, CString, c_char};
 
@@ -14,6 +15,11 @@ unsafe extern "C" {
         text: *const c_char,
         max_width: i32,
         font_px: i32,
+        font: *const c_char,
+        text_rgba: u32,
+        band_rgba: u32,
+        outline_rgba: u32,
+        outline_ratio: f32,
         width: *mut i32,
         height: *mut i32,
     ) -> *mut u8;
@@ -75,8 +81,9 @@ fn text_of(buffer: &[c_char]) -> String {
 pub struct SystemFont;
 
 impl Painter for SystemFont {
-    fn paint(&self, text: &str, max_width: usize, font_px: usize) -> Option<Bitmap> {
+    fn paint(&self, text: &str, max_width: usize, font_px: usize, style: &Style) -> Option<Bitmap> {
         let text = CString::new(text).ok()?;
+        let font = CString::new(style.font).ok()?;
         let (mut width, mut height) = (0, 0);
         // SAFETY: the text lives through the call; the out-values are written before the pointer is returned.
         let pixels = unsafe {
@@ -84,6 +91,11 @@ impl Painter for SystemFont {
                 text.as_ptr(),
                 i32::try_from(max_width).ok()?,
                 i32::try_from(font_px).ok()?,
+                font.as_ptr(),
+                style.text,
+                style.band,
+                style.outline,
+                style.outline_ratio,
                 &mut width,
                 &mut height,
             )
@@ -106,25 +118,49 @@ impl Painter for SystemFont {
 
 #[cfg(test)]
 mod tests {
+    use super::super::styles::{STYLES, style_of};
     use super::*;
+
+    const SAMPLE: &str = "こんにちは。今日はいい天気ですね。会議を始めましょう。";
 
     #[test]
     fn the_system_font_draws_japanese_on_a_band() -> Result<(), Box<dyn std::error::Error>> {
-        let bitmap = SystemFont.paint("こんにちは。今日はいい天気ですね。会議を始めましょう。", 640, 32).ok_or("nothing drawn")?;
+        let bitmap = SystemFont.paint(SAMPLE, 640, 32, style_of("classic")).ok_or("nothing drawn")?;
         assert!(bitmap.width <= 640 && bitmap.height >= 32);
         assert_eq!(bitmap.rgba.len(), bitmap.width * bitmap.height * 4);
         // The band is dark and clear-ish, the letters are white.
         assert!(bitmap.rgba.chunks(4).any(|p| p[3] > 0 && p[3] < 255));
         assert!(bitmap.rgba.chunks(4).any(|p| p[0] > 200 && p[3] > 200));
-        if let Ok(dir) = std::env::var("KC_CAPTIONS_DUMP") {
-            image::RgbaImage::from_raw(bitmap.width as u32, bitmap.height as u32, bitmap.rgba).ok_or("bad size")?.save(format!("{dir}/telop.png"))?;
-        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_look_draws_its_letters_and_only_some_have_a_band() -> Result<(), Box<dyn std::error::Error>> {
+        STYLES.iter().try_for_each(|style| -> Result<(), Box<dyn std::error::Error>> {
+            let bitmap = SystemFont.paint(SAMPLE, 640, 32, style).ok_or("nothing drawn")?;
+            let at = |x: usize, y: usize| &bitmap.rgba[(y * bitmap.width + x) * 4..][..4];
+            // Halfway down the left edge: a band reaches it, a bare look leaves it clear.
+            assert_eq!(at(1, bitmap.height / 2)[3] > 0, style.band & 0xFF > 0, "{}", style.id);
+            assert!(bitmap.rgba.chunks(4).any(|p| p[3] == 255), "{}: letters", style.id);
+            if let Ok(dir) = std::env::var("KC_CAPTIONS_DUMP") {
+                let image = image::RgbaImage::from_raw(bitmap.width as u32, bitmap.height as u32, bitmap.rgba.clone()).ok_or("bad size")?;
+                image.save(format!("{dir}/telop-{}.png", style.id))?;
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn an_edge_adds_pixels_in_its_own_colour() -> Result<(), Box<dyn std::error::Error>> {
+        let bitmap = SystemFont.paint("Hello", 640, 48, style_of("pop")).ok_or("nothing drawn")?;
+        // The pink edge of the pop look: strong red, little green.
+        assert!(bitmap.rgba.chunks(4).any(|p| p[3] > 200 && p[0] > 200 && p[1] < 140));
         Ok(())
     }
 
     #[test]
     fn an_empty_width_draws_nothing() {
-        assert!(SystemFont.paint("x", 10, 32).is_none());
+        assert!(SystemFont.paint("x", 10, 32, style_of("classic")).is_none());
     }
 
     #[test]
@@ -144,13 +180,13 @@ mod tests {
     fn listens() {
         let mut speech = Speech;
         assert!(speech.start(&std::env::var("KC_CAPTIONS_LOCALE").unwrap_or_default()).is_ok());
-        let seen = (0..40)
+        let begun = std::time::Instant::now();
+        let seen = (0..400)
             .flat_map(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                println!("status: {}", speech.status());
+                std::thread::sleep(std::time::Duration::from_millis(50));
                 speech.poll()
             })
-            .inspect(|h| println!("heard: {h:?}"))
+            .inspect(|h| println!("{:>6}ms {:?}", begun.elapsed().as_millis(), h))
             .count();
         speech.stop();
         println!("{seen} pieces heard");

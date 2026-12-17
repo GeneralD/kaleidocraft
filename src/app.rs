@@ -43,6 +43,7 @@ enum Tab {
     Face,
     Decoy,
     Fx,
+    Telop,
 }
 
 #[derive(PartialEq, Debug)]
@@ -135,6 +136,8 @@ pub struct App {
     captions: crate::captions::Captions,
     /// What the menu-bar item was last told about the captions: whether they exist, whether they are on.
     captions_told: Option<(bool, bool)>,
+    /// The Telop tab's cards: 0 is the plain picture of the "off" card, 1 and up are the looks in order.
+    telop_thumbs: HashMap<usize, egui::TextureHandle>,
     menu_favorites_told: Option<Vec<crate::menu_bar::Favorite>>,
     /// Settings waits for the keys of a new menu shortcut.
     recording_shortcut: bool,
@@ -212,6 +215,7 @@ impl App {
             fx: Default::default(),
             captions: crate::captions::Captions::system(),
             captions_told: None,
+            telop_thumbs: HashMap::new(),
             menu_favorites_told: None,
             recording_shortcut: false,
             preview_dirty: false,

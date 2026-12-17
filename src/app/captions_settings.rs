@@ -1,11 +1,18 @@
-//! Live captions in the app: the switch in the preferences, and taking in what was heard.
+//! Live captions in the app: the Telop tab (off, or one of the looks), the language in the
+//! preferences, and taking in what was heard.
 
-use super::App;
-use super::gallery::heading;
+use super::cards::{Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
+use super::gallery::{heading, list};
+use super::{App, Tab, stand_in};
+use crate::camera::{self, Frame};
 use crate::captions::State;
-use crate::theme::{field, pal};
+use crate::captions::styles::{STYLES, style_of};
+use crate::theme::pal;
 use eframe::egui::{self, Color32, RichText};
 use std::time::Instant;
+
+/// What the cards show on the picture: both scripts, so that a look can be judged for either.
+const SAMPLE: &str = "こんにちは Hello";
 
 /// The red of an error line, as elsewhere in the preferences.
 const TROUBLE: Color32 = Color32::from_rgb(0xE5, 0x48, 0x4D);
@@ -13,10 +20,24 @@ const TROUBLE: Color32 = Color32::from_rgb(0xE5, 0x48, 0x4D);
 /// The languages offered: what is shown, and the locale it stands for.
 const LANGUAGES: [(&str, &str); 3] = [("Same as this Mac", ""), ("Japanese", "ja-JP"), ("English", "en-US")];
 
+/// The sample portrait at twice the size of the other cards' pictures, so that the letters stay sharp.
+fn sample_picture() -> (usize, usize, Vec<u8>) {
+    let (w, h, rgb) = stand_in::large();
+    let width = 384;
+    image::RgbImage::from_raw(*w as u32, *h as u32, rgb.clone()).map_or_else(
+        || (*w, *h, rgb.clone()),
+        |full| {
+            let small = image::imageops::resize(&full, width, (width as usize * *h / *w).max(1) as u32, image::imageops::FilterType::Triangle);
+            (small.width() as usize, small.height() as usize, small.into_raw())
+        },
+    )
+}
+
 impl App {
     /// Follow the setting, and take in what was heard since the last call.
     pub(super) fn pump_captions(&mut self) {
         self.captions.set_locale(&self.settings.captions_language);
+        self.captions.set_style(&self.settings.captions_style);
         self.captions.set_on(self.settings.captions);
         self.captions.pump(Instant::now());
     }
@@ -52,16 +73,14 @@ impl App {
         }
     }
 
-    /// The part of the preferences that is about captions. Where speech cannot be recognized
-    /// (before macOS 26), there is nothing to show.
+    /// The part of the preferences that is about captions: the language. Switching the telop on
+    /// and choosing its look is in the Telop tab. Where speech cannot be recognized (before
+    /// macOS 26), there is nothing to show.
     pub(super) fn captions_settings(&mut self, ui: &mut egui::Ui) {
         if !self.captions.available() {
             return;
         }
-        heading(ui, None, "CAPTIONS", None);
-        if field(ui, |ui| ui.checkbox(&mut self.settings.captions, "Show what I say as captions on the picture")).changed() {
-            self.save_settings();
-        }
+        heading(ui, None, "TELOP", None);
         ui.horizontal(|ui| {
             ui.label("Language spoken");
             LANGUAGES.iter().for_each(|(label, locale)| {
@@ -71,7 +90,45 @@ impl App {
                 }
             });
         });
-        ui.add(egui::Label::new(RichText::new("Recognized on this Mac with the microphone; the voice never leaves it. The captions are on the picture others see, and in photos and videos.").size(12.0).color(pal().muted)).wrap());
+        ui.add(egui::Label::new(RichText::new("Recognized on this Mac with the microphone; the voice never leaves it. Switch the telop on in the Telop tab or from the menu bar.").size(12.0).color(pal().muted)).wrap());
+        ui.add_space(16.0);
+    }
+
+    /// The pictures of the Telop tab's cards, made once: the plain sample portrait for "off", and
+    /// the portrait with a line of sample text in each look.
+    fn telop_thumbs(&mut self, ctx: &egui::Context) {
+        if !self.telop_thumbs.is_empty() {
+            return;
+        }
+        let (w, h, plain) = sample_picture();
+        let frame = |rgb: Vec<u8>| camera::make_preview(&Frame { width: w, height: h, rgb });
+        self.telop_thumbs.insert(0, ctx.load_texture("telop-off", frame(plain.clone()), egui::TextureOptions::LINEAR));
+        STYLES.iter().enumerate().for_each(|(at, style)| {
+            let rgb = self.captions.sample(style, SAMPLE, plain.clone(), w, h);
+            self.telop_thumbs.insert(at + 1, ctx.load_texture(format!("telop-{}", style.id), frame(rgb), egui::TextureOptions::LINEAR));
+        });
+    }
+
+    /// Choose a look, which also switches the telop on; `None` switches it off.
+    pub(super) fn choose_telop(&mut self, look: Option<usize>) {
+        match look {
+            Some(at) => {
+                self.settings.captions_style = STYLES[at].id.to_string();
+                self.settings.captions = true;
+            }
+            None => self.settings.captions = false,
+        }
+        self.save_settings();
+    }
+
+    /// What is on the cards, in order: "off", then every look.
+    fn telop_cards(&self) -> Vec<Option<usize>> {
+        std::iter::once(None).chain((0..STYLES.len()).map(Some)).collect()
+    }
+
+    pub(super) fn telop_tab(&mut self, ui: &mut egui::Ui) {
+        self.telop_thumbs(ui.ctx());
+        ui.add(egui::Label::new(RichText::new("Pick a look to show what you say as a telop on the picture · pick Off to stop").size(12.0).color(pal().muted)).wrap());
         match self.captions.state() {
             State::Off => {}
             State::Preparing(what) => {
@@ -86,7 +143,31 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(why).size(12.0).color(TROUBLE)).wrap());
             }
         }
-        ui.add_space(16.0);
+        ui.add_space(8.0);
+        let mut picked = None;
+        let (cards, chosen) = (self.telop_cards(), style_of(&self.settings.captions_style).id);
+        list(Tab::Telop, &mut self.to_top).show(ui, |ui| {
+            let (columns, cell) = grid(ui);
+            gap(ui);
+            for row in cards.chunks(columns) {
+                ui.horizontal(|ui| {
+                    for &look in row {
+                        let (name, detail, on) = match look {
+                            None => ("Off", "No telop on the picture", !self.settings.captions),
+                            Some(at) => (STYLES[at].name, STYLES[at].detail, self.settings.captions && STYLES[at].id == chosen),
+                        };
+                        let key = look.map_or(0, |at| at + 1);
+                        let c = Card { name, detail, on, picture: Some(self.telop_thumbs.get(&key).ok_or("No preview")), picture_size: Some(picture_area(cell, SCENE_SHAPE)), ..Default::default() };
+                        if let Some(Picked::Use) = card(ui, egui::Id::unique(("telop", key)), c) {
+                            picked = Some(look);
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(look) = picked {
+            self.choose_telop(look);
+        }
     }
 }
 
@@ -201,5 +282,47 @@ mod tests {
         app.settings.captions = true;
         app.tell_menu_bar_captions();
         assert_eq!(app.captions_told, Some((true, true)));
+    }
+
+    #[test]
+    fn choosing_a_look_switches_the_telop_on_and_off_switches_it_off() {
+        let mut app = test_app();
+        assert!(!app.settings.captions);
+        app.choose_telop(Some(2));
+        assert!(app.settings.captions);
+        assert_eq!(app.settings.captions_style, crate::captions::styles::STYLES[2].id);
+        app.choose_telop(None);
+        assert!(!app.settings.captions);
+        assert_eq!(app.settings.captions_style, crate::captions::styles::STYLES[2].id, "the look is kept for the next time");
+    }
+
+    #[test]
+    fn the_chosen_look_reaches_the_painter() {
+        let mut app = test_app();
+        let (captions, script) = scripted(true);
+        app.captions = captions;
+        app.settings.captions_style = "news".into();
+        app.settings.captions = true;
+        script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false });
+        app.pump_captions();
+        let mut rgb = vec![0u8; 64 * 48 * 3];
+        app.captions.over(&mut rgb, 64, 48, std::time::Instant::now(), false);
+        assert!(rgb.iter().any(|&v| v != 0));
+    }
+
+    #[test]
+    fn the_tab_has_an_off_card_then_every_look() {
+        let app = test_app();
+        let cards = app.telop_cards();
+        assert_eq!(cards.first(), Some(&None));
+        assert_eq!(cards.len(), 1 + crate::captions::styles::STYLES.len());
+    }
+
+    #[test]
+    fn the_cards_get_a_picture_each() {
+        let mut app = test_app();
+        let ctx = eframe::egui::Context::default();
+        app.telop_thumbs(&ctx);
+        assert_eq!(app.telop_thumbs.len(), 1 + crate::captions::styles::STYLES.len());
     }
 }

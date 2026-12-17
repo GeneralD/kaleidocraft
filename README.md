@@ -66,13 +66,15 @@ macOS may ask for camera access again after an upgrade.
   <kbd>⌘</kbd> + <kbd>D</kbd> or the menu bar item. While it plays, the side
   preview shows the clip that is being sent. Clips are recorded as the others would see them (with your background,
   face and filter), and need `ffmpeg` and OBS Virtual Camera.
-- **Captions**: turn on **Show what I say as captions** in Settings and what you
-  say appears as a telop at the bottom of the picture, on the preview, in the
-  virtual camera, and in photos and videos. Pick the language you speak
-  (Japanese, English, or the one the Mac is set to). The voice is recognized on
-  your Mac with Apple's speech recognition, so it never leaves it; the first use
-  downloads the language model and asks for the microphone. Needs macOS 26 or
-  later; on older versions the setting is not shown.
+- **Telop**: open the **Telop** tab and pick a look (Classic, Variety, Pop, Cinema,
+  Documentary or News; each card shows how it will look), and what you say appears
+  as a telop at the bottom of the picture, on the preview, in the virtual camera,
+  and in photos and videos. **Off** stops it, and the menu bar item switches it
+  too. Pick the language you speak in Settings (Japanese, English, or the one the
+  Mac is set to). The voice is recognized on your Mac with Apple's speech
+  recognition, so it never leaves it; the first use downloads the language model
+  and asks for the microphone. Needs macOS 26 or
+  later; on older versions the tab is not shown.
 - **Menu bar**: <kbd>⌃</kbd> + <kbd>⌥</kbd> + <kbd>K</kbd> opens the menu from
   any app (change or clear it in Settings). Then a number fires that favorite
   effect and <kbd>D</kbd> plays or stops the Decoy, so a whole switch is

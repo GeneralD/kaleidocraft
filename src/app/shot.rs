@@ -150,6 +150,7 @@ impl App {
             "background" => Tab::Background,
             "decoy" => Tab::Decoy,
             "fx" => Tab::Fx,
+            "telop" => Tab::Telop,
             _ => Tab::Filters,
         };
         if var("KALEIDOCRAFT_TAB") == "settings" {

@@ -186,7 +186,7 @@ private final class Listener: @unchecked Sendable {
             report("error:Speech recognition does not know this language (\(wanted.identifier)).", generation)
             return
         }
-        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             report("preparing:Downloading the speech model", generation)
             try await request.downloadAndInstall()
@@ -283,34 +283,51 @@ public func kc_captions_status(_ buffer: UnsafeMutablePointer<CChar>, _ capacity
     copy(mailbox.get(), into: buffer, capacity)
 }
 
-/// The line as white text on a rounded dark band, wrapped to `maxWidth` pixels. Returns RGBA
-/// with premultiplied alpha, top row first, to be released with `kc_captions_free`.
+private func color(_ rgba: UInt32) -> NSColor {
+    NSColor(srgbRed: CGFloat((rgba >> 24) & 0xFF) / 255, green: CGFloat((rgba >> 16) & 0xFF) / 255, blue: CGFloat((rgba >> 8) & 0xFF) / 255, alpha: CGFloat(rgba & 0xFF) / 255)
+}
+
+/// The line in the look it is told (the font by its PostScript name, empty for the system font; the
+/// colours as 0xRRGGBBAA; the edge as a part of the font size), wrapped to `maxWidth` pixels. Returns
+/// RGBA with premultiplied alpha, top row first, to be released with `kc_captions_free`.
 @_cdecl("kc_captions_raster")
-public func kc_captions_raster(_ text: UnsafePointer<CChar>, _ maxWidth: Int32, _ fontPx: Int32, _ outWidth: UnsafeMutablePointer<Int32>, _ outHeight: UnsafeMutablePointer<Int32>) -> UnsafeMutablePointer<UInt8>? {
+public func kc_captions_raster(_ text: UnsafePointer<CChar>, _ maxWidth: Int32, _ fontPx: Int32, _ fontName: UnsafePointer<CChar>, _ textRGBA: UInt32, _ bandRGBA: UInt32, _ outlineRGBA: UInt32, _ outlineRatio: Float, _ outWidth: UnsafeMutablePointer<Int32>, _ outHeight: UnsafeMutablePointer<Int32>) -> UnsafeMutablePointer<UInt8>? {
     let size = CGFloat(max(fontPx, 8))
-    let pad = (size * 0.45).rounded()
+    let hasBand = (bandRGBA & 0xFF) > 0
+    let hasEdge = (outlineRGBA & 0xFF) > 0 && outlineRatio > 0
+    let pad = (size * (hasBand ? 0.45 : 0.25)).rounded()
     let available = CGFloat(maxWidth) - 2 * pad
     guard available > size else { return nil }
-    let style = NSMutableParagraphStyle()
-    style.alignment = .center
-    style.lineBreakMode = .byWordWrapping
-    let attributed = NSAttributedString(string: String(cString: text), attributes: [
-        .font: NSFont.systemFont(ofSize: size, weight: .semibold),
-        .foregroundColor: NSColor.white,
-        .paragraphStyle: style,
-    ])
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = .center
+    paragraph.lineBreakMode = .byWordWrapping
+    let name = String(cString: fontName)
+    let font = (name.isEmpty ? nil : NSFont(name: name, size: size)) ?? NSFont.systemFont(ofSize: size, weight: .semibold)
+    let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color(textRGBA), .paragraphStyle: paragraph]
+    let attributed = NSAttributedString(string: String(cString: text), attributes: attributes)
     let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
     let box = attributed.boundingRect(with: CGSize(width: available, height: .greatestFiniteMagnitude), options: options)
     let textWidth = Int(ceil(box.width)) + 2
     let width = textWidth + Int(2 * pad)
     let height = Int(ceil(box.height)) + Int(2 * pad)
     guard width > 0, height > 0, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.62))
-    context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: width, height: height), cornerWidth: pad, cornerHeight: pad, transform: nil))
-    context.fillPath()
+    if hasBand {
+        context.setFillColor(color(bandRGBA).cgColor)
+        context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: width, height: height), cornerWidth: pad, cornerHeight: pad, transform: nil))
+        context.fillPath()
+    }
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-    attributed.draw(with: CGRect(x: pad, y: pad, width: CGFloat(textWidth), height: ceil(box.height)), options: options)
+    let area = CGRect(x: pad, y: pad, width: CGFloat(textWidth), height: ceil(box.height))
+    if hasEdge {
+        // The edge first, as a line along the letters (a positive width draws only the line, half of
+        // it outside), then the letters over it, so that the edge never eats into them.
+        var edged = attributes
+        edged[.strokeColor] = color(outlineRGBA)
+        edged[.strokeWidth] = CGFloat(outlineRatio) * 100
+        NSAttributedString(string: attributed.string, attributes: edged).draw(with: area, options: options)
+    }
+    attributed.draw(with: area, options: options)
     NSGraphicsContext.restoreGraphicsState()
     guard let data = context.data else { return nil }
     let count = width * height * 4

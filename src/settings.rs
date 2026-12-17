@@ -38,6 +38,8 @@ pub struct Settings {
     pub captions: bool,
     /// The language spoken, as a locale ("ja-JP"); empty is the computer's own.
     pub captions_language: String,
+    /// The id of the look of the telop (`captions::styles`); one nobody knows means the first.
+    pub captions_style: String,
     /// How a Decoy clip is played.
     pub decoy_mode: PlayMode,
     /// How many Decoy clips without a star are kept; older ones make room for new ones.
@@ -65,6 +67,7 @@ impl Default for Settings {
             reduce_motion: false,
             captions: false,
             captions_language: String::new(),
+            captions_style: String::new(),
             decoy_mode: PlayMode::default(),
             decoy_keep: 10,
         }

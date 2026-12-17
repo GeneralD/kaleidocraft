@@ -8,6 +8,9 @@
 
 #[cfg(target_os = "macos")]
 mod mac;
+pub mod styles;
+
+use styles::{Style, style_of};
 
 use std::time::{Duration, Instant};
 
@@ -56,8 +59,9 @@ pub struct Bitmap {
 
 /// Draws the telop's text with the system font.
 pub trait Painter {
-    /// `text` wrapped to `max_width` pixels at a font size of `font_px`; `None` when it cannot be drawn.
-    fn paint(&self, text: &str, max_width: usize, font_px: usize) -> Option<Bitmap>;
+    /// `text` in the look of `style`, wrapped to `max_width` pixels at a font size of `font_px`;
+    /// `None` when it cannot be drawn.
+    fn paint(&self, text: &str, max_width: usize, font_px: usize, style: &Style) -> Option<Bitmap>;
 }
 
 /// The recognizer's status line as a [`State`]: "listening", "preparing:<what>" or "error:<why>".
@@ -119,6 +123,7 @@ impl Telop {
 /// The drawn telop for some text at some picture width and font size, kept until one changes.
 struct Drawn {
     text: String,
+    style: &'static str,
     width: usize,
     font: usize,
     bitmap: Option<Bitmap>,
@@ -129,6 +134,7 @@ pub struct Captions {
     painter: Box<dyn Painter>,
     on: bool,
     locale: String,
+    style: &'static Style,
     /// Why listening could not begin, until the next start.
     refused: Option<String>,
     telop: Telop,
@@ -137,7 +143,7 @@ pub struct Captions {
 
 impl Captions {
     pub fn new(hearing: Box<dyn Hearing>, painter: Box<dyn Painter>) -> Self {
-        Self { hearing, painter, on: false, locale: String::new(), refused: None, telop: Telop::default(), drawn: None }
+        Self { hearing, painter, on: false, locale: String::new(), style: style_of(""), refused: None, telop: Telop::default(), drawn: None }
     }
 
     /// This computer's own recognizer and the system font.
@@ -211,6 +217,20 @@ impl Captions {
         any
     }
 
+    /// Choose the look of the telop by its id.
+    pub fn set_style(&mut self, id: &str) {
+        self.style = style_of(id);
+    }
+
+    /// A picture with `text` on it in the look of `style`, as the telop would be: for the cards that show the looks.
+    pub fn sample(&self, style: &Style, text: &str, mut rgb: Vec<u8>, width: usize, height: usize) -> Vec<u8> {
+        let font = (height / 9).clamp(12, 64);
+        if let Some(bitmap) = self.painter.paint(text, width * 9 / 10, font, style) {
+            blend(&mut rgb, width, height, &bitmap, false);
+        }
+        rgb
+    }
+
     /// Whether there are words on screen at `now`.
     pub fn showing(&self, now: Instant) -> bool {
         self.on && self.telop.shown(now).is_some()
@@ -222,10 +242,11 @@ impl Captions {
     pub fn over(&mut self, rgb: &mut [u8], width: usize, height: usize, now: Instant, mirrored: bool) {
         let Some(text) = self.telop.shown(now).map(str::to_owned) else { return };
         let font = (height / 18).clamp(16, 64);
-        let stale = self.drawn.as_ref().is_none_or(|d| d.text != text || d.width != width || d.font != font);
+        let style = self.style;
+        let stale = self.drawn.as_ref().is_none_or(|d| d.text != text || d.width != width || d.font != font || d.style != style.id);
         if stale {
-            let bitmap = self.painter.paint(&text, width * 9 / 10, font);
-            self.drawn = Some(Drawn { text, width, font, bitmap });
+            let bitmap = self.painter.paint(&text, width * 9 / 10, font, style);
+            self.drawn = Some(Drawn { text, style: style.id, width, font, bitmap });
         }
         if let Some(Drawn { bitmap: Some(bitmap), .. }) = &self.drawn {
             blend(rgb, width, height, bitmap, mirrored);
@@ -276,7 +297,7 @@ impl Hearing for Unavailable {
 
 #[cfg(not(target_os = "macos"))]
 impl Painter for Unavailable {
-    fn paint(&self, _: &str, _: usize, _: usize) -> Option<Bitmap> {
+    fn paint(&self, _: &str, _: usize, _: usize, _: &Style) -> Option<Bitmap> {
         None
     }
 }

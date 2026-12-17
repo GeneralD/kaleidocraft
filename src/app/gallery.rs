@@ -140,7 +140,10 @@ impl App {
 
     pub(super) fn tabs_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            for (icon, label, tab) in [(icons::SLIDERS_HORIZONTAL, "Filters", Tab::Filters), (icons::MOUNTAINS, "Background", Tab::Background), (icons::SMILEY, "Face", Tab::Face), (icons::GHOST, "Decoy", Tab::Decoy), (icons::SPARKLE, "FX", Tab::Fx)] {
+            // The telop needs speech recognition, which only newer systems have.
+            let telop = self.captions.available().then_some((icons::SUBTITLES, "Telop", Tab::Telop));
+            let tabs = [(icons::SLIDERS_HORIZONTAL, "Filters", Tab::Filters), (icons::MOUNTAINS, "Background", Tab::Background), (icons::SMILEY, "Face", Tab::Face), (icons::GHOST, "Decoy", Tab::Decoy), (icons::SPARKLE, "FX", Tab::Fx)];
+            for (icon, label, tab) in tabs.into_iter().chain(telop) {
                 if chip(ui, Some(icon), label, self.tab == tab, 14.0) {
                     self.tab = tab;
                 }

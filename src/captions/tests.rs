@@ -1,3 +1,4 @@
+use super::styles::STYLES;
 use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -49,12 +50,15 @@ impl Hearing for Scripted {
 struct Band {
     size: (usize, usize),
     drawn: Shared<Vec<String>>,
+    /// The id of the look of every drawing.
+    styles: Shared<Vec<String>>,
     nothing: bool,
 }
 
 impl Painter for Band {
-    fn paint(&self, text: &str, _max_width: usize, _font_px: usize) -> Option<Bitmap> {
+    fn paint(&self, text: &str, _max_width: usize, _font_px: usize, style: &Style) -> Option<Bitmap> {
         self.drawn.borrow_mut().push(text.to_string());
+        self.styles.borrow_mut().push(style.id.to_string());
         (!self.nothing).then(|| Bitmap {
             width: self.size.0,
             height: self.size.1,
@@ -67,6 +71,7 @@ struct Rig {
     captions: Captions,
     script: Shared<Script>,
     drawn: Shared<Vec<String>>,
+    styles: Shared<Vec<String>>,
 }
 
 fn rig(available: bool, nothing: bool) -> Rig {
@@ -76,11 +81,13 @@ fn rig(available: bool, nothing: bool) -> Rig {
         ..Script::default()
     }));
     let drawn = Rc::new(RefCell::new(vec![]));
+    let styles = Rc::new(RefCell::new(vec![]));
     let captions = Captions::new(
         Box::new(Scripted(script.clone())),
         Box::new(Band {
             size: (8, 4),
             drawn: drawn.clone(),
+            styles: styles.clone(),
             nothing,
         }),
     );
@@ -88,6 +95,7 @@ fn rig(available: bool, nothing: bool) -> Rig {
         captions,
         script,
         drawn,
+        styles,
     }
 }
 
@@ -531,4 +539,49 @@ fn a_picture_or_band_that_does_not_add_up_is_left_alone() {
         false,
     );
     assert_eq!(lit(&rgb), 0);
+}
+
+fn shown_once(rig: &mut Rig, now: Instant) {
+    rig.captions.over(&mut black(40, 40), 40, 40, now, false);
+}
+
+#[test]
+fn the_telop_is_drawn_in_the_chosen_look_and_a_new_look_redraws_it() {
+    let mut rig = rig(true, false);
+    let now = Instant::now();
+    rig.captions.set_on(true);
+    say(&rig, "hello", false);
+    rig.captions.pump(now);
+    shown_once(&mut rig, now);
+    shown_once(&mut rig, now);
+    assert_eq!(*rig.styles.borrow(), ["classic"], "drawn once while nothing changes");
+    rig.captions.set_style("variety");
+    shown_once(&mut rig, now);
+    assert_eq!(*rig.styles.borrow(), ["classic", "variety"]);
+}
+
+#[test]
+fn a_look_nobody_knows_is_the_first_look() {
+    assert_eq!(style_of("no-such-look").id, STYLES[0].id);
+    assert_eq!(style_of("").id, STYLES[0].id);
+    assert_eq!(style_of("news").id, "news");
+}
+
+#[test]
+fn every_look_has_its_own_id_and_a_name_to_show() {
+    let ids: std::collections::HashSet<_> = STYLES.iter().map(|s| s.id).collect();
+    assert_eq!(ids.len(), STYLES.len());
+    assert!(STYLES.iter().all(|s| !s.name.is_empty() && !s.detail.is_empty()));
+    // A look has to show something: letters that are not clear.
+    assert!(STYLES.iter().all(|s| s.text & 0xFF > 0));
+}
+
+#[test]
+fn a_sample_is_the_picture_with_the_text_on_it_and_leaves_the_picture_alone() {
+    let rig = rig(true, false);
+    let plain = black(64, 48);
+    let drawn = rig.captions.sample(&STYLES[1], "hello", plain.clone(), 64, 48);
+    assert_ne!(drawn, plain);
+    assert_eq!(*rig.styles.borrow(), ["variety"]);
+    assert!(plain.iter().all(|&v| v == 0));
 }
