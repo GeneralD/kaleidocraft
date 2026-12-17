@@ -169,6 +169,16 @@ mod tests {
     }
 
     #[test]
+    fn a_font_that_is_not_installed_draws_in_the_system_font_at_once() -> Result<(), Box<dyn std::error::Error>> {
+        let style = Style { font: "No-Such-Font-Bold", ..STYLES[0] };
+        let started = std::time::Instant::now();
+        let bitmap = SystemFont.paint("こんにちは", 800, 40, &style).ok_or("nothing was drawn")?;
+        assert!(bitmap.rgba.iter().skip(3).step_by(4).any(|&a| a > 0));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "no waiting for a download");
+        Ok(())
+    }
+
+    #[test]
     fn an_empty_width_draws_nothing() {
         assert!(SystemFont.paint("x", 10, 32, style_of("classic")).is_none());
     }

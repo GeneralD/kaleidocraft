@@ -33,6 +33,40 @@ impl App {
         sent
     }
 
+    /// `plain` with the words that are due on it, as the preview shows it (reversed for the
+    /// mirror). The plain picture is kept to go back to.
+    pub(super) fn with_words(&mut self, plain: crate::camera::Frame, now: Instant) -> crate::camera::Frame {
+        self.captionless = self.captions.showing(now).then(|| plain.clone());
+        let mut shown = plain;
+        self.captions.over(&mut shown.rgb, shown.width, shown.height, now, self.settings.mirror_preview);
+        shown
+    }
+
+    /// What a video gets of this frame when its mirror is not the one of the preview now: the plain
+    /// picture with the letters turned for the video's own mirror (fixed when it began). `None`
+    /// where the shown picture is right for it.
+    pub(super) fn video_copy(&mut self, plain: Option<&crate::camera::Frame>, video_mirror: bool, now: Instant) -> Option<Vec<u8>> {
+        let plain = plain.filter(|_| video_mirror != self.settings.mirror_preview)?;
+        let mut copy = plain.rgb.clone();
+        self.captions.over(&mut copy, plain.width, plain.height, now, video_mirror);
+        Some(copy)
+    }
+
+    /// A camera that stopped sending pictures leaves its last one on the screen. Once its words
+    /// are due to go (or were switched off) it is put back without them, on the preview and, where
+    /// the camera is what is sent, to the virtual camera.
+    pub(super) fn clear_stale_captions(&mut self) {
+        if self.captions.showing(Instant::now()) || self.full.is_none() {
+            return;
+        }
+        let Some(plain) = self.captionless.take() else { return };
+        if let (None, Some(v)) = (self.decoy.on_air(), &self.vcam) {
+            v.push(&plain.rgb, plain.width, plain.height);
+        }
+        self.full = Some(plain);
+        self.preview_dirty = true;
+    }
+
     /// The menu-bar item asked to switch the captions. Where they cannot run, nothing changes.
     pub(super) fn toggle_captions(&mut self) {
         if !self.captions.available() {
@@ -156,6 +190,72 @@ mod tests {
         app.settings.mirror_preview = true;
         let mut shown = vec![0u8; 64 * 48 * 3];
         assert!(app.caption_frame(&mut shown, 64, 48, false, now).is_none(), "nothing live is sent");
+    }
+
+    fn with_words() -> crate::app::App {
+        let mut app = test_app();
+        let (captions, script) = scripted(true);
+        app.captions = captions;
+        app.settings.captions = true;
+        script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false });
+        app.pump_captions();
+        app
+    }
+
+    fn blank(width: usize, height: usize) -> crate::camera::Frame {
+        crate::camera::Frame { width, height, rgb: vec![0u8; width * height * 3] }
+    }
+
+    #[test]
+    fn a_picture_with_words_keeps_a_plain_copy_to_go_back_to() {
+        let mut app = with_words();
+        app.process_frame(blank(64, 48));
+        assert!(app.full.as_ref().is_some_and(|f| f.rgb.iter().any(|&v| v != 0)), "the words are on the shown picture");
+        assert!(app.captionless.as_ref().is_some_and(|f| f.rgb.iter().all(|&v| v == 0)), "and not on the plain one");
+        app.settings.captions = false;
+        app.pump_captions();
+        app.process_frame(blank(64, 48));
+        assert!(app.captionless.is_none(), "with no words there is nothing to go back from");
+    }
+
+    #[test]
+    fn a_camera_that_stalled_loses_the_words_when_they_are_switched_off() {
+        let mut app = with_words();
+        app.process_frame(blank(64, 48));
+        app.clear_stale_captions();
+        assert!(app.full.as_ref().is_some_and(|f| f.rgb.iter().any(|&v| v != 0)), "while due, they stay");
+        app.settings.captions = false;
+        app.pump_captions();
+        app.preview_dirty = false;
+        app.clear_stale_captions();
+        assert!(app.full.as_ref().is_some_and(|f| f.rgb.iter().all(|&v| v == 0)), "the plain picture is back");
+        assert!(app.captionless.is_none() && app.preview_dirty);
+        app.clear_stale_captions();
+    }
+
+    #[test]
+    fn restored_pictures_get_the_words_that_are_still_due() {
+        let mut app = with_words();
+        let shown = app.with_words(blank(64, 48), std::time::Instant::now());
+        assert!(shown.rgb.iter().any(|&v| v != 0));
+        assert!(app.captionless.as_ref().is_some_and(|f| f.rgb.iter().all(|&v| v == 0)));
+        app.settings.captions = false;
+        app.pump_captions();
+        let shown = app.with_words(blank(64, 48), std::time::Instant::now());
+        assert!(shown.rgb.iter().all(|&v| v == 0) && app.captionless.is_none());
+    }
+
+    #[test]
+    fn a_video_gets_its_own_copy_only_when_its_mirror_differs_from_the_setting() {
+        let mut app = with_words();
+        let now = std::time::Instant::now();
+        let plain = blank(64, 48);
+        app.settings.mirror_preview = true;
+        assert!(app.video_copy(Some(&plain), false, now).is_some_and(|c| c.iter().any(|&v| v != 0)), "began unmirrored, setting turned on");
+        assert!(app.video_copy(Some(&plain), true, now).is_none(), "the same: the shown picture is right");
+        app.settings.mirror_preview = false;
+        assert!(app.video_copy(Some(&plain), true, now).is_some(), "began mirrored, setting turned off");
+        assert!(app.video_copy(None, true, now).is_none(), "no words, nothing to turn");
     }
 
     #[test]

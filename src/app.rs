@@ -125,6 +125,9 @@ pub struct App {
     effects_error: Option<String>,
     /// Newest finished full-size picture (photos are taken from it).
     full: Option<camera::Frame>,
+    /// The picture in `full` as it was before the words went on, kept while words are on it: the
+    /// Decoy card, a camera that stalled and the end of an effect start from it.
+    captionless: Option<camera::Frame>,
     /// A small copy of a new picture BEFORE the filter, which the filter cards are drawn from.
     card_source: thumbs::CardSource,
     recorder: Option<recorder::Recorder>,
@@ -209,6 +212,7 @@ impl App {
             studio: effects::Studio::default(),
             effects_error: None,
             full: None,
+            captionless: None,
             card_source: Default::default(),
             recorder: None,
             decoy: decoy::Decoy::open(screenshot.is_some()),

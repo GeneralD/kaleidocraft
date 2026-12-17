@@ -287,6 +287,9 @@ private func color(_ rgba: UInt32) -> NSColor {
     NSColor(srgbRed: CGFloat((rgba >> 24) & 0xFF) / 255, green: CGFloat((rgba >> 16) & 0xFF) / 255, blue: CGFloat((rgba >> 8) & 0xFF) / 255, alpha: CGFloat(rgba & 0xFF) / 255)
 }
 
+/// The PostScript names of the fonts installed on this Mac, read once.
+private let installedFonts: Set<String> = Set((CTFontManagerCopyAvailablePostScriptNames() as? [String]) ?? [])
+
 /// The line in the look it is told (the font by its PostScript name, empty for the system font; the
 /// colours as 0xRRGGBBAA; the edges, the shadow's blur and its drop as a part of the font size), wrapped to `maxWidth` pixels. Returns
 /// RGBA with premultiplied alpha, top row first, to be released with `kc_captions_free`.
@@ -306,7 +309,9 @@ public func kc_captions_raster(_ text: UnsafePointer<CChar>, _ maxWidth: Int32, 
     paragraph.alignment = .center
     paragraph.lineBreakMode = .byWordWrapping
     let name = String(cString: fontName)
-    let font = (name.isEmpty ? nil : NSFont(name: name, size: size)) ?? NSFont.systemFont(ofSize: size, weight: .semibold)
+    // Only a font that is installed is asked for: for one that is merely downloadable, Core Text
+    // goes to fetch it and may wait for the network (a build machine has none to offer).
+    let font = (installedFonts.contains(name) ? NSFont(name: name, size: size) : nil) ?? NSFont.systemFont(ofSize: size, weight: .semibold)
     let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color(textRGBA), .paragraphStyle: paragraph]
     let attributed = NSAttributedString(string: String(cString: text), attributes: attributes)
     let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]

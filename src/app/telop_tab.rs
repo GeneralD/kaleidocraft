@@ -19,32 +19,44 @@ const SAMPLE: &str = "こんにちは Hello";
 const TROUBLE: Color32 = Color32::from_rgb(0xE5, 0x48, 0x4D);
 
 /// The sample portrait at twice the size of the other cards' pictures, so that the letters stay sharp.
-fn sample_picture() -> (usize, usize, Vec<u8>) {
-    let (w, h, rgb) = stand_in::large();
-    let width = 384;
-    image::RgbImage::from_raw(*w as u32, *h as u32, rgb.clone()).map_or_else(
-        || (*w, *h, rgb.clone()),
-        |full| {
-            let small = image::imageops::resize(&full, width, (width as usize * *h / *w).max(1) as u32, image::imageops::FilterType::Triangle);
-            (small.width() as usize, small.height() as usize, small.into_raw())
-        },
-    )
+fn sample_picture() -> &'static (usize, usize, Vec<u8>) {
+    static PICTURE: std::sync::OnceLock<(usize, usize, Vec<u8>)> = std::sync::OnceLock::new();
+    PICTURE.get_or_init(|| {
+        let (w, h, rgb) = stand_in::large();
+        let width = 384;
+        image::RgbImage::from_raw(*w as u32, *h as u32, rgb.clone()).map_or_else(
+            || (*w, *h, rgb.clone()),
+            |full| {
+                let small = image::imageops::resize(&full, width, (width as usize * *h / *w).max(1) as u32, image::imageops::FilterType::Triangle);
+                (small.width() as usize, small.height() as usize, small.into_raw())
+            },
+        )
+    })
 }
 
+/// How many card pictures are drawn in one frame: drawing letters can wait for a font, so the
+/// tab opens at once and its cards fill in.
+const THUMBS_PER_FRAME: usize = 2;
+
 impl App {
-    /// The pictures of the cards, made once: the plain sample portrait for "off" (key 0), and
-    /// the portrait with a line of sample text in each look (key 1 and up, in order).
+    /// The pictures of the cards, a few each frame until all are there: the plain sample portrait
+    /// for "off" (key 0), and the portrait with a line of sample text in each look (key 1 and up).
     fn telop_thumbs(&mut self, ctx: &egui::Context) {
-        if !self.telop_thumbs.is_empty() {
+        let missing: Vec<usize> = (0..=STYLES.len()).filter(|key| !self.telop_thumbs.contains_key(key)).take(THUMBS_PER_FRAME).collect();
+        if missing.is_empty() {
             return;
         }
         let (w, h, plain) = sample_picture();
-        let frame = |rgb: Vec<u8>| camera::make_preview(&Frame { width: w, height: h, rgb });
-        self.telop_thumbs.insert(0, ctx.load_texture("telop-off", frame(plain.clone()), egui::TextureOptions::LINEAR));
-        STYLES.iter().enumerate().for_each(|(at, style)| {
-            let rgb = self.captions.sample(style, SAMPLE, plain.clone(), w, h);
-            self.telop_thumbs.insert(at + 1, ctx.load_texture(format!("telop-{}", style.id), frame(rgb), egui::TextureOptions::LINEAR));
+        let frame = |rgb: Vec<u8>| camera::make_preview(&Frame { width: *w, height: *h, rgb });
+        missing.into_iter().for_each(|key| {
+            let image = match key.checked_sub(1).map(|at| &STYLES[at]) {
+                None => frame(plain.clone()),
+                Some(style) => frame(self.captions.sample(style, SAMPLE, plain.clone(), *w, *h)),
+            };
+            let name = key.checked_sub(1).map_or("off", |at| STYLES[at].id);
+            self.telop_thumbs.insert(key, ctx.load_texture(format!("telop-{name}"), image, egui::TextureOptions::LINEAR));
         });
+        ctx.request_repaint();
     }
 
     /// The look in use, or `None` while the telop is off.
@@ -110,7 +122,7 @@ impl App {
                     let on = if look.is_none() { in_use.is_none() } else { look == in_use };
                     let favorite = look.map(|at| self.is_telop_favorite(STYLES[at].id));
                     let key = look.map_or(0, |at| at + 1);
-                    let c = Card { name, detail, on, favorite, keeper: Keeper::Heart, picture: Some(self.telop_thumbs.get(&key).ok_or("No preview")), picture_size: Some(picture_area(cell, SCENE_SHAPE)), ..Default::default() };
+                    let c = Card { name, detail, on, favorite, keeper: Keeper::Heart, picture: Some(self.telop_thumbs.get(&key).ok_or("Drawing…")), picture_size: Some(picture_area(cell, SCENE_SHAPE)), ..Default::default() };
                     if let Some(what) = card(ui, egui::Id::unique(("telop", section, key)), c) {
                         picked = Some((look, what));
                     }
@@ -221,6 +233,8 @@ mod tests {
         let mut app = test_app();
         let ctx = eframe::egui::Context::default();
         app.telop_thumbs(&ctx);
+        assert!(app.telop_thumbs.len() < 1 + STYLES.len(), "the tab opens before every picture is drawn");
+        (0..1 + STYLES.len()).for_each(|_| app.telop_thumbs(&ctx));
         assert_eq!(app.telop_thumbs.len(), 1 + STYLES.len());
     }
 }

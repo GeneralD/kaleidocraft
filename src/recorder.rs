@@ -16,6 +16,8 @@ pub struct Recorder {
     pub width: usize,
     pub height: usize,
     pub started: std::time::Instant,
+    /// Whether the video is turned in the mirror: fixed when it began, whatever the setting says later.
+    pub mirror: bool,
 }
 
 /// Where ffmpeg lives. A program opened from Finder gets a short PATH, so check the usual places.
@@ -104,7 +106,7 @@ impl Recorder {
                 }
             }
         });
-        Ok(Recorder { tx: Some(tx), child, writer: Some(writer), path, width, height, started: std::time::Instant::now() })
+        Ok(Recorder { tx: Some(tx), child, writer: Some(writer), path, width, height, started: std::time::Instant::now(), mirror })
     }
 
     /// Hand over one picture without waiting. Wrong-sized pictures are skipped, and so is one the

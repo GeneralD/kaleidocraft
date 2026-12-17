@@ -137,22 +137,27 @@ impl App {
             if self.fx.sent_clean.is_some() {
                 return;
             }
+            // The plain pictures come back without the words that are still due, so they go on again.
+            let now = Instant::now();
+            let plain = Frame { width, height, rgb };
+            let mut sent = plain.rgb.clone();
+            self.captions.over(&mut sent, width, height, now, false);
             if let Some(v) = &self.vcam {
-                v.push(&rgb, width, height);
+                v.push(&sent, width, height);
             }
             // Where the preview shows the camera, it shows what went out: a held picture may
             // still be on it, and a stopped camera sends no other.
             if self.full.is_some() && self.decoy.on_air().is_none() {
-                self.full = Some(Frame { width, height, rgb: rgb.clone() });
+                self.full = Some(self.with_words(plain, now));
             }
-            self.decoy.replace_mix(Frame { width, height, rgb });
+            self.decoy.replace_mix(Frame { width, height, rgb: sent });
             self.fx.over = None;
             self.preview_dirty = true;
         }
         if let Some(clean) = self.fx.clean.take()
             && self.full.is_some()
         {
-            self.full = Some(clean);
+            self.full = Some(self.with_words(clean, Instant::now()));
             self.preview_dirty = true;
         }
     }

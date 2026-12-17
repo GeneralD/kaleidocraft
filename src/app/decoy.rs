@@ -236,7 +236,7 @@ impl App {
             return;
         };
         // The card's picture is taken from the camera picture without FX.
-        let frame = self.fx.clean.as_ref().unwrap_or(live);
+        let frame = self.fx.clean.as_ref().or(self.captionless.as_ref()).unwrap_or(live);
         if ffmpeg_path().is_none() {
             self.show(
                 Toast::error("Recording a Decoy clip needs ffmpeg, which was not found.")
@@ -497,12 +497,18 @@ impl App {
     }
 
     /// The picture sent last, if it was not shown on the card yet.
-    fn sent_picture_for_card(&mut self) -> Option<egui::ColorImage> {
+    pub(super) fn sent_picture_for_card(&mut self) -> Option<egui::ColorImage> {
         let fresh = self.decoy.card_serial != self.decoy.sent_serial;
         self.decoy.card_serial = self.decoy.sent_serial;
-        fresh
-            .then(|| self.decoy.last_sent.as_ref().map(crate::camera::make_preview))
-            .flatten()
+        let now = std::time::Instant::now();
+        let sent = self.decoy.last_sent.as_ref().filter(|_| fresh)?;
+        if !self.captions.showing(now) {
+            return Some(crate::camera::make_preview(sent));
+        }
+        // The card shows what is sent, and the words are on that.
+        let mut shown = sent.clone();
+        self.captions.over(&mut shown.rgb, shown.width, shown.height, now, false);
+        Some(crate::camera::make_preview(&shown))
     }
 
     /// The newest picture of the card's own player, which starts when the clip is set and again
@@ -693,6 +699,22 @@ mod tests {
 
     fn picture(width: usize, height: usize, level: u8) -> Frame {
         Frame { width, height, rgb: vec![level; width * height * 3] }
+    }
+
+    #[test]
+    fn the_playing_card_shows_what_is_sent_with_the_words() -> Result<(), Box<dyn std::error::Error>> {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        let (captions, script) = crate::captions::tests::scripted(true);
+        app.captions = captions;
+        app.settings.captions = true;
+        script.borrow_mut().queued.push(crate::captions::Heard { text: "hello".into(), done: false });
+        app.pump_captions();
+        app.decoy.last_sent = Some(picture(64, 48, 0));
+        app.decoy.sent_serial = 1;
+        let card = app.sent_picture_for_card().ok_or("a new picture")?;
+        assert!(card.pixels().iter().any(|p| p.r() != 0 || p.g() != 0 || p.b() != 0), "the words are on the card");
+        assert!(app.sent_picture_for_card().is_none(), "shown once");
+        Ok(())
     }
 
     /// A window whose clips are in a folder of its own, so that tests do not share them.

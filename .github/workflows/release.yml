@@ -18,6 +18,8 @@ concurrency:
 jobs:
   package:
     runs-on: macos-15
+    # A test that waits for something (a font, a download) must not hold a runner for hours.
+    timeout-minutes: 30
     env:
       # SpeechAnalyzer needs the macOS 26 SDK, and a release must not build without the captions.
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
