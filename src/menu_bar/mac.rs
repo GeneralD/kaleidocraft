@@ -163,7 +163,7 @@ pub fn set_shortcut(shortcut: &str) -> Result<(), String> {
             *cell = Some((manager, None));
         }
         let Some((manager, held)) = cell.as_mut() else { return Ok(()) };
-        let wanted: Option<HotKey> = (!shortcut.is_empty()).then(|| shortcut.parse()).transpose().map_err(|e| format!("{e}"))?;
+        let wanted: Option<HotKey> = super::shortcut::hotkey(shortcut)?;
         if wanted == *held {
             return Ok(());
         }

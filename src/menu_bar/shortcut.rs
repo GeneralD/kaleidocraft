@@ -2,6 +2,8 @@
 //! shown with the symbols macOS uses.
 
 use eframe::egui::{Key, Modifiers};
+#[cfg(target_os = "macos")]
+use global_hotkey::hotkey::{HotKey, Modifiers as Held};
 
 /// The shortcut for a key pressed with its modifiers; `None` for a key that cannot be one.
 /// It needs Control or Option: a bare key, or Command alone (copy, paste, quit), would be taken
@@ -21,6 +23,20 @@ pub fn typed(key: Key, modifiers: Modifiers) -> Option<String> {
     };
     let held = [(modifiers.ctrl, "control"), (modifiers.alt, "alt"), (modifiers.shift, "shift"), (modifiers.mac_cmd, "super")];
     Some(held.iter().filter(|(on, _)| *on).map(|(_, word)| *word).chain([code.as_str()]).collect::<Vec<_>>().join("+"))
+}
+
+/// The hot key to register for the text of a shortcut; `None` for no shortcut. The settings file
+/// is held to the same rule as typing: Control or Option.
+#[cfg(target_os = "macos")]
+pub fn hotkey(shortcut: &str) -> Result<Option<HotKey>, String> {
+    if shortcut.is_empty() {
+        return Ok(None);
+    }
+    let hotkey: HotKey = shortcut.parse().map_err(|e| format!("{e}"))?;
+    if !hotkey.mods.intersects(Held::CONTROL | Held::ALT) {
+        return Err("it needs Control or Option".to_string());
+    }
+    Ok(Some(hotkey))
 }
 
 /// The shortcut as a Mac shows it ("⌃⌥K"); "None" when there is none.
@@ -70,6 +86,16 @@ mod tests {
         assert_eq!(shown("control+alt+KeyK"), "⌃⌥K");
         assert_eq!(shown("shift+super+Digit3"), "⇧⌘3");
         assert_eq!(shown(""), "None");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_saved_shortcut_that_would_take_an_ordinary_key_is_not_registered() {
+        assert!(hotkey("").is_ok_and(|k| k.is_none()));
+        assert!(hotkey("control+alt+KeyK").is_ok_and(|k| k.is_some()));
+        for taken in ["KeyK", "super+KeyC", "shift+KeyA", "nonsense"] {
+            assert!(hotkey(taken).is_err(), "{taken}");
+        }
     }
 
     /// What `typed` writes is what the registration reads.

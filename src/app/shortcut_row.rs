@@ -44,7 +44,9 @@ impl App {
     fn take_shortcut(&mut self, ctx: &egui::Context) {
         let pressed = ctx.input(|i| {
             i.events.iter().find_map(|e| match e {
-                egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } => Some((*key, *modifiers)),
+                // The key by its place on the board, which is what gets registered: under Dvorak or
+                // AZERTY the letter typed sits elsewhere.
+                egui::Event::Key { key, physical_key, pressed: true, repeat: false, modifiers } => Some((physical_key.unwrap_or(*key), *modifiers)),
                 _ => None,
             })
         });
@@ -98,13 +100,22 @@ mod tests {
         window.step();
         window.step();
         assert_eq!(window.state().settings.menu_shortcut, "control+alt+KeyJ");
+        // Dvorak's K sits where V is on a US board.
+        window.get_by_label("Change the menu shortcut").click();
+        window.step();
+        window.step();
+        let modifiers = Modifiers { ctrl: true, alt: true, ..Modifiers::NONE };
+        window.event(egui::Event::Key { key: Key::K, physical_key: Some(Key::V), pressed: true, repeat: false, modifiers });
+        window.step();
+        window.step();
+        assert_eq!(window.state().settings.menu_shortcut, "control+alt+KeyV");
         window.get_by_label("Change the menu shortcut").click();
         window.step();
         window.step();
         window.key_press(Key::Escape);
         window.step();
         window.step();
-        assert_eq!(window.state().settings.menu_shortcut, "control+alt+KeyJ");
+        assert_eq!(window.state().settings.menu_shortcut, "control+alt+KeyV");
         window.get_by_label("Clear the menu shortcut").click();
         window.step();
         window.step();
