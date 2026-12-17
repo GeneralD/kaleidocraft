@@ -136,13 +136,23 @@ impl App {
         });
     }
 
+    /// What a scan found. A failure leaves the list empty, so the button stays to try again, but it is
+    /// said; finding no camera is said differently, so the person knows which of the two it is.
+    pub(super) fn scanned(&mut self, scan: Result<Vec<String>, String>) {
+        match scan {
+            Ok(names) if names.is_empty() => self.say("No camera found: plug one in, then press Find cameras again"),
+            Ok(names) => self.camera_names = names,
+            Err(why) => self.say_error(format!("Could not scan for cameras: {why}")),
+        }
+    }
+
     fn camera_settings(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         heading(ui, None, "CAMERA", None);
         ui.horizontal(|ui| {
             if self.camera_names.is_empty() {
                 if ui.button("Find cameras").clicked() {
-                    self.camera_names = camera::list_cameras();
+                    self.scanned(camera::list_cameras());
                 }
                 return;
             }
@@ -274,6 +284,20 @@ mod tests {
         window.step();
         // What the system answers does not matter: the click went through without a panic.
         let _ = window.state().camera_names.len();
+    }
+
+    #[test]
+    fn a_scan_that_fails_is_said_and_one_that_finds_nothing_is_said_differently() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.scanned(Err("the backend is gone".into()));
+        assert!(app.camera_names.is_empty(), "the button stays, so the person can try again");
+        assert_eq!(app.messages.texts(), ["Could not scan for cameras: the backend is gone"]);
+        app.scanned(Ok(vec![]));
+        assert!(app.camera_names.is_empty());
+        assert_eq!(app.messages.texts().len(), 2);
+        assert!(app.messages.texts().iter().any(|t| t.starts_with("No camera found")));
+        app.scanned(Ok(vec!["FaceTime HD".into()]));
+        assert_eq!(app.camera_names, ["FaceTime HD"]);
     }
 
     #[test]

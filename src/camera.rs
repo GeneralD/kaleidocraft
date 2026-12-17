@@ -65,15 +65,14 @@ pub(crate) fn usable<T>(cameras: impl IntoIterator<Item = T>, name: impl Fn(&T) 
     cameras.into_iter().filter(|c| name(c) != crate::vcam::DEVICE_NAME).collect()
 }
 
-/// What the settings pane can offer from a scan. A failed scan is an empty offer rather
-/// than an error: the pane answers an empty offer with the same scan button, so the person
-/// simply tries again — a scan failure is not a broken camera and has nothing to report.
-pub(crate) fn offered(scan: Result<Vec<String>, String>) -> Vec<String> {
-    scan.map(|names| usable(names, |n| n.clone())).unwrap_or_default()
+/// What the settings pane can offer from a scan. A failed scan stays an error, so the pane can
+/// say it: "no camera" and "the scan failed" are different things for the person to act on.
+pub(crate) fn offered(scan: Result<Vec<String>, String>) -> Result<Vec<String>, String> {
+    scan.map(|names| usable(names, |n| n.clone()))
 }
 
 /// The cameras the settings pane can offer, scanned through the wiring in `camera::nokhwa`.
-pub fn list_cameras() -> Vec<String> {
+pub fn list_cameras() -> Result<Vec<String>, String> {
     offered(nokhwa::query_inputs().map(|all| all.into_iter().map(|i| i.human_name()).collect()))
 }
 
@@ -232,10 +231,10 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_scan_is_an_empty_offer_not_an_error() {
-        assert!(offered(Err("the backend is gone".into())).is_empty(), "a failure offers nothing, so the scan button stays");
+    fn a_failed_scan_stays_an_error_and_a_good_one_hides_the_loop_back_device() {
+        assert_eq!(offered(Err("the backend is gone".into())), Err("the backend is gone".to_string()), "a failure is kept, so it can be said");
         let scan = Ok(vec!["FaceTime HD".to_string(), crate::vcam::DEVICE_NAME.to_string()]);
-        assert_eq!(offered(scan), vec!["FaceTime HD".to_string()], "a good scan offers everything but the loop-back device");
+        assert_eq!(offered(scan), Ok(vec!["FaceTime HD".to_string()]), "a good scan offers everything but the loop-back device");
     }
 
     #[test]
