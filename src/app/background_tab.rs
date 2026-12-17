@@ -1,6 +1,6 @@
 //! The Background tab: favorites first, then keep the room, blur it, or show a picture.
 
-use super::cards::{Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
+use super::cards::{Keeper, Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
 use super::delete::Doomed;
 use super::gallery::{chip, heading, list};
 use super::online_tab::ONLINE_KIND;
@@ -120,13 +120,14 @@ impl App {
                 let c = Card {
                     live: false,
                     detail: "",
+            badge: None,
                     name: &name,
                     on: self.settings.effects.background == *choice,
                     favorite: (*choice != Background::Keep).then_some(liked),
                     picture: Some(thumb.as_ref().map_err(|word| *word)),
                     picture_size,
                     delete: own.map(|file| self.delete_asked == Some(Doomed::Picture(file.clone()))),
-                    star: false,
+                    keeper: Keeper::Heart,
                 };
                 let picked = card(ui, egui::Id::unique(("background", section, choice)), c);
                 // Doing anything else takes the delete question back.

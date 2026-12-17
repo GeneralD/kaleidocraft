@@ -1,6 +1,6 @@
 //! The Decoy tab: record a clip of yourself, choose how it plays, and start it from a card.
 
-use super::cards::{Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
+use super::cards::{Keeper, Card, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
 use super::controls::{filled, named};
 use super::delete::Doomed;
 use super::gallery::{chip, empty_state, heading, list};
@@ -183,8 +183,9 @@ impl App {
                     detail: &detail,
                     on: armed,
                     live: playing,
+                    badge: None,
                     favorite: Some(clip.starred),
-                    star: true,
+                    keeper: Keeper::Star,
                     picture: Some(thumb.as_ref().ok_or("No picture")),
                     picture_size,
                     delete: Some(self.delete_asked == Some(Doomed::Clip(clip.id.clone()))),

@@ -22,6 +22,10 @@ jobs:
           rustup default stable
           cargo install cargo-llvm-cov --locked --version 0.9.4
 
+      # The recording and Decoy tests leave early without it, and what they cover with them.
+      - name: Install ffmpeg
+        run: brew install ffmpeg
+
       - name: Run tests with coverage
         run: cargo llvm-cov --locked --lcov --output-path lcov.info
 

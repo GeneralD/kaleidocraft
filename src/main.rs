@@ -1,10 +1,12 @@
 mod app;
 mod invoke;
 mod bundle;
+mod burst;
 mod camera;
 mod decoy;
 mod effects;
 mod filters;
+mod flash;
 mod gpu;
 mod icons;
 mod menu_bar;

@@ -1,5 +1,6 @@
 //! What happens to camera pictures: effects, filter, then recording, virtual camera and preview.
 
+use super::fx::Stream;
 use super::{Action, App, Toast, stand_in};
 use crate::effects::Background;
 use crate::{camera, filters, recorder, vcam};
@@ -46,14 +47,24 @@ impl App {
         self.cam_shared = Arc::new(camera::Shared::new());
         self.cam_tex = None;
         self.full = None;
+        self.fx.clean = None;
+        // A clip that plays is still what is sent.
+        if !self.decoy_playing() {
+            self.fx.sent_clean = None;
+        }
         self.card_source = Default::default();
         self.thumbs.clear();
         self.studio = Default::default();
         self.preview_dirty = false;
         // A clip that plays goes on without the camera; only the live picture ends here.
         self.decoy.cancel_fade();
-        if let (Some(v), false) = (&self.vcam, self.decoy_playing()) {
-            v.blank();
+        self.decoy.keep_mixed(None);
+        // A clip that plays is still on the others' screen, so it stays the picture to hold.
+        if !self.decoy_playing() {
+            self.blank_held();
+            if let Some(v) = &self.vcam {
+                v.blank();
+            }
         }
         self.cam_status = "Camera not started".into();
     }
@@ -145,7 +156,7 @@ impl App {
 
     /// Effects and filter on the graphics card, then feed the recorder, the virtual camera, the
     /// preview and the photo slot.
-    fn process_frame(&mut self, mut frame: camera::Frame) {
+    pub(super) fn process_frame(&mut self, mut frame: camera::Frame) {
         self.apply_effects(&mut frame);
         // Pictures that hold still are drawn once more when the camera's own picture arrives, and
         // again when the face or the background is changed or has been found.
@@ -156,28 +167,40 @@ impl App {
         let (source, filters, all_still) = (&self.card_source, &self.filters, self.settings.reduce_motion);
         self.thumbs.retain(|i, (_, _, full)| !source.outdates(changed, *full) || !(all_still || filters.get(*i).is_some_and(|f| f.flashes())));
         self.apply_filter(&mut frame);
-        if let Some(rec) = &self.recorder {
-            rec.push(&frame.rgb, frame.width, frame.height);
-        }
+        // A Decoy recording is taken before the FX, or every replay would show them.
         self.feed_decoy_recording(&frame);
-        let to_send = self.decoy.picture_to_send(&frame);
-        if let (Some(rgb), Some(v)) = (&to_send, &self.vcam) {
-            v.push(rgb, frame.width, frame.height);
+        let (live, mut mixed) = match self.decoy.picture_to_send(&frame) {
+            None => (false, None),
+            Some(std::borrow::Cow::Borrowed(_)) => (true, None),
+            Some(std::borrow::Cow::Owned(rgb)) => (false, Some(rgb)),
+        };
+        let (width, height) = (frame.width, frame.height);
+        self.fx.clean = self.fx.running.map(|_| camera::Frame { width, height, rgb: frame.rgb.clone() });
+        self.burst_over(&mut frame.rgb, width, height, if live { Stream::Sent } else { Stream::Kept });
+        if let Some(rec) = &self.recorder {
+            rec.push(&frame.rgb, width, height);
+        }
+        if let Some(rgb) = mixed.as_mut() {
+            self.burst_over(rgb, width, height, Stream::Sent);
+        }
+        if let (Some(rgb), Some(v)) = (mixed.as_ref().or(live.then_some(&frame.rgb)), &self.vcam) {
+            v.push(rgb, width, height);
         }
         // The fade from a clip is what the others see, so it is what the preview shows.
-        let mixed = match to_send {
-            Some(std::borrow::Cow::Owned(rgb)) => Some(camera::Frame { width: frame.width, height: frame.height, rgb }),
-            _ => None,
-        };
-        self.decoy.keep_mixed(mixed);
+        self.decoy.keep_mixed(mixed.map(|rgb| camera::Frame { width, height, rgb }));
         self.full = Some(frame);
         self.preview_dirty = true;
+    }
+
+    #[cfg(test)]
+    pub(super) fn process_stand_in_for_test(&mut self) {
+        self.process_stand_in();
     }
 
     /// Without a camera the sample portrait stands in. It goes to the preview and nowhere else:
     /// never into a photo, a video or the virtual camera.
     fn process_stand_in(&mut self) {
-        if self.stand_in_at.is_some_and(|at| at.elapsed() < STAND_IN_EVERY) {
+        if self.fx.running.is_none() && self.stand_in_at.is_some_and(|at| at.elapsed() < STAND_IN_EVERY) {
             return;
         }
         self.stand_in_at = Some(Instant::now());
@@ -185,6 +208,7 @@ impl App {
         let mut frame = camera::Frame { width, height, rgb };
         self.apply_effects(&mut frame);
         self.apply_filter(&mut frame);
+        self.burst_over(&mut frame.rgb, width, height, Stream::Kept);
         self.stand_in = Some(frame);
         self.preview_dirty = true;
     }
@@ -198,7 +222,8 @@ impl App {
             return;
         }
         // While a clip is sent (or fades back to live) the preview shows what the others see.
-        let Some(frame) = self.decoy.on_air().or(self.full.as_ref()).or(self.stand_in.as_ref()) else { return };
+        let on_air = self.decoy.on_air().map(|sent| self.fx.over.as_ref().unwrap_or(sent));
+        let Some(frame) = on_air.or(self.full.as_ref()).or(self.stand_in.as_ref()) else { return };
         let img = camera::make_preview(frame);
         match &mut self.cam_tex {
             Some(t) => t.set(img, egui::TextureOptions::LINEAR),

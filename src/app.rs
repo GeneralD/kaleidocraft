@@ -12,6 +12,7 @@ mod decoy_demo;
 mod decoy_tab;
 mod delete;
 mod face_tab;
+mod fx;
 mod gallery;
 mod look_thumbs;
 mod online_tab;
@@ -39,6 +40,7 @@ enum Tab {
     Background,
     Face,
     Decoy,
+    Fx,
 }
 
 #[derive(PartialEq, Debug)]
@@ -126,6 +128,7 @@ pub struct App {
     decoy: decoy::Decoy,
     /// Feeds the picture to the virtual camera other apps can pick.
     vcam: Option<vcam::VirtualCamera>,
+    fx: fx::Fx,
     /// The newest picture has not been put on the screen yet.
     preview_dirty: bool,
     started: Instant,
@@ -197,6 +200,7 @@ impl App {
             recorder: None,
             decoy: decoy::Decoy::open(screenshot.is_some()),
             vcam: None,
+            fx: Default::default(),
             preview_dirty: false,
             started: Instant::now(),
             frames: 0,
