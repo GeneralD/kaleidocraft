@@ -4,6 +4,7 @@ mod ask;
 mod background_tab;
 mod brand;
 mod capture;
+mod captions_settings;
 mod cards;
 mod controls;
 mod culling;
@@ -130,6 +131,8 @@ pub struct App {
     /// Feeds the picture to the virtual camera other apps can pick.
     vcam: Option<vcam::VirtualCamera>,
     fx: fx::Fx,
+    /// What is said, shown over the picture.
+    captions: crate::captions::Captions,
     menu_favorites_told: Option<Vec<crate::menu_bar::Favorite>>,
     /// Settings waits for the keys of a new menu shortcut.
     recording_shortcut: bool,
@@ -205,6 +208,7 @@ impl App {
             decoy: decoy::Decoy::open(screenshot.is_some()),
             vcam: None,
             fx: Default::default(),
+            captions: crate::captions::Captions::system(),
             menu_favorites_told: None,
             recording_shortcut: false,
             preview_dirty: false,

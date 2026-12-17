@@ -18,6 +18,10 @@ concurrency:
 jobs:
   package:
     runs-on: macos-15
+    env:
+      # SpeechAnalyzer needs the macOS 26 SDK, and a release must not build without the captions.
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      KC_REQUIRE_CAPTIONS: "1"
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:

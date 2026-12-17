@@ -86,6 +86,7 @@ impl App {
 
     pub(super) fn pump(&mut self) {
         self.pump_decoy();
+        self.pump_captions();
         while let Ok(t) = self.rx.try_recv() {
             self.show(t);
         }
@@ -177,11 +178,14 @@ impl App {
         let (width, height) = (frame.width, frame.height);
         self.fx.clean = self.fx.running.map(|_| camera::Frame { width, height, rgb: frame.rgb.clone() });
         self.burst_over(&mut frame.rgb, width, height, if live { Stream::Sent } else { Stream::Kept });
+        let spoken = Instant::now();
+        self.captions.over(&mut frame.rgb, width, height, spoken);
         if let Some(rec) = &self.recorder {
             rec.push(&frame.rgb, width, height);
         }
         if let Some(rgb) = mixed.as_mut() {
             self.burst_over(rgb, width, height, Stream::Sent);
+            self.captions.over(rgb, width, height, spoken);
         }
         if let (Some(rgb), Some(v)) = (mixed.as_ref().or(live.then_some(&frame.rgb)), &self.vcam) {
             v.push(rgb, width, height);

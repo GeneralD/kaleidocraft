@@ -14,8 +14,92 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cargo:rustc-link-arg=-Wl,-sectcreate,__TEXT,__info_plist,{manifest}/Info.plist");
         println!("cargo:rerun-if-changed=Info.plist");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        captions_bridge(&manifest)?;
+    }
     builtin_filters(&manifest)?;
     scenes(&manifest)
+}
+
+/// Live captions use SpeechAnalyzer (macOS 26), which only Swift can call. Build the small Swift
+/// file into a static library and link it. With an SDK that lacks SpeechAnalyzer the file is built
+/// as a stub that reports "not available", so the program still builds everywhere.
+fn captions_bridge(manifest: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use std::process::Command;
+    let source = format!("{manifest}/src/captions/Captions.swift");
+    println!("cargo:rerun-if-changed={source}");
+    let out = std::env::var("OUT_DIR")?;
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH")?.as_str() {
+        "aarch64" => "arm64",
+        other => other,
+    }
+    .to_string();
+    let library = format!("{out}/libkccaptions.a");
+    let build = |stub: bool| {
+        let mut cmd = Command::new("xcrun");
+        cmd.args([
+            "swiftc",
+            "-emit-library",
+            "-static",
+            "-parse-as-library",
+            "-O",
+            "-swift-version",
+            "5",
+            "-module-name",
+            "KCCaptions",
+            "-target",
+        ]);
+        cmd.arg(format!("{arch}-apple-macos12.0"));
+        if stub {
+            cmd.args(["-D", "KC_STUB"]);
+        }
+        cmd.arg(&source).arg("-o").arg(&library);
+        cmd.output()
+    };
+    let full = build(false)?;
+    if !full.status.success() {
+        // A release must not quietly leave the captions out.
+        if std::env::var("KC_REQUIRE_CAPTIONS").is_ok() {
+            return Err(format!(
+                "KC_REQUIRE_CAPTIONS is set but the captions bridge did not build: {}",
+                String::from_utf8_lossy(&full.stderr)
+            )
+            .into());
+        }
+        println!(
+            "cargo:warning=live captions are left out: the macOS SDK has no SpeechAnalyzer ({})",
+            String::from_utf8_lossy(&full.stderr)
+                .lines()
+                .find(|l| l.contains("error:"))
+                .unwrap_or("compile failed")
+                .trim()
+        );
+        let stub = build(true)?;
+        if !stub.status.success() {
+            return Err(format!(
+                "the captions bridge did not build: {}",
+                String::from_utf8_lossy(&stub.stderr)
+            )
+            .into());
+        }
+    }
+    println!("cargo:rustc-link-search=native={out}");
+    println!("cargo:rustc-link-lib=static=kccaptions");
+    // The Swift runtime ships with macOS; the toolchain folder holds the small compatibility libraries.
+    println!("cargo:rustc-link-search=native=/usr/lib/swift");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    let swiftc = Command::new("xcrun").args(["--find", "swiftc"]).output()?;
+    let swiftc = String::from_utf8_lossy(&swiftc.stdout).trim().to_string();
+    if let Some(toolchain) = std::path::Path::new(&swiftc)
+        .parent()
+        .and_then(|bin| bin.parent())
+    {
+        println!(
+            "cargo:rustc-link-search=native={}/lib/swift/macosx",
+            toolchain.display()
+        );
+    }
+    Ok(())
 }
 
 /// The files with this extension in a folder, by name, as (name without extension, path).

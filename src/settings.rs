@@ -34,6 +34,10 @@ pub struct Settings {
     pub menu_shortcut: String,
     /// Card pictures are drawn once and a photo does not flash.
     pub reduce_motion: bool,
+    /// Show what is said as captions over the picture (macOS 26 and later).
+    pub captions: bool,
+    /// The language spoken, as a locale ("ja-JP"); empty is the computer's own.
+    pub captions_language: String,
     /// How a Decoy clip is played.
     pub decoy_mode: PlayMode,
     /// How many Decoy clips without a star are kept; older ones make room for new ones.
@@ -59,6 +63,8 @@ impl Default for Settings {
             menu_bar_only: false,
             menu_shortcut: "control+alt+KeyK".into(),
             reduce_motion: false,
+            captions: false,
+            captions_language: String::new(),
             decoy_mode: PlayMode::default(),
             decoy_keep: 10,
         }
