@@ -228,6 +228,77 @@ mod tests {
         assert_eq!(app.favorite_looks_of_telop(), [1]);
     }
 
+    /// A window of the Telop tab over recognition that is there, with every card drawn.
+    fn telop_window() -> egui_kittest::Harness<'static, crate::app::App> {
+        let mut window = crate::app::test_window(|ui, app| app.telop_tab(ui));
+        let (captions, _) = crate::captions::tests::scripted(true);
+        window.state_mut().captions = captions;
+        (0..2 + STYLES.len()).for_each(|_| window.step());
+        window
+    }
+
+    #[test]
+    fn a_click_on_a_card_picks_that_look_and_a_second_click_takes_it_off() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = telop_window();
+        window.get_all_by_label(STYLES[2].name).next().ok_or("a card")?.click();
+        window.step();
+        assert_eq!(window.state().telop_look(), Some(2));
+        window.get_all_by_label(STYLES[2].name).next().ok_or("a card")?.click();
+        window.step();
+        assert_eq!(window.state().telop_look(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_off_card_takes_the_telop_off() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = telop_window();
+        window.state_mut().choose_telop(Some(1));
+        window.step();
+        window.get_by_label("Off").click();
+        window.step();
+        assert_eq!(window.state().telop_look(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_heart_keeps_a_look_and_a_favorites_section_shows_it() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = telop_window();
+        let name = STYLES[3].name;
+        window.get_by_label(format!("Add {name} to Favorites").as_str()).click();
+        window.step();
+        assert_eq!(window.state().settings.favorite_telops, [STYLES[3].id]);
+        (0..2 + STYLES.len()).for_each(|_| window.step());
+        window.get_all_by_label(format!("Remove {name} from Favorites").as_str()).next().ok_or("a heart")?.click();
+        window.step();
+        assert!(window.state().settings.favorite_telops.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn each_state_of_the_recognizer_is_said_on_the_tab() -> Result<(), Box<dyn std::error::Error>> {
+        use egui_kittest::kittest::Queryable;
+        let mut window = crate::app::test_window(|ui, app| app.telop_tab(ui));
+        let (captions, script) = crate::captions::tests::scripted(true);
+        window.state_mut().captions = captions;
+        window.step();
+        script.borrow_mut().status = "listening".into();
+        window.state_mut().settings.captions = true;
+        window.state_mut().pump_captions();
+        window.step();
+        window.get_by_label("Listening");
+        script.borrow_mut().refusing = Some("microphone denied".into());
+        window.state_mut().settings.captions = false;
+        window.state_mut().pump_captions();
+        window.state_mut().settings.captions = true;
+        window.state_mut().pump_captions();
+        window.step();
+        window.get_by_label("microphone denied");
+        Ok(())
+    }
+
     #[test]
     fn the_cards_get_a_picture_each() {
         let mut app = test_app();

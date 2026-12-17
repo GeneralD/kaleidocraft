@@ -391,6 +391,46 @@ mod tests {
         window
     }
 
+    fn side_with_telop() -> egui_kittest::Harness<'static, crate::app::App> {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        let (captions, _) = crate::captions::tests::scripted(true);
+        window.state_mut().captions = captions;
+        window
+    }
+
+    #[test]
+    fn the_telop_row_says_none_then_the_look_and_its_cross_takes_it_off() {
+        let mut window = side_with_telop();
+        window.step();
+        window.get_by_label("Telop");
+        assert_eq!(window.state().telop_name(), "None");
+        window.state_mut().choose_telop(Some(1));
+        window.step();
+        window.get_by_label(crate::captions::styles::STYLES[1].name);
+        window.get_by_label("Take off the telop").click();
+        window.step();
+        assert_eq!(window.state().telop_look(), None);
+    }
+
+    #[test]
+    fn the_heart_under_the_telop_row_keeps_the_look_in_use() {
+        let mut window = side_with_telop();
+        window.state_mut().choose_telop(Some(2));
+        window.step();
+        window.get_by_label("Favorite telop").click();
+        window.step();
+        assert_eq!(window.state().settings.favorite_telops, [crate::captions::styles::STYLES[2].id]);
+    }
+
+    #[test]
+    fn without_recognition_there_is_no_telop_row() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        let (captions, _) = crate::captions::tests::scripted(false);
+        window.state_mut().captions = captions;
+        window.step();
+        assert!(window.query_by_label("Telop").is_none());
+    }
+
     /// A virtual camera device that takes every picture and does nothing with it.
     struct NullSink;
 
