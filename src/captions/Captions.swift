@@ -14,13 +14,34 @@ import Speech
 #endif
 
 /// What was heard, and how things are going. Written by the listening task, read by Rust.
+/// Every write names the session (generation) it comes from and is checked against the newest
+/// one under the same lock, so a session that has been replaced can no longer write into the
+/// next one's results.
 private final class Mailbox: @unchecked Sendable {
     private let lock = NSLock()
+    private var generation = 0
     private var heard: [(String, Bool)] = []
     private var status = "idle"
 
-    func push(_ text: String, _ final: Bool) {
-        lock.lock(); heard.append((text, final)); lock.unlock()
+    /// A new session starts: its results begin empty. An older one cannot come back.
+    func begin(_ generation: Int, _ status: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard generation >= self.generation else { return }
+        self.generation = generation
+        heard.removeAll()
+        self.status = status
+    }
+
+    func push(_ generation: Int, _ text: String, _ final: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        guard generation == self.generation else { return }
+        heard.append((text, final))
+    }
+
+    func set(_ generation: Int, _ value: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard generation == self.generation else { return }
+        status = value
     }
 
     func pop() -> (String, Bool)? {
@@ -28,17 +49,9 @@ private final class Mailbox: @unchecked Sendable {
         return heard.isEmpty ? nil : heard.removeFirst()
     }
 
-    func set(_ value: String) {
-        lock.lock(); status = value; lock.unlock()
-    }
-
     func get() -> String {
         lock.lock(); defer { lock.unlock() }
         return status
-    }
-
-    func clear() {
-        lock.lock(); heard.removeAll(); lock.unlock()
     }
 }
 
@@ -55,7 +68,7 @@ private final class Session: @unchecked Sendable {
     let engine = AVAudioEngine()
     let analyzer: SpeechAnalyzer
     let input: AsyncStream<AnalyzerInput>.Continuation
-    var reader: Task<Void, Error>?
+    private var reader: Task<Void, Error>?
 
     init(analyzer: SpeechAnalyzer, input: AsyncStream<AnalyzerInput>.Continuation) {
         self.analyzer = analyzer
@@ -70,12 +83,22 @@ private final class Session: @unchecked Sendable {
         try engine.start()
     }
 
+    /// The task reading the results. One that arrives after the session was ended is cancelled at once.
+    func attach(_ reader: Task<Void, Error>) {
+        lock.lock()
+        let late = closed
+        if !late { self.reader = reader }
+        lock.unlock()
+        if late { reader.cancel() }
+    }
+
     func shutdown() {
         lock.lock()
         let first = !closed
         closed = true
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        let reader = self.reader
         lock.unlock()
         guard first else { return }
         input.finish()
@@ -92,12 +115,8 @@ private final class Listener: @unchecked Sendable {
     private var task: Task<Void, Never>?
     private var session: Session?
 
-    /// Every start and every stop is a new generation: a task of an older one may still be
-    /// running, and must neither open the microphone nor touch the status.
-    private func isCurrent(_ generation: Int) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        return self.generation == generation
-    }
+    // Every start and every stop is a new generation: a task of an older one may still be
+    // running, and must neither open the microphone nor write into the mailbox (which checks).
 
     func start(_ localeID: String) {
         lock.lock()
@@ -108,15 +127,14 @@ private final class Listener: @unchecked Sendable {
         lock.unlock()
         oldTask?.cancel()
         oldSession?.shutdown()
-        mailbox.clear()
-        mailbox.set("preparing:Starting")
+        mailbox.begin(mine, "preparing:Starting")
         let started = Task { [self] in
             do {
                 try await run(localeID, mine)
             } catch {
                 // Stopping cancels the task on purpose; only a real failure of the current session is reported.
-                guard !(error is CancellationError), isCurrent(mine) else { return }
-                mailbox.set("error:\(error.localizedDescription)")
+                guard !(error is CancellationError) else { return }
+                mailbox.set(mine, "error:\(error.localizedDescription)")
             }
         }
         lock.lock()
@@ -128,13 +146,13 @@ private final class Listener: @unchecked Sendable {
     func stop() {
         lock.lock()
         generation += 1
+        let mine = generation
         let (oldTask, oldSession) = (task, session)
         (task, session) = (nil, nil)
         lock.unlock()
         oldTask?.cancel()
         oldSession?.shutdown()
-        mailbox.clear()
-        mailbox.set("idle")
+        mailbox.begin(mine, "idle")
     }
 
     private func microphoneAllowed() async -> Bool {
@@ -145,8 +163,16 @@ private final class Listener: @unchecked Sendable {
         }
     }
 
+    /// Make the session the current one, unless a newer start or a stop came first.
+    private func publish(_ session: Session, _ generation: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard self.generation == generation else { return false }
+        self.session = session
+        return true
+    }
+
     private func report(_ status: String, _ generation: Int) {
-        if isCurrent(generation) { mailbox.set(status) }
+        mailbox.set(generation, status)
     }
 
     private func run(_ localeID: String, _ generation: Int) async throws {
@@ -192,23 +218,18 @@ private final class Listener: @unchecked Sendable {
         // From here on the session owns the microphone, and whatever way out this function
         // takes ends the session.
         defer { session.shutdown() }
-        lock.lock()
-        guard self.generation == generation else {
-            lock.unlock()
-            throw CancellationError()
-        }
-        self.session = session
-        lock.unlock()
+        guard publish(session, generation) else { throw CancellationError() }
 
-        session.reader = Task {
-            for try await result in transcriber.results where self.isCurrent(generation) {
-                mailbox.push(String(result.text.characters), result.isFinal)
+        let reader = Task {
+            for try await result in transcriber.results {
+                mailbox.push(generation, String(result.text.characters), result.isFinal)
             }
         }
+        session.attach(reader)
         try session.start()
         try await session.analyzer.start(inputSequence: stream)
         report("listening", generation)
-        try await session.reader?.value
+        try await reader.value
     }
 }
 

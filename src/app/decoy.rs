@@ -393,6 +393,8 @@ impl App {
             let mut rgb = frame.rgb.clone();
             self.burst_over(&mut rgb, frame.width, frame.height, Stream::Sent);
             let (width, height) = (frame.width, frame.height);
+            // What is said goes over the clip too; the others do not see a mirror.
+            self.captions.over(&mut rgb, width, height, std::time::Instant::now(), false);
             if let Some(v) = &self.vcam {
                 v.push(&rgb, width, height);
             }
@@ -677,6 +679,7 @@ impl App {
         if self.decoy.menu_told.replace(playing) != Some(playing) {
             crate::menu_bar::decoy_playing(playing);
         }
+        self.tell_menu_bar_captions();
     }
 }
 

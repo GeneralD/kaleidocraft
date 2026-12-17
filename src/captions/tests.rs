@@ -222,11 +222,11 @@ fn a_new_picture_height_draws_again_at_its_own_font_size() {
     let now = Instant::now();
     say(&rig, "hello", false);
     rig.captions.pump(now);
-    rig.captions.over(&mut black(40, 40), 40, 40, now);
-    rig.captions.over(&mut black(40, 40), 40, 40, now);
+    rig.captions.over(&mut black(40, 40), 40, 40, now, false);
+    rig.captions.over(&mut black(40, 40), 40, 40, now, false);
     assert_eq!(rig.drawn.borrow().len(), 1);
     // The same width and text, but a taller picture asks for a bigger font.
-    rig.captions.over(&mut black(40, 1000), 40, 1000, now);
+    rig.captions.over(&mut black(40, 1000), 40, 1000, now, false);
     assert_eq!(rig.drawn.borrow().len(), 2);
 }
 
@@ -247,10 +247,10 @@ fn words_appear_and_go_after_the_hold() {
     say(&rig, "こんにちは", false);
     assert!(rig.captions.pump(start));
     let mut rgb = black(40, 40);
-    rig.captions.over(&mut rgb, 40, 40, start + HOLD / 2);
+    rig.captions.over(&mut rgb, 40, 40, start + HOLD / 2, false);
     assert!(lit(&rgb) > 0);
     let mut later = black(40, 40);
-    rig.captions.over(&mut later, 40, 40, start + HOLD);
+    rig.captions.over(&mut later, 40, 40, start + HOLD, false);
     assert_eq!(lit(&later), 0);
 }
 
@@ -264,7 +264,7 @@ fn newer_words_replace_older_and_restart_the_hold() {
     say(&rig, "two", false);
     rig.captions.pump(start + HOLD / 2 + HOLD / 4);
     let mut rgb = black(40, 40);
-    rig.captions.over(&mut rgb, 40, 40, start + HOLD + HOLD / 4);
+    rig.captions.over(&mut rgb, 40, 40, start + HOLD + HOLD / 4, false);
     assert!(lit(&rgb) > 0);
     assert_eq!(rig.drawn.borrow().as_slice(), ["two"]);
 }
@@ -275,7 +275,7 @@ fn nothing_heard_means_nothing_drawn() {
     rig.captions.set_on(true);
     assert!(!rig.captions.pump(Instant::now()));
     let mut rgb = black(40, 40);
-    rig.captions.over(&mut rgb, 40, 40, Instant::now());
+    rig.captions.over(&mut rgb, 40, 40, Instant::now(), false);
     assert_eq!(lit(&rgb), 0);
     assert!(rig.drawn.borrow().is_empty());
 }
@@ -288,7 +288,7 @@ fn blank_words_draw_nothing() {
     let now = Instant::now();
     rig.captions.pump(now);
     let mut rgb = black(40, 40);
-    rig.captions.over(&mut rgb, 40, 40, now);
+    rig.captions.over(&mut rgb, 40, 40, now, false);
     assert_eq!(lit(&rgb), 0);
 }
 
@@ -299,9 +299,9 @@ fn the_same_words_are_drawn_once_and_a_new_width_draws_again() {
     let now = Instant::now();
     say(&rig, "hello", false);
     rig.captions.pump(now);
-    (0..3).for_each(|_| rig.captions.over(&mut black(40, 40), 40, 40, now));
+    (0..3).for_each(|_| rig.captions.over(&mut black(40, 40), 40, 40, now, false));
     assert_eq!(rig.drawn.borrow().len(), 1);
-    rig.captions.over(&mut black(60, 40), 60, 40, now);
+    rig.captions.over(&mut black(60, 40), 60, 40, now, false);
     assert_eq!(rig.drawn.borrow().len(), 2);
 }
 
@@ -313,8 +313,8 @@ fn a_text_the_painter_cannot_draw_leaves_the_picture_alone() {
     say(&rig, "hello", false);
     rig.captions.pump(now);
     let mut rgb = black(40, 40);
-    rig.captions.over(&mut rgb, 40, 40, now);
-    rig.captions.over(&mut rgb, 40, 40, now);
+    rig.captions.over(&mut rgb, 40, 40, now, false);
+    rig.captions.over(&mut rgb, 40, 40, now, false);
     assert_eq!(lit(&rgb), 0);
     // The failed drawing is not tried again for every picture.
     assert_eq!(rig.drawn.borrow().len(), 1);
@@ -330,7 +330,7 @@ fn switching_off_clears_the_words() {
     rig.captions.set_on(false);
     rig.captions.set_on(true);
     let mut rgb = black(40, 40);
-    rig.captions.over(&mut rgb, 40, 40, now);
+    rig.captions.over(&mut rgb, 40, 40, now, false);
     assert_eq!(lit(&rgb), 0);
 }
 
@@ -349,7 +349,7 @@ fn the_band_sits_at_the_bottom_centre() {
         height: 4,
         rgba: vec![255; 8 * 4 * 4],
     };
-    blend(&mut rgb, 20, 40, &band);
+    blend(&mut rgb, 20, 40, &band, false);
     let rows: Vec<usize> = (0..40)
         .filter(|y| lit(&rgb[y * 60..(y + 1) * 60]) > 0)
         .collect();
@@ -357,6 +357,53 @@ fn the_band_sits_at_the_bottom_centre() {
     assert_eq!(rows, vec![34, 35, 36, 37]);
     let columns: Vec<usize> = (0..20).filter(|x| rgb[(34 * 20 + x) * 3] > 0).collect();
     assert_eq!(columns, (6..14).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_mirrored_picture_gets_reversed_letters() {
+    // Opaque white on the left half of the band, nothing on the right half.
+    let rgba: Vec<u8> = (0..4).flat_map(|_| (0..8).flat_map(|x| if x < 4 { [255; 4] } else { [0; 4] })).collect();
+    let band = Bitmap { width: 8, height: 4, rgba };
+    let columns = |mirrored| {
+        let mut rgb = black(20, 40);
+        blend(&mut rgb, 20, 40, &band, mirrored);
+        (0..20).filter(|x| rgb[(34 * 20 + x) * 3] > 0).collect::<Vec<_>>()
+    };
+    assert_eq!(columns(false), (6..10).collect::<Vec<_>>());
+    assert_eq!(columns(true), (10..14).collect::<Vec<_>>());
+}
+
+#[test]
+fn it_says_whether_words_are_on_screen() {
+    let mut rig = rig(true, false);
+    let now = Instant::now();
+    assert!(!rig.captions.showing(now));
+    rig.captions.set_on(true);
+    assert!(!rig.captions.showing(now));
+    say(&rig, "hello", false);
+    rig.captions.pump(now);
+    assert!(rig.captions.showing(now));
+    assert!(!rig.captions.showing(now + HOLD));
+    rig.captions.set_on(false);
+    assert!(!rig.captions.showing(now));
+}
+
+#[test]
+fn a_decimal_point_at_the_cut_stays_a_decimal_point() {
+    // The kept part begins exactly at the point of 12.50.
+    let text = format!("{}12.50{}", "あ".repeat(10), "い".repeat(53));
+    assert_eq!(text.chars().count(), 12 + 3 + 53);
+    assert!(tail(&text).starts_with(".50"));
+}
+
+#[test]
+fn a_run_of_end_marks_and_closing_brackets_is_skipped_whole() {
+    let a = format!("{}です！？次の文です", "あ".repeat(60));
+    assert_eq!(tail(&a), "次の文です");
+    let b = format!("{}です！」次の文です", "あ".repeat(60));
+    assert_eq!(tail(&b), "次の文です");
+    let c = format!("{}です...次の文です", "あ".repeat(60));
+    assert_eq!(tail(&c), "次の文です");
 }
 
 #[test]
@@ -372,6 +419,7 @@ fn half_clear_pixels_let_the_picture_through() {
             height: 1,
             rgba: vec![0, 0, 0, 128],
         },
+        false,
     );
     assert_eq!(rgb, vec![99; 3]);
     blend(
@@ -383,6 +431,7 @@ fn half_clear_pixels_let_the_picture_through() {
             height: 1,
             rgba: vec![128, 128, 128, 128],
         },
+        false,
     );
     assert_eq!(rgb, vec![177; 3]);
 }
@@ -399,6 +448,7 @@ fn a_clear_pixel_changes_nothing_and_a_white_one_cannot_overflow() {
             height: 1,
             rgba: vec![0; 4],
         },
+        false,
     );
     assert_eq!(rgb, vec![250; 3]);
     blend(
@@ -410,6 +460,7 @@ fn a_clear_pixel_changes_nothing_and_a_white_one_cannot_overflow() {
             height: 1,
             rgba: vec![255, 255, 255, 255],
         },
+        false,
     );
     assert_eq!(rgb, vec![255; 3]);
 }
@@ -422,7 +473,7 @@ fn a_band_wider_than_the_picture_is_cut_at_both_sides() {
         height: 2,
         rgba: vec![255; 10 * 2 * 4],
     };
-    blend(&mut rgb, 4, 40, &wide);
+    blend(&mut rgb, 4, 40, &wide, false);
     assert_eq!(lit(&rgb), 4 * 2 * 3);
 }
 
@@ -438,6 +489,7 @@ fn a_band_taller_than_the_picture_is_cut() {
             height: 9,
             rgba: vec![255; 4 * 9 * 4],
         },
+        false,
     );
     assert_eq!(lit(&rgb), 4 * 4 * 3);
 }
@@ -454,6 +506,7 @@ fn a_picture_or_band_that_does_not_add_up_is_left_alone() {
             height: 1,
             rgba: vec![255; 4],
         },
+        false,
     );
     blend(
         &mut rgb,
@@ -464,6 +517,7 @@ fn a_picture_or_band_that_does_not_add_up_is_left_alone() {
             height: 1,
             rgba: vec![255; 3],
         },
+        false,
     );
     blend(
         &mut rgb,
@@ -474,6 +528,7 @@ fn a_picture_or_band_that_does_not_add_up_is_left_alone() {
             height: 0,
             rgba: vec![],
         },
+        false,
     );
     assert_eq!(lit(&rgb), 0);
 }

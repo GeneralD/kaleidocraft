@@ -64,7 +64,7 @@ impl App {
     fn menu_bar_window(&mut self, ctx: &egui::Context) {
         match menu_bar::take_request() {
             // Nothing is sent or fired from under the welcome page.
-            Some(menu_bar::Request::Decoy | menu_bar::Request::Fx(_)) if self.page == Page::Onboarding => {}
+            Some(menu_bar::Request::Decoy | menu_bar::Request::Captions | menu_bar::Request::Fx(_)) if self.page == Page::Onboarding => {}
             Some(menu_bar::Request::Show) => bring_forward(ctx),
             Some(menu_bar::Request::Settings) => {
                 // The welcome page is finished first.
@@ -74,6 +74,7 @@ impl App {
                 bring_forward(ctx);
             }
             Some(menu_bar::Request::Decoy) => self.toggle_decoy(ctx),
+            Some(menu_bar::Request::Captions) => self.toggle_captions(),
             Some(menu_bar::Request::Fx(at)) if at < crate::burst::BURSTS.len() => self.fire(at),
             Some(menu_bar::Request::Fx(_)) => {}
             Some(menu_bar::Request::Quit) => {

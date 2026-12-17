@@ -79,18 +79,20 @@ fn tail(text: &str) -> &str {
         return text;
     }
     let start = text.char_indices().nth(count - MAX_CHARS).map_or(0, |(i, _)| i);
-    let kept = &text[start..];
     // A sentence that begins inside the kept part reads better than one cut in the middle.
-    // A point between two digits is a decimal point, not a sentence end.
-    let chars: Vec<(usize, char)> = kept.char_indices().collect();
-    let digit = |at: Option<&(usize, char)>| at.is_some_and(|(_, c)| c.is_ascii_digit());
+    // The text before the cut is looked at too: a point right after a digit at the cut is a decimal point.
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let ends = |c: char| matches!(c, '。' | '！' | '？' | '.' | '!' | '?');
+    let closes = |c: char| matches!(c, '」' | '』' | '）' | '】' | ')' | '"' | '\'' | '”' | '’');
+    let digit = |n: Option<usize>| n.and_then(|n| chars.get(n)).is_some_and(|&(_, c)| c.is_ascii_digit());
     chars
         .iter()
         .enumerate()
-        .filter(|&(n, &(_, c))| matches!(c, '。' | '！' | '？' | '.' | '!' | '?') && !(c == '.' && n > 0 && digit(chars.get(n - 1)) && digit(chars.get(n + 1))))
-        .map(|(_, &(i, c))| i + c.len_utf8())
-        .find(|&i| i < kept.len())
-        .map_or(kept, |i| kept[i..].trim_start())
+        .filter(|&(n, &(i, c))| i >= start && ends(c) && !(c == '.' && digit(n.checked_sub(1)) && digit(Some(n + 1))))
+        // The sentence starts after the whole run of end marks and closing brackets.
+        .filter_map(|(n, _)| chars[n..].iter().take_while(|&&(_, c)| ends(c) || closes(c)).last().map(|&(i, c)| i + c.len_utf8()))
+        .find(|&i| i < text.len())
+        .map_or(&text[start..], |i| text[i..].trim_start())
 }
 
 /// Where the telop's words and timing live.
@@ -209,8 +211,15 @@ impl Captions {
         any
     }
 
+    /// Whether there are words on screen at `now`.
+    pub fn showing(&self, now: Instant) -> bool {
+        self.on && self.telop.shown(now).is_some()
+    }
+
     /// Put the telop on the bottom of `rgb` (a `width` × `height` picture) while it is due.
-    pub fn over(&mut self, rgb: &mut [u8], width: usize, height: usize, now: Instant) {
+    /// `mirrored` draws the letters reversed, for a picture that will be shown in a mirror:
+    /// the mirror then turns them the right way round.
+    pub fn over(&mut self, rgb: &mut [u8], width: usize, height: usize, now: Instant, mirrored: bool) {
         let Some(text) = self.telop.shown(now).map(str::to_owned) else { return };
         let font = (height / 18).clamp(16, 64);
         let stale = self.drawn.as_ref().is_none_or(|d| d.text != text || d.width != width || d.font != font);
@@ -219,13 +228,14 @@ impl Captions {
             self.drawn = Some(Drawn { text, width, font, bitmap });
         }
         if let Some(Drawn { bitmap: Some(bitmap), .. }) = &self.drawn {
-            blend(rgb, width, height, bitmap);
+            blend(rgb, width, height, bitmap, mirrored);
         }
     }
 }
 
-/// `rgb` with `bitmap` laid on it at the bottom centre, a little above the edge.
-fn blend(rgb: &mut [u8], width: usize, height: usize, bitmap: &Bitmap) {
+/// `rgb` with `bitmap` laid on it at the bottom centre, a little above the edge, left to right
+/// reversed when `mirrored`.
+fn blend(rgb: &mut [u8], width: usize, height: usize, bitmap: &Bitmap, mirrored: bool) {
     if bitmap.width == 0 || bitmap.height == 0 || rgb.len() != width * height * 3 || bitmap.rgba.len() != bitmap.width * bitmap.height * 4 {
         return;
     }
@@ -234,7 +244,8 @@ fn blend(rgb: &mut [u8], width: usize, height: usize, bitmap: &Bitmap) {
     let y0 = height.saturating_sub(h + height / 20);
     (0..h).for_each(|row| {
         (0..w).for_each(|col| {
-            let s = (row * bitmap.width + col + from_x) * 4;
+            let across = col + from_x;
+            let s = (row * bitmap.width + if mirrored { bitmap.width - 1 - across } else { across }) * 4;
             let d = ((y0 + row) * width + x0 + col) * 3;
             let behind = 255 - u32::from(bitmap.rgba[s + 3]);
             (0..3).for_each(|c| rgb[d + c] = (u32::from(bitmap.rgba[s + c]) + u32::from(rgb[d + c]) * behind / 255).min(255) as u8);

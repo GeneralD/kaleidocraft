@@ -179,15 +179,15 @@ impl App {
         self.fx.clean = self.fx.running.map(|_| camera::Frame { width, height, rgb: frame.rgb.clone() });
         self.burst_over(&mut frame.rgb, width, height, if live { Stream::Sent } else { Stream::Kept });
         let spoken = Instant::now();
-        self.captions.over(&mut frame.rgb, width, height, spoken);
+        let sent_live = self.caption_frame(&mut frame.rgb, width, height, live, spoken);
         if let Some(rec) = &self.recorder {
             rec.push(&frame.rgb, width, height);
         }
         if let Some(rgb) = mixed.as_mut() {
             self.burst_over(rgb, width, height, Stream::Sent);
-            self.captions.over(rgb, width, height, spoken);
+            self.captions.over(rgb, width, height, spoken, false);
         }
-        if let (Some(rgb), Some(v)) = (mixed.as_ref().or(live.then_some(&frame.rgb)), &self.vcam) {
+        if let (Some(rgb), Some(v)) = (mixed.as_ref().or(live.then(|| sent_live.as_ref().unwrap_or(&frame.rgb))), &self.vcam) {
             v.push(rgb, width, height);
         }
         // The fade from a clip is what the others see, so it is what the preview shows.

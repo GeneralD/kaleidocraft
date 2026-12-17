@@ -133,6 +133,8 @@ pub struct App {
     fx: fx::Fx,
     /// What is said, shown over the picture.
     captions: crate::captions::Captions,
+    /// What the menu-bar item was last told about the captions: whether they exist, whether they are on.
+    captions_told: Option<(bool, bool)>,
     menu_favorites_told: Option<Vec<crate::menu_bar::Favorite>>,
     /// Settings waits for the keys of a new menu shortcut.
     recording_shortcut: bool,
@@ -209,6 +211,7 @@ impl App {
             vcam: None,
             fx: Default::default(),
             captions: crate::captions::Captions::system(),
+            captions_told: None,
             menu_favorites_told: None,
             recording_shortcut: false,
             preview_dirty: false,
