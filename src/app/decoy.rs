@@ -67,6 +67,8 @@ pub(super) struct Decoy {
     sent_serial: u64,
     /// The mix of the clip and the live picture while it fades, as the others see it.
     mixed: Option<Frame>,
+    /// The same mix before the words went on, kept while words are on it.
+    mixed_plain: Option<Frame>,
     /// The clip that is set as the Decoy: only this one is sent when the side panel says so. A click
     /// on a card sets it (and again takes it away); nothing is sent by that.
     pub(super) armed: Option<String>,
@@ -111,6 +113,7 @@ impl Decoy {
             last_sent: None,
             sent_serial: 0,
             mixed: None,
+            mixed_plain: None,
             armed: None,
             card: None,
             card_tex: None,
@@ -173,12 +176,24 @@ impl Decoy {
     /// What is sent when the mix of clip and live picture is made: kept, so the preview shows it.
     pub(super) fn keep_mixed(&mut self, mixed: Option<Frame>) {
         self.mixed = mixed;
+        self.mixed_plain = None;
+    }
+
+    /// The plain picture of the kept mix, while words are on the mix.
+    pub(super) fn keep_mixed_plain(&mut self, plain: Option<Frame>) {
+        self.mixed_plain = plain.filter(|_| self.mixed.is_some());
+    }
+
+    /// The plain picture of the kept mix, to put back once its words are gone.
+    pub(super) fn take_mixed_plain(&mut self) -> Option<Frame> {
+        self.mixed_plain.take().filter(|_| self.mixed.is_some())
     }
 
     /// Put `clean` in place of a kept mix, which has an effect on it that is over now.
-    pub(super) fn replace_mix(&mut self, clean: Frame) {
+    pub(super) fn replace_mix(&mut self, clean: Frame, plain: Option<Frame>) {
         if self.mixed.is_some() {
             self.mixed = Some(clean);
+            self.mixed_plain = plain;
         }
     }
 
@@ -581,6 +596,7 @@ impl App {
         self.decoy.fade = None;
         self.decoy.last_sent = None;
         self.decoy.mixed = None;
+        self.decoy.mixed_plain = None;
         self.decoy.armed = Some(id.to_string());
         self.say("Decoy is on: the others see the clip until you stop it");
     }

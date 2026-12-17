@@ -188,8 +188,10 @@ impl App {
                 rec.push(copy.as_deref().unwrap_or(&frame.rgb), width, height);
             }
         }
+        let mut mixed_plain = None;
         if let Some(rgb) = mixed.as_mut() {
             self.burst_over(rgb, width, height, Stream::Sent);
+            mixed_plain = self.captions.showing(spoken).then(|| camera::Frame { width, height, rgb: rgb.clone() });
             self.captions.over(rgb, width, height, spoken, false);
         }
         if let (Some(rgb), Some(v)) = (mixed.as_ref().or(live.then(|| sent_live.as_ref().unwrap_or(&frame.rgb))), &self.vcam) {
@@ -197,6 +199,7 @@ impl App {
         }
         // The fade from a clip is what the others see, so it is what the preview shows.
         self.decoy.keep_mixed(mixed.map(|rgb| camera::Frame { width, height, rgb }));
+        self.decoy.keep_mixed_plain(mixed_plain);
         self.captionless = plain;
         self.full = Some(frame);
         self.preview_dirty = true;

@@ -2,6 +2,7 @@
 //! the language in the preferences and the menu-bar item. The Telop tab is in `telop_tab`.
 
 use super::App;
+use crate::captions::State;
 use super::gallery::heading;
 use crate::theme::pal;
 use eframe::egui::{self, RichText};
@@ -17,6 +18,17 @@ impl App {
         self.captions.set_style(&self.settings.captions_style);
         self.captions.set_on(self.settings.captions);
         self.captions.pump(Instant::now());
+        // A failure is said once wherever the person is, not only on the Telop tab (the menu bar can switch the captions on).
+        let failure = match self.captions.state() {
+            State::Failed(why) => Some(why),
+            _ => None,
+        };
+        if failure != self.captions_failure {
+            if let Some(why) = &failure {
+                self.say_error(format!("Captions stopped: {why}"));
+            }
+            self.captions_failure = failure;
+        }
     }
 
     /// Put the telop on the pictures of this frame. The camera picture is turned in the mirror
@@ -56,10 +68,18 @@ impl App {
     /// are due to go (or were switched off) it is put back without them, on the preview and, where
     /// the camera is what is sent, to the virtual camera.
     pub(super) fn clear_stale_captions(&mut self) {
-        if self.captions.showing(Instant::now()) || self.full.is_none() {
+        if self.captions.showing(Instant::now()) {
             return;
         }
-        let Some(plain) = self.captionless.take() else { return };
+        // A fade back from a Decoy that is kept goes out without the words as well.
+        if let Some(mix) = self.decoy.take_mixed_plain() {
+            if let Some(v) = &self.vcam {
+                v.push(&mix.rgb, mix.width, mix.height);
+            }
+            self.decoy.replace_mix(mix, None);
+            self.preview_dirty = true;
+        }
+        let Some(plain) = self.captionless.take().filter(|_| self.full.is_some()) else { return };
         if let (None, Some(v)) = (self.decoy.on_air(), &self.vcam) {
             v.push(&plain.rgb, plain.width, plain.height);
         }
@@ -231,6 +251,42 @@ mod tests {
         assert!(app.full.as_ref().is_some_and(|f| f.rgb.iter().all(|&v| v == 0)), "the plain picture is back");
         assert!(app.captionless.is_none() && app.preview_dirty);
         app.clear_stale_captions();
+    }
+
+    #[test]
+    fn a_kept_fade_loses_its_words_too_when_the_camera_stalled() {
+        let mut app = with_words();
+        app.full = Some(blank(64, 48));
+        let mut shown = blank(64, 48);
+        shown.rgb.fill(200);
+        app.decoy.keep_mixed(Some(shown));
+        app.decoy.keep_mixed_plain(Some(blank(64, 48)));
+        app.settings.captions = false;
+        app.pump_captions();
+        app.clear_stale_captions();
+        assert!(app.decoy.on_air().is_some_and(|f| f.rgb.iter().all(|&v| v == 0)), "the plain mix is back");
+        app.clear_stale_captions();
+        assert!(app.decoy.take_mixed_plain().is_none());
+    }
+
+    #[test]
+    fn a_failure_is_said_once_wherever_the_person_is_and_again_after_a_new_try() {
+        let mut app = test_app();
+        let (captions, script) = scripted(true);
+        app.captions = captions;
+        script.borrow_mut().refusing = Some("microphone denied".into());
+        app.settings.captions = true;
+        app.pump_captions();
+        app.pump_captions();
+        assert_eq!(app.captions_failure.as_deref(), Some("microphone denied"));
+        assert_eq!(app.messages.texts().len(), 1, "said once");
+        app.settings.captions = false;
+        app.pump_captions();
+        assert!(app.captions_failure.is_none());
+        script.borrow_mut().refusing = Some("the language model is missing".into());
+        app.settings.captions = true;
+        app.pump_captions();
+        assert_eq!(app.messages.texts().len(), 2, "a new try that fails is said again");
     }
 
     #[test]

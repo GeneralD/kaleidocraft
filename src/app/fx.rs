@@ -142,6 +142,7 @@ impl App {
             let plain = Frame { width, height, rgb };
             let mut sent = plain.rgb.clone();
             self.captions.over(&mut sent, width, height, now, false);
+            let plain_mix = self.captions.showing(now).then(|| plain.clone());
             if let Some(v) = &self.vcam {
                 v.push(&sent, width, height);
             }
@@ -150,7 +151,7 @@ impl App {
             if self.full.is_some() && self.decoy.on_air().is_none() {
                 self.full = Some(self.with_words(plain, now));
             }
-            self.decoy.replace_mix(Frame { width, height, rgb: sent });
+            self.decoy.replace_mix(Frame { width, height, rgb: sent }, plain_mix);
             self.fx.over = None;
             self.preview_dirty = true;
         }
