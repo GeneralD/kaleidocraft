@@ -101,11 +101,25 @@ impl App {
 
     /// The menu-bar item is there in menu-bar mode, and whenever a shortcut is to open it.
     fn show_menu_bar(&mut self, ctx: &egui::Context) {
-        // A screenshot run takes no shortcut from the person's own copy of the app.
-        let shortcut = if self.shot.is_none() { self.settings.menu_shortcut.clone() } else { String::new() };
-        menu_bar::set(self.settings.menu_bar_only, self.settings.menu_bar_only || !shortcut.is_empty(), ctx);
-        if let Err(e) = menu_bar::set_shortcut(&shortcut) {
-            self.say_error(format!("Can't use {} to open the menu: {e}", menu_bar::shortcut::shown(&shortcut)));
+        // The item is there for a saved shortcut even while it is being changed; a screenshot run
+        // takes none from the person's own copy of the app.
+        let saved = if self.shot.is_none() { self.settings.menu_shortcut.as_str() } else { "" };
+        menu_bar::set(self.settings.menu_bar_only, self.settings.menu_bar_only || !saved.is_empty(), ctx);
+        let live = self.live_shortcut();
+        if let Err(e) = menu_bar::set_shortcut(&live) {
+            self.say_error(format!("Can't use {} to open the menu: {e}", menu_bar::shortcut::shown(&live)));
+            // What cannot be taken is not held: a shortcut kept from before would go on opening
+            // the menu while Settings shows this one. A release that fails leaves nothing more to do.
+            menu_bar::set_shortcut("").ok();
+        }
+    }
+
+    /// The shortcut that is to open the menu now: the saved one, but none while a new one is being
+    /// typed (its keys must reach Settings) or in a screenshot run.
+    fn live_shortcut(&self) -> String {
+        match (self.shot.is_none(), self.recording_shortcut) {
+            (true, false) => self.settings.menu_shortcut.clone(),
+            _ => String::new(),
         }
     }
 
@@ -546,6 +560,15 @@ mod tests {
         app.settings.menu_shortcut = "KeyK".into();
         app.show_menu_bar(&egui::Context::default());
         assert!(app.messages.texts().iter().any(|t| t.starts_with("Can't use K to open the menu")), "{:?}", app.messages.texts());
+    }
+
+    #[test]
+    fn the_saved_shortcut_is_not_live_while_a_new_one_is_typed() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.settings.menu_shortcut = "control+alt+KeyJ".into();
+        assert_eq!(app.live_shortcut(), "control+alt+KeyJ");
+        app.recording_shortcut = true;
+        assert_eq!(app.live_shortcut(), "", "the keys must reach Settings, not open the menu");
     }
 
     #[test]
