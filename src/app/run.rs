@@ -502,6 +502,61 @@ mod tests {
     }
 
     #[test]
+    fn a_favorite_from_the_menu_is_fired_and_one_that_does_not_exist_is_ignored() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Main;
+        let ctx = egui::Context::default();
+        let _turn = menu_bar::test_turn();
+        let said = app.messages.texts().len();
+        menu_bar::request(menu_bar::FX + u8::try_from(crate::burst::BURSTS.len()).unwrap_or(u8::MAX));
+        app.menu_bar_window(&ctx);
+        assert_eq!(app.messages.texts().len(), said, "no such effect, nothing said");
+        menu_bar::request(menu_bar::FX);
+        app.menu_bar_window(&ctx);
+        // With no graphics card here the effect says so; with one it runs.
+        assert!(app.gpu.is_some() || app.messages.texts().iter().any(|t| t.starts_with("Effects need")), "{:?}", app.messages.texts());
+    }
+
+    #[test]
+    fn hiding_the_window_gives_up_typing_a_shortcut() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.settings.menu_bar_only = true;
+        app.recording_shortcut = true;
+        let ctx = egui::Context::default();
+        let _turn = menu_bar::test_turn();
+        let mut raw = egui::RawInput::default();
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        ctx.run_ui(raw, |ui| app.menu_bar_window(ui.ctx())).textures_delta.clear();
+        assert!(!app.recording_shortcut);
+    }
+
+    #[test]
+    fn keys_are_not_commands_while_a_shortcut_is_typed_on_the_preferences() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.page = Page::Settings;
+        app.recording_shortcut = true;
+        with_input(pressing(egui::Key::D), |ctx| app.hotkeys(ctx));
+        assert!(app.recording_shortcut && app.page == Page::Settings && !app.decoy_playing());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_saved_shortcut_that_cannot_be_used_is_said_once_at_the_start() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.settings.menu_shortcut = "KeyK".into();
+        app.show_menu_bar(&egui::Context::default());
+        assert!(app.messages.texts().iter().any(|t| t.starts_with("Can't use K to open the menu")), "{:?}", app.messages.texts());
+    }
+
+    #[test]
+    fn resetting_gives_up_typing_a_shortcut() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.recording_shortcut = true;
+        app.reset(&egui::Context::default());
+        assert!(!app.recording_shortcut);
+    }
+
+    #[test]
     fn typing_a_shortcut_is_given_up_on_leaving_and_esc_only_cancels_it() {
         let mut window = crate::app::test_window(|ui, app| app.drawn(ui));
         window.state_mut().page = Page::Settings;

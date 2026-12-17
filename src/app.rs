@@ -303,6 +303,8 @@ impl App {
         self.settings = Settings::default();
         // What is applied once and then stays has to be applied again.
         theme::apply(ctx, &self.settings.theme);
+        // The shortcut of the defaults is taken again, whatever was being typed.
+        self.recording_shortcut = false;
         self.apply_menu_bar_mode(ctx);
         self.tab = Tab::Filters;
         self.category = None;

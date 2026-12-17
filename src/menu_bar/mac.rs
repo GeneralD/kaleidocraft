@@ -145,6 +145,8 @@ thread_local! {
 /// Open the menu with this shortcut ("control+alt+KeyK") from any app; an empty text frees it.
 /// The shortcut in use stays when the new one cannot be taken.
 pub fn set_shortcut(shortcut: &str) -> Result<(), String> {
+    // What cannot be registered is refused on any thread, and said so.
+    let wanted: Option<HotKey> = super::shortcut::hotkey(shortcut)?;
     if MainThreadMarker::new().is_none() {
         return Ok(());
     }
@@ -163,7 +165,6 @@ pub fn set_shortcut(shortcut: &str) -> Result<(), String> {
             *cell = Some((manager, None));
         }
         let Some((manager, held)) = cell.as_mut() else { return Ok(()) };
-        let wanted: Option<HotKey> = super::shortcut::hotkey(shortcut)?;
         if wanted == *held {
             return Ok(());
         }

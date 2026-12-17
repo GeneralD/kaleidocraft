@@ -1,16 +1,24 @@
 //! The part of Settings that chooses the global shortcut of the menu-bar item.
 
 use super::App;
+#[cfg(target_os = "macos")]
 use super::controls::named;
-use crate::menu_bar::shortcut::{shown, typed};
+use crate::menu_bar::shortcut::shown;
+#[cfg(target_os = "macos")]
+use crate::menu_bar::shortcut::typed;
+#[cfg(target_os = "macos")]
 use crate::theme::pal;
-use eframe::egui::{self, RichText};
+#[cfg(target_os = "macos")]
+use eframe::egui::RichText;
+use eframe::egui;
 
 impl App {
+    /// Global shortcuts are a macOS feature here.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn shortcut_row(&mut self, _ui: &mut egui::Ui) {}
+
+    #[cfg(target_os = "macos")]
     pub(super) fn shortcut_row(&mut self, ui: &mut egui::Ui) {
-        if !cfg!(target_os = "macos") {
-            return;
-        }
         ui.horizontal(|ui| {
             ui.label("Open the menu-bar menu from any app with");
             if self.recording_shortcut {
@@ -22,9 +30,7 @@ impl App {
             if named(ui.button("Change"), "Change the menu shortcut").clicked() {
                 self.recording_shortcut = true;
                 // Free it meanwhile, so that pressing the same keys again reaches this page.
-                if let Err(e) = crate::menu_bar::set_shortcut("") {
-                    self.say_error(e);
-                }
+                self.register("");
             }
             if !self.settings.menu_shortcut.is_empty() && named(ui.button("Clear"), "Clear the menu shortcut").clicked() {
                 self.use_shortcut(String::new(), ui.ctx());
@@ -41,6 +47,7 @@ impl App {
     }
 
     /// Wait for the keys of the new shortcut.
+    #[cfg(target_os = "macos")]
     fn take_shortcut(&mut self, ctx: &egui::Context) {
         let pressed = ctx.input(|i| {
             i.events.iter().find_map(|e| match e {
@@ -61,15 +68,20 @@ impl App {
         }
     }
 
+    /// Register `shortcut` (none, when empty); false, with the reason said, when it cannot be.
+    fn register(&mut self, shortcut: &str) -> bool {
+        let registered = crate::menu_bar::set_shortcut(shortcut);
+        let said = registered.as_ref().err().map(|e| format!("Can't use {}: {e}", shown(shortcut)));
+        said.into_iter().for_each(|text| self.say_error(text));
+        registered.is_ok()
+    }
+
     /// Take the new shortcut; the one before stays when it cannot be registered.
     fn use_shortcut(&mut self, shortcut: String, ctx: &egui::Context) {
         self.recording_shortcut = false;
-        match crate::menu_bar::set_shortcut(&shortcut) {
-            Ok(()) => {
-                self.settings.menu_shortcut = shortcut;
-                self.save_settings();
-            }
-            Err(e) => self.say_error(format!("Can't use {}: {e}", shown(&shortcut))),
+        if self.register(&shortcut) {
+            self.settings.menu_shortcut = shortcut;
+            self.save_settings();
         }
         self.apply_menu_bar_mode(ctx);
     }
@@ -83,11 +95,29 @@ mod tests {
     use eframe::egui;
 
     #[test]
-    fn the_shortcut_is_typed_cancelled_and_cleared() {
-        if !cfg!(target_os = "macos") {
-            return;
-        }
-        let mut window = test_window(|ui, app| app.shortcut_row(ui));
+    fn giving_up_when_nothing_is_typed_changes_nothing() {
+        let mut app = test_window(|_, _| {}).into_state();
+        app.settings.menu_shortcut = "control+alt+KeyJ".into();
+        app.cancel_shortcut_recording(&egui::Context::default());
+        assert_eq!(app.settings.menu_shortcut, "control+alt+KeyJ");
+        assert!(app.messages.texts().is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_shortcut_that_cannot_be_registered_is_said_and_the_old_one_stays() {
+        let mut app = test_window(|_, _| {}).into_state();
+        app.settings.menu_shortcut = "control+alt+KeyJ".into();
+        app.recording_shortcut = true;
+        app.use_shortcut("KeyK".into(), &egui::Context::default());
+        assert!(!app.recording_shortcut);
+        assert_eq!(app.settings.menu_shortcut, "control+alt+KeyJ");
+        assert!(app.messages.texts().iter().any(|t| t.starts_with("Can't use K")), "{:?}", app.messages.texts());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_shortcut_is_typed_cancelled_and_cleared() {        let mut window = test_window(|ui, app| app.shortcut_row(ui));
         window.step();
         window.get_by_label("Change the menu shortcut").click();
         window.step();

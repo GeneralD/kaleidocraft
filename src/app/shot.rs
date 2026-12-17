@@ -481,6 +481,13 @@ mod tests {
     }
 
     #[test]
+    fn a_shot_can_open_the_preferences() {
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.prepare_shot_vars("x.png".into(), &vars(&[("KALEIDOCRAFT_TAB", "settings")]));
+        assert_eq!(app.page, Page::Settings);
+    }
+
+    #[test]
     fn a_running_shot_says_the_camera_started_and_picks_filters() {
         let mut app = crate::app::test_window(|_, _| {}).into_state();
         let id = app.filters.get(1).map(|f| f.id.clone()).unwrap_or_default();

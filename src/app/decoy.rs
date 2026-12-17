@@ -868,6 +868,19 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_bar_is_told_of_the_favorites_once_each_time_they_change() {
+        let mut app = app_in("favorites");
+        app.settings.fx_keys = vec!["fx-flash".into()];
+        app.tell_menu_bar();
+        let told = app.menu_favorites_told.clone();
+        app.tell_menu_bar();
+        assert_eq!(app.menu_favorites_told, told, "nothing changed, nothing told");
+        app.settings.fx_keys.clear();
+        app.tell_menu_bar();
+        assert_eq!(app.menu_favorites_told, Some(vec![]));
+    }
+
+    #[test]
     fn while_a_clip_is_sent_the_preview_shows_that_clip_and_the_card_shows_what_is_sent() {
         if ffmpeg_path().is_none() {
             return;
