@@ -554,10 +554,10 @@ fn the_telop_is_drawn_in_the_chosen_look_and_a_new_look_redraws_it() {
     rig.captions.pump(now);
     shown_once(&mut rig, now);
     shown_once(&mut rig, now);
-    assert_eq!(*rig.styles.borrow(), ["classic"], "drawn once while nothing changes");
-    rig.captions.set_style("variety");
+    assert_eq!(*rig.styles.borrow(), [STYLES[0].id], "drawn once while nothing changes");
+    rig.captions.set_style("news");
     shown_once(&mut rig, now);
-    assert_eq!(*rig.styles.borrow(), ["classic", "variety"]);
+    assert_eq!(*rig.styles.borrow(), [STYLES[0].id, "news"]);
 }
 
 #[test]
@@ -582,6 +582,6 @@ fn a_sample_is_the_picture_with_the_text_on_it_and_leaves_the_picture_alone() {
     let plain = black(64, 48);
     let drawn = rig.captions.sample(&STYLES[1], "hello", plain.clone(), 64, 48);
     assert_ne!(drawn, plain);
-    assert_eq!(*rig.styles.borrow(), ["variety"]);
+    assert_eq!(*rig.styles.borrow(), [STYLES[1].id]);
     assert!(plain.iter().all(|&v| v == 0));
 }

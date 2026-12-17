@@ -141,9 +141,12 @@ impl App {
     pub(super) fn tabs_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             // The telop needs speech recognition, which only newer systems have.
+            // What stays on the picture comes first (they are the rows of the side panel), then what
+            // is fired or sent on a press.
             let telop = self.captions.available().then_some((icons::SUBTITLES, "Telop", Tab::Telop));
-            let tabs = [(icons::SLIDERS_HORIZONTAL, "Filters", Tab::Filters), (icons::MOUNTAINS, "Background", Tab::Background), (icons::SMILEY, "Face", Tab::Face), (icons::GHOST, "Decoy", Tab::Decoy), (icons::SPARKLE, "FX", Tab::Fx)];
-            for (icon, label, tab) in tabs.into_iter().chain(telop) {
+            let layers = [(icons::SLIDERS_HORIZONTAL, "Filters", Tab::Filters), (icons::MOUNTAINS, "Background", Tab::Background), (icons::SMILEY, "Face", Tab::Face)];
+            let actions = [(icons::SPARKLE, "FX", Tab::Fx), (icons::GHOST, "Decoy", Tab::Decoy)];
+            for (icon, label, tab) in layers.into_iter().chain(telop).chain(actions) {
                 if chip(ui, Some(icon), label, self.tab == tab, 14.0) {
                     self.tab = tab;
                 }

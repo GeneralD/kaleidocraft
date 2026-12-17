@@ -5,6 +5,7 @@ mod background_tab;
 mod brand;
 mod capture;
 mod captions_settings;
+mod telop_tab;
 mod cards;
 mod controls;
 mod culling;

@@ -20,6 +20,11 @@ unsafe extern "C" {
         band_rgba: u32,
         outline_rgba: u32,
         outline_ratio: f32,
+        outer_rgba: u32,
+        outer_ratio: f32,
+        shadow_rgba: u32,
+        shadow_blur: f32,
+        shadow_down: f32,
         width: *mut i32,
         height: *mut i32,
     ) -> *mut u8;
@@ -96,6 +101,11 @@ impl Painter for SystemFont {
                 style.band,
                 style.outline,
                 style.outline_ratio,
+                style.outer,
+                style.outer_ratio,
+                style.shadow,
+                style.shadow_blur,
+                style.shadow_down,
                 &mut width,
                 &mut height,
             )
@@ -139,8 +149,8 @@ mod tests {
         STYLES.iter().try_for_each(|style| -> Result<(), Box<dyn std::error::Error>> {
             let bitmap = SystemFont.paint(SAMPLE, 640, 32, style).ok_or("nothing drawn")?;
             let at = |x: usize, y: usize| &bitmap.rgba[(y * bitmap.width + x) * 4..][..4];
-            // Halfway down the left edge: a band reaches it, a bare look leaves it clear.
-            assert_eq!(at(1, bitmap.height / 2)[3] > 0, style.band & 0xFF > 0, "{}", style.id);
+            // Halfway down the left edge: a band reaches it, a bare look leaves it (nearly) clear.
+            assert_eq!(at(1, bitmap.height / 2)[3] > 24, style.band & 0xFF > 0, "{}: {:?}", style.id, at(1, bitmap.height / 2));
             assert!(bitmap.rgba.chunks(4).any(|p| p[3] == 255), "{}: letters", style.id);
             if let Ok(dir) = std::env::var("KC_CAPTIONS_DUMP") {
                 let image = image::RgbaImage::from_raw(bitmap.width as u32, bitmap.height as u32, bitmap.rgba.clone()).ok_or("bad size")?;

@@ -288,14 +288,18 @@ private func color(_ rgba: UInt32) -> NSColor {
 }
 
 /// The line in the look it is told (the font by its PostScript name, empty for the system font; the
-/// colours as 0xRRGGBBAA; the edge as a part of the font size), wrapped to `maxWidth` pixels. Returns
+/// colours as 0xRRGGBBAA; the edges, the shadow's blur and its drop as a part of the font size), wrapped to `maxWidth` pixels. Returns
 /// RGBA with premultiplied alpha, top row first, to be released with `kc_captions_free`.
 @_cdecl("kc_captions_raster")
-public func kc_captions_raster(_ text: UnsafePointer<CChar>, _ maxWidth: Int32, _ fontPx: Int32, _ fontName: UnsafePointer<CChar>, _ textRGBA: UInt32, _ bandRGBA: UInt32, _ outlineRGBA: UInt32, _ outlineRatio: Float, _ outWidth: UnsafeMutablePointer<Int32>, _ outHeight: UnsafeMutablePointer<Int32>) -> UnsafeMutablePointer<UInt8>? {
+public func kc_captions_raster(_ text: UnsafePointer<CChar>, _ maxWidth: Int32, _ fontPx: Int32, _ fontName: UnsafePointer<CChar>, _ textRGBA: UInt32, _ bandRGBA: UInt32, _ outlineRGBA: UInt32, _ outlineRatio: Float, _ outerRGBA: UInt32, _ outerRatio: Float, _ shadowRGBA: UInt32, _ shadowBlur: Float, _ shadowDown: Float, _ outWidth: UnsafeMutablePointer<Int32>, _ outHeight: UnsafeMutablePointer<Int32>) -> UnsafeMutablePointer<UInt8>? {
     let size = CGFloat(max(fontPx, 8))
     let hasBand = (bandRGBA & 0xFF) > 0
     let hasEdge = (outlineRGBA & 0xFF) > 0 && outlineRatio > 0
-    let pad = (size * (hasBand ? 0.45 : 0.25)).rounded()
+    let hasOuter = (outerRGBA & 0xFF) > 0 && outerRatio > 0
+    let hasShadow = (shadowRGBA & 0xFF) > 0
+    // Room for what is drawn beyond the letters: the wider edge (half of it is outside) and the shadow.
+    let reach = CGFloat(max(hasOuter ? outerRatio : 0, hasEdge ? outlineRatio : 0)) / 2 + (hasShadow ? CGFloat(shadowBlur + abs(shadowDown)) : 0)
+    let pad = (size * (hasBand ? 0.45 : 0.18 + reach)).rounded()
     let available = CGFloat(maxWidth) - 2 * pad
     guard available > size else { return nil }
     let paragraph = NSMutableParagraphStyle()
@@ -319,15 +323,28 @@ public func kc_captions_raster(_ text: UnsafePointer<CChar>, _ maxWidth: Int32, 
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
     let area = CGRect(x: pad, y: pad, width: CGFloat(textWidth), height: ceil(box.height))
-    if hasEdge {
-        // The edge first, as a line along the letters (a positive width draws only the line, half of
-        // it outside), then the letters over it, so that the edge never eats into them.
-        var edged = attributes
-        edged[.strokeColor] = color(outlineRGBA)
-        edged[.strokeWidth] = CGFloat(outlineRatio) * 100
-        NSAttributedString(string: attributed.string, attributes: edged).draw(with: area, options: options)
+    let line = attributed.string
+    func draw(_ extra: [NSAttributedString.Key: Any]) {
+        NSAttributedString(string: line, attributes: attributes.merging(extra) { $1 }).draw(with: area, options: options)
     }
-    attributed.draw(with: area, options: options)
+    // Back to front: the wider edge, the edge, the letters. A positive stroke width draws only the
+    // line along the letters (half of it outside), so each layer leaves the ones in front whole.
+    // The shadow belongs to the rearmost layer; a glow (no drop) is drawn twice to be strong enough.
+    // Round corners, or a wide edge grows spikes at the letters' sharp turns.
+    context.setLineJoin(.round)
+    context.setLineCap(.round)
+    var layers: [() -> Void] = []
+    if hasOuter { layers.append { draw([.strokeColor: color(outerRGBA), .strokeWidth: CGFloat(outerRatio) * 100]) } }
+    if hasEdge { layers.append { draw([.strokeColor: color(outlineRGBA), .strokeWidth: CGFloat(outlineRatio) * 100]) } }
+    layers.append { draw([:]) }
+    if hasShadow {
+        context.setShadow(offset: CGSize(width: 0, height: -CGFloat(shadowDown) * size), blur: CGFloat(shadowBlur) * size, color: color(shadowRGBA).cgColor)
+        layers[0]()
+        if shadowBlur > 0 && shadowDown == 0 { layers[0]() }
+        context.setShadow(offset: .zero, blur: 0, color: nil)
+        layers.removeFirst()
+    }
+    layers.forEach { $0() }
     NSGraphicsContext.restoreGraphicsState()
     guard let data = context.data else { return nil }
     let count = width * height * 4
