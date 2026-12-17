@@ -737,7 +737,8 @@ mod tests {
         }
         app.decoy.scratch = Some(std::env::temp_dir().join(format!("kaleido-fx-blank-{}", std::process::id())));
         let held_after_stop = |app: &mut App| {
-            for value in [0, 255, 0, 255, 0, 255, 0] {
+            // Ending on a dark grey, so that what stays held is not taken for the black of a blank.
+            for value in [32, 255, 32, 255, 32, 255, 32] {
                 app.fx.limit_until = Some(Instant::now() + Duration::from_secs(1));
                 app.burst_over(&mut picture(value).rgb, 64, 48, Stream::Sent);
             }
@@ -751,6 +752,6 @@ mod tests {
         app.fx.guards = Default::default();
         app.decoy_demo(Demo::Playing);
         app.fx.guards = Default::default();
-        assert_eq!(held_after_stop(&mut app), 0, "the clip's picture stays held");
+        assert_eq!(held_after_stop(&mut app), 32, "the clip's picture stays held");
     }
 }
