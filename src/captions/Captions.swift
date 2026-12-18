@@ -57,7 +57,10 @@ private final class Mailbox: @unchecked Sendable {
     func get() -> String {
         lock.lock(); defer { lock.unlock() }
         let values = statuses.keys.sorted().compactMap { statuses[$0] }
-        if let failed = values.first(where: { $0.hasPrefix("error:") }) { return failed }
+        if let failed = values.first(where: { $0.hasPrefix("error:") }) {
+            // One source failing while another still listens is not the end of the captions.
+            return values.contains("listening") ? "partial:" + failed.dropFirst("error:".count) : failed
+        }
         if let preparing = values.first(where: { $0.hasPrefix("preparing:") }) { return preparing }
         if !values.isEmpty, values.allSatisfy({ $0 == "listening" }) { return "listening" }
         return values.first ?? "idle"
@@ -120,12 +123,14 @@ private final class Feeder: @unchecked Sendable {
 private final class SystemAudio: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "kc.captions.system-audio")
     private let handler: @Sendable (AVAudioPCMBuffer) -> Void
+    private let onStop: @Sendable (Error) -> Void
     private let lock = NSLock()
     private var stream: SCStream?
     private var stopped = false
 
-    init(handler: @escaping @Sendable (AVAudioPCMBuffer) -> Void) {
+    init(handler: @escaping @Sendable (AVAudioPCMBuffer) -> Void, onStop: @escaping @Sendable (Error) -> Void) {
         self.handler = handler
+        self.onStop = onStop
     }
 
     func start() async throws {
@@ -144,6 +149,19 @@ private final class SystemAudio: NSObject, SCStreamOutput, SCStreamDelegate, @un
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         guard keep(stream) else { throw CancellationError() }
         try await stream.startCapture()
+        // A stop that came while the capture was starting could not end it yet: end it now.
+        if isStopped() { try? await stream.stopCapture() }
+    }
+
+    private func isStopped() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return stopped
+    }
+
+    /// The system ended the capture: the person stopped it from the sharing control, or it failed.
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        guard !isStopped() else { return }
+        onStop(error)
     }
 
     /// Remember the stream so that `stop` can end it; false when `stop` has already been called.
@@ -288,10 +306,15 @@ private final class Listener: @unchecked Sendable {
 
     /// What is said when a source fails: the permission that is off has its own words.
     private static func failure(of error: Error) -> String {
-        let denied = (error as NSError).domain == SCStreamErrorDomain && (error as NSError).code == SCStreamError.userDeclined.rawValue
-        return denied
-            ? "error:Recording the sound of this Mac is off. Allow KaleidoCraft in System Settings > Privacy & Security > Screen & System Audio Recording."
-            : "error:\(error.localizedDescription)"
+        let ns = error as NSError
+        let sck = ns.domain == SCStreamErrorDomain
+        if sck && ns.code == SCStreamError.userDeclined.rawValue {
+            return "error:Recording the sound of this Mac is off. Allow KaleidoCraft in System Settings > Privacy & Security > Screen & System Audio Recording."
+        }
+        if sck && ns.code == SCStreamError.userStopped.rawValue {
+            return "error:Recording the sound of this Mac was stopped from the macOS sharing control. Switch the telop off and on again to listen again."
+        }
+        return "error:\(error.localizedDescription)"
     }
 
     private func microphoneAllowed() async -> Bool {
@@ -349,7 +372,13 @@ private final class Listener: @unchecked Sendable {
             }
             engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in feeder.feed(buffer) }
         case .system:
-            session.system = SystemAudio { feeder.feed($0) }
+            session.system = SystemAudio(
+                handler: { feeder.feed($0) },
+                onStop: { [weak session, self] error in
+                    // This source ends; the other one, when there is one, keeps going.
+                    report(Self.failure(of: error), .system, generation)
+                    session?.shutdown()
+                })
         }
         // From here on the session owns its source, and whatever way out this function
         // takes ends the session.

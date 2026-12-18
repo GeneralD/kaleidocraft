@@ -24,12 +24,13 @@ impl App {
         self.captions.pump(Instant::now());
         // A failure is said once wherever the person is, not only on the Telop tab (the menu bar can switch the captions on).
         let failure = match self.captions.state() {
-            State::Failed(why) => Some(why),
+            State::Failed(why) => Some(format!("Captions stopped: {why}")),
+            State::Partial(why) => Some(format!("Part of the captions stopped: {why}")),
             _ => None,
         };
         if failure != self.captions_failure {
-            if let Some(why) = &failure {
-                self.say_error(format!("Captions stopped: {why}"));
+            if let Some(said) = &failure {
+                self.say_error(said.clone());
             }
             self.captions_failure = failure;
         }
@@ -291,7 +292,7 @@ mod tests {
         app.settings.captions = true;
         app.pump_captions();
         app.pump_captions();
-        assert_eq!(app.captions_failure.as_deref(), Some("microphone denied"));
+        assert_eq!(app.captions_failure.as_deref(), Some("Captions stopped: microphone denied"));
         assert_eq!(app.messages.texts().len(), 1, "said once");
         app.settings.captions = false;
         app.pump_captions();

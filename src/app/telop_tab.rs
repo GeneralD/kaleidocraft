@@ -42,10 +42,19 @@ impl App {
     /// The pictures of the cards, a few each frame until all are there: the plain sample portrait
     /// for "off" (key 0), and the portrait with a line of sample text in each look (key 1 and up).
     fn telop_thumbs(&mut self, ctx: &egui::Context) {
-        let missing: Vec<usize> = (0..=STYLES.len()).filter(|key| !self.telop_thumbs.contains_key(key)).take(THUMBS_PER_FRAME).collect();
+        // The cards show the telop in the range and on the side that are set: a change draws them again,
+        // a few each frame, while the old pictures stay until the new ones are there.
+        let layout = (self.settings.captions_width, self.settings.captions_align);
+        if self.telop_thumbs_layout != Some(layout) {
+            self.telop_thumbs_layout = Some(layout);
+            self.telop_redo = (1..=STYLES.len()).collect();
+        }
+        self.captions.set_layout(crate::captions::Layout { mode: self.settings.captions_mode, width_pct: layout.0, align: layout.1 });
+        let missing: Vec<usize> = (0..=STYLES.len()).filter(|key| !self.telop_thumbs.contains_key(key) || self.telop_redo.contains(key)).take(THUMBS_PER_FRAME).collect();
         if missing.is_empty() {
             return;
         }
+        self.telop_redo.retain(|key| !missing.contains(key));
         let (w, h, plain) = sample_picture();
         let frame = |rgb: Vec<u8>| camera::make_preview(&Frame { width: *w, height: *h, rgb });
         missing.into_iter().for_each(|key| {
@@ -130,7 +139,8 @@ impl App {
         });
         ui.add(egui::Label::new(RichText::new("Keep the telop inside the part of the picture that a video call shows").size(12.0).color(pal().muted)).wrap());
         if before != (self.settings.captions_mode, self.settings.captions_width, self.settings.captions_align) {
-            self.save_settings();
+            // Written once the pointer is up, not for every step of the slider.
+            self.unsaved = true;
         }
     }
 
@@ -170,6 +180,10 @@ impl App {
             }
             State::Listening => {
                 ui.label(RichText::new("Listening").size(12.0).color(pal().muted));
+            }
+            State::Partial(why) => {
+                ui.label(RichText::new("Listening").size(12.0).color(pal().muted));
+                ui.add(egui::Label::new(RichText::new(why).size(12.0).color(TROUBLE)).wrap());
             }
             State::Failed(why) => {
                 ui.add(egui::Label::new(RichText::new(why).size(12.0).color(TROUBLE)).wrap());

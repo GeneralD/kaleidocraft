@@ -89,6 +89,24 @@ impl Layout {
     }
 }
 
+impl Layout {
+    /// Where the subtitle goes: the corner of the bitmap, and the columns it may cover. Along the
+    /// bottom, a little above the edge, in the range and on its side.
+    fn subtitle_place(&self, bitmap: &Bitmap, width: usize, height: usize) -> ((i64, i64), (i64, i64)) {
+        let (start, wide) = self.region(width);
+        let slack = wide as i64 - bitmap.width as i64;
+        let x = start as i64
+            + match self.align {
+                Align::Left => 0,
+                Align::Center => slack / 2,
+                Align::Right => slack,
+            };
+        let h = bitmap.height.min(height);
+        let y = height.saturating_sub(h + height / 20) as i64;
+        ((x, y), (start as i64, (start + wide) as i64))
+    }
+}
+
 /// One piece of recognized speech. `done` marks a settled sentence; until then it may be reworded.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heard {
@@ -103,6 +121,8 @@ pub enum State {
     /// Getting ready: asking for the microphone, fetching the language model.
     Preparing(String),
     Listening,
+    /// Listening, but one of two sources has failed (the other keeps going).
+    Partial(String),
     Failed(String),
 }
 
@@ -134,11 +154,12 @@ pub trait Painter {
     fn paint(&self, text: &str, max_width: usize, font_px: usize, style: &Style) -> Option<Bitmap>;
 }
 
-/// The recognizer's status line as a [`State`]: "listening", "preparing:<what>" or "error:<why>".
+/// The recognizer's status line as a [`State`]: "listening", "preparing:<what>", "partial:<why>" or "error:<why>".
 pub fn parsed_status(line: &str) -> State {
     match line.split_once(':') {
         Some(("preparing", what)) => State::Preparing(what.to_string()),
         Some(("error", why)) => State::Failed(why.to_string()),
+        Some(("partial", why)) => State::Partial(why.to_string()),
         _ if line == "listening" => State::Listening,
         // "idle" right after a start is the moment before the listener reports in.
         _ => State::Preparing("Starting".into()),
@@ -171,8 +192,10 @@ fn tail(text: &str) -> &str {
 
 /// How long a comment takes to cross the width of the telop's range.
 const SCROLL: Duration = Duration::from_secs(6);
-/// A comment that has not been drawn yet is counted as on screen this long.
+/// A comment that has not got a row yet is kept waiting for one this long.
 const UNSEEN: Duration = Duration::from_secs(12);
+/// A comment is one line however long: the painter only wraps beyond this width.
+const SINGLE_LINE: usize = 1 << 20;
 /// Comments older than this are forgotten whatever happens.
 const KEEP: Duration = Duration::from_secs(40);
 /// At most this many comments wait to be drawn.
@@ -182,10 +205,11 @@ const MAX_COMMENTS: usize = 40;
 struct Comment {
     text: String,
     born: Instant,
-    /// The row it travels in, chosen when it is first drawn.
+    /// The row it travels in; none while it waits for a row to be free. It starts to move, and `born`
+    /// is set again, when it gets one.
     lane: Option<usize>,
-    /// How long it is on screen, known once it has been drawn.
-    span: Option<Duration>,
+    /// How long it is on screen from `born`, as of the last time it was drawn.
+    ends: Option<Duration>,
     drawn: Option<Rendered>,
 }
 
@@ -198,13 +222,20 @@ struct Rendered {
 }
 
 impl Comment {
+    /// Whether it is still waiting for a row or crossing the picture. One decision for the caller that
+    /// asks whether anything is on screen and for the drawing alike.
     fn alive(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.born) < self.span.unwrap_or(UNSEEN)
+        let age = now.saturating_duration_since(self.born);
+        match (self.lane, self.ends) {
+            (Some(_), Some(ends)) => age < ends,
+            _ => age < UNSEEN,
+        }
     }
 
-    /// How far across it is, from 0 (about to enter) to 1 (gone).
-    fn progress(&self, now: Instant) -> f32 {
-        self.span.map_or(0.0, |span| now.saturating_duration_since(self.born).as_secs_f32() / span.as_secs_f32())
+    /// How many widths of the telop's range it has gone since it started: every comment moves
+    /// at the same speed, whatever the range or the picture is.
+    fn travelled(&self, now: Instant) -> f32 {
+        now.saturating_duration_since(self.born).as_secs_f32() / SCROLL.as_secs_f32()
     }
 }
 
@@ -223,7 +254,7 @@ impl Telop {
             if self.comments.len() >= MAX_COMMENTS {
                 self.comments.remove(0);
             }
-            self.comments.push(Comment { text: heard.text.trim().to_string(), born: now, lane: None, span: None, drawn: None });
+            self.comments.push(Comment { text: heard.text.trim().to_string(), born: now, lane: None, ends: None, drawn: None });
         }
         self.text = heard.text;
         self.at = Some(now);
@@ -307,6 +338,9 @@ impl Captions {
             return;
         }
         self.source = source;
+        // What the other source said must not stay on the picture.
+        self.telop = Telop::default();
+        self.drawn = None;
         if self.on {
             self.hearing.stop();
             self.begin();
@@ -363,11 +397,13 @@ impl Captions {
         self.layout = layout;
     }
 
-    /// A picture with `text` on it in the look of `style`, as the telop would be: for the cards that show the looks.
+    /// A picture with `text` on it in the look of `style`, in the range and on the side that are set, as the telop would be: for the cards that show the looks.
     pub fn sample(&self, style: &Style, text: &str, mut rgb: Vec<u8>, width: usize, height: usize) -> Vec<u8> {
         let font = (height / 9).clamp(12, 64);
-        if let Some(bitmap) = self.painter.paint(text, width * 9 / 10, font, style) {
-            blend(&mut rgb, width, height, &bitmap, false);
+        let (_, wide) = self.layout.region(width);
+        if let Some(bitmap) = self.painter.paint(text, wide, font, style) {
+            let (at, columns) = self.layout.subtitle_place(&bitmap, width, height);
+            put(&mut rgb, width, height, &bitmap, at, columns, false);
         }
         rgb
     }
@@ -396,25 +432,16 @@ impl Captions {
         let Some(text) = self.telop.shown(now).map(str::to_owned) else { return };
         let font = (height / 18).clamp(16, 64);
         let style = self.style;
-        let (start, wide) = self.layout.region(width);
         // The default range is what the telop always used: nine tenths of the width, in the middle.
-        let wrap = wide;
+        let (_, wrap) = self.layout.region(width);
         let stale = self.drawn.as_ref().is_none_or(|d| d.text != text || d.wrap != wrap || d.font != font || d.style != style.id);
         if stale {
             let bitmap = self.painter.paint(&text, wrap, font, style);
             self.drawn = Some(Drawn { text, style: style.id, wrap, font, bitmap });
         }
         if let Some(Drawn { bitmap: Some(bitmap), .. }) = &self.drawn {
-            let slack = wide as i64 - bitmap.width as i64;
-            let x = start as i64
-                + match self.layout.align {
-                    Align::Left => 0,
-                    Align::Center => slack / 2,
-                    Align::Right => slack,
-                };
-            let h = bitmap.height.min(height);
-            let y = height.saturating_sub(h + height / 20) as i64;
-            put(rgb, width, height, bitmap, (x, y), (start as i64, (start + wide) as i64), mirrored);
+            let (at, columns) = self.layout.subtitle_place(bitmap, width, height);
+            put(rgb, width, height, bitmap, at, columns, mirrored);
         }
     }
 
@@ -423,40 +450,41 @@ impl Captions {
         let style = self.style;
         let (start, wide) = self.layout.region(width);
         let (left, right) = (start as i64, (start + wide) as i64);
-        // A comment is one line however long: the painter only wraps beyond this.
-        let wrap = width.max(1) * 8;
         let painter = &self.painter;
         let comments = &mut self.telop.comments;
+        // What has crossed over, or waited too long for a row, goes before anything is drawn.
+        comments.retain(|c| c.alive(now));
         comments.iter_mut().for_each(|c| {
-            let stale = c.drawn.as_ref().is_none_or(|d| d.wrap != wrap || d.font != font || d.style != style.id);
+            let stale = c.drawn.as_ref().is_none_or(|d| d.wrap != SINGLE_LINE || d.font != font || d.style != style.id);
             if stale {
-                c.drawn = Some(Rendered { wrap, font, style: style.id, bitmap: painter.paint(&c.text, wrap, font, style) });
+                c.drawn = Some(Rendered { wrap: SINGLE_LINE, font, style: style.id, bitmap: painter.paint(&c.text, SINGLE_LINE, font, style) });
             }
-            // How long it takes depends on its length, so that every comment moves at the same speed.
-            if c.span.is_none() {
-                c.span = c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map(|b| SCROLL.mul_f32((wide + b.width) as f32 / wide as f32));
-            }
+            // A longer comment takes longer to cross, so that every comment moves at the same speed.
+            c.ends = c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map(|b| SCROLL.mul_f32((wide + b.width) as f32 / wide as f32));
         });
-        // What cannot be drawn, and what has crossed over, goes.
-        comments.retain(|c| c.drawn.as_ref().is_some_and(|d| d.bitmap.is_some()) && c.alive(now));
-        let lane_height = |c: &Comment| c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map_or(font, |b| b.height.max(font * 5 / 4));
-        let lanes = (height * 17 / 20 / comments.first().map_or(font * 5 / 4, lane_height).max(1)).max(1);
-        // The tail of a comment, as far left as it has got.
+        comments.retain(|c| c.ends.is_some());
+        // Every row is as high as one line is, so that a row never reaches into the next.
+        let stride = font * 2;
+        let lanes = (height * 17 / 20 / stride).max(1);
+        // Where the tail of a comment has got to.
         let tail = |c: &Comment| -> i64 {
             let bw = c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map_or(0, |b| b.width) as i64;
-            right - (c.progress(now) * (wide as i64 + bw) as f32) as i64 + bw
+            right - (c.travelled(now) * wide as f32) as i64 + bw
         };
-        let order: Vec<usize> = (0..comments.len()).filter(|&n| comments[n].lane.is_none()).collect();
-        order.into_iter().for_each(|n| {
-            // The row whose last comment has left the most room at the right edge.
-            let lane = (0..lanes).min_by_key(|&l| comments.iter().filter(|c| c.lane == Some(l)).map(&tail).max().unwrap_or(i64::MIN)).unwrap_or(0);
-            comments[n].lane = Some(lane);
+        // A comment waits until a row has room at the right edge, and starts there and then.
+        let waiting: Vec<usize> = (0..comments.len()).filter(|&n| comments[n].lane.is_none()).collect();
+        waiting.into_iter().for_each(|n| {
+            let last = |l: usize| comments.iter().filter(|c| c.lane == Some(l)).map(&tail).max().unwrap_or(i64::MIN);
+            if let Some(lane) = (0..lanes).min_by_key(|&l| last(l)).filter(|&l| last(l).saturating_add(font as i64) < right) {
+                comments[n].lane = Some(lane);
+                comments[n].born = now;
+            }
         });
         let top = (height / 20) as i64;
         comments.iter().for_each(|c| {
             let (Some(lane), Some(Rendered { bitmap: Some(bitmap), .. })) = (c.lane, &c.drawn) else { return };
-            let x = right - (c.progress(now) * (wide + bitmap.width) as f32) as i64;
-            let y = top + (lane % lanes * lane_height(c)) as i64;
+            let x = right - (c.travelled(now) * wide as f32) as i64;
+            let y = top + (lane % lanes * stride) as i64;
             if y + bitmap.height as i64 <= height as i64 {
                 put(rgb, width, height, bitmap, (x, y), (left, right), mirrored);
             }
@@ -466,6 +494,7 @@ impl Captions {
 
 /// `rgb` with `bitmap` laid on it at the bottom centre, a little above the edge, left to right
 /// reversed when `mirrored`.
+#[cfg(test)]
 fn blend(rgb: &mut [u8], width: usize, height: usize, bitmap: &Bitmap, mirrored: bool) {
     let h = bitmap.height.min(height);
     let x = (width as i64 - bitmap.width as i64) / 2;

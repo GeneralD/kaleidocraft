@@ -144,6 +144,9 @@ pub struct App {
     captions_failure: Option<String>,
     /// The Telop tab's cards: 0 is the plain picture of the "off" card, 1 and up are the looks in order.
     telop_thumbs: HashMap<usize, egui::TextureHandle>,
+    /// The width and side the cards' pictures were drawn for, and the cards still to be drawn again for a change of them.
+    telop_thumbs_layout: Option<(u8, crate::captions::Align)>,
+    telop_redo: Vec<usize>,
     menu_favorites_told: Option<Vec<crate::menu_bar::Favorite>>,
     /// Settings waits for the keys of a new menu shortcut.
     recording_shortcut: bool,
@@ -224,6 +227,8 @@ impl App {
             captions_told: None,
             captions_failure: None,
             telop_thumbs: HashMap::new(),
+            telop_thumbs_layout: None,
+            telop_redo: vec![],
             menu_favorites_told: None,
             recording_shortcut: false,
             preview_dirty: false,

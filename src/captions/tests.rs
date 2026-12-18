@@ -664,6 +664,8 @@ fn a_settled_sentence_crosses_the_picture_from_right_to_left_in_its_own_row() {
     say(&rig, "first", true);
     rig.captions.pump(start);
     assert!(rig.captions.showing(start));
+    // The first drawing gives it a row and sets it off.
+    rig.captions.over(&mut black(200, 100), 200, 100, start, false);
     let mut seen = |at: Duration| {
         let mut rgb = black(200, 100);
         rig.captions.over(&mut rgb, 200, 100, start + at, false);
@@ -690,6 +692,7 @@ fn only_settled_sentences_scroll_and_each_gets_a_row_of_its_own() {
     say(&rig, "one", true);
     say(&rig, "two", true);
     rig.captions.pump(start);
+    rig.captions.over(&mut black(200, 100), 200, 100, start, false);
     let mut rgb = black(200, 100);
     rig.captions.over(&mut rgb, 200, 100, start + Duration::from_millis(500), false);
     let rows: Vec<usize> = (0..100).filter(|&row| !columns_lit(&rgb, 200, row).is_empty()).collect();
@@ -750,4 +753,114 @@ fn a_source_chosen_while_off_is_used_at_the_next_start() {
     assert_eq!(rig.script.borrow().started, 0);
     rig.captions.set_on(true);
     assert_eq!(rig.script.borrow().sources, [Source::Others]);
+}
+
+fn scrolling(rig: &mut Rig, width_pct: u8) {
+    rig.captions.set_on(true);
+    rig.captions.set_layout(Layout { mode: Mode::Scroll, width_pct, ..Layout::default() });
+}
+
+/// The leftmost lit column of the whole picture.
+fn leftmost(rig: &mut Rig, width: usize, at: Instant) -> Option<usize> {
+    let mut rgb = black(width, 100);
+    rig.captions.over(&mut rgb, width, 100, at, false);
+    (0..100).flat_map(|row| columns_lit(&rgb, width, row)).min()
+}
+
+#[test]
+fn a_comment_moves_at_the_speed_of_the_range_even_when_the_range_changes() {
+    let mut rig = rig(true, false);
+    scrolling(&mut rig, 50);
+    let start = Instant::now();
+    say(&rig, "x", true);
+    rig.captions.pump(start);
+    rig.captions.over(&mut black(200, 100), 200, 100, start, false);
+    let at = |s: f32| start + Duration::from_secs_f32(s);
+    // A range of 100 pixels is crossed in six seconds.
+    let (a, b) = (leftmost(&mut rig, 200, at(2.0)).expect("on screen"), leftmost(&mut rig, 200, at(3.0)).expect("on screen"));
+    assert!((16..=17).contains(&(a - b)), "{a} then {b}");
+    // The range doubles: the same comment now moves twice as fast, as a new comment would.
+    rig.captions.set_layout(Layout { mode: Mode::Scroll, width_pct: 100, ..Layout::default() });
+    let (c, d) = (leftmost(&mut rig, 200, at(3.0)).expect("on screen"), leftmost(&mut rig, 200, at(4.0)).expect("on screen"));
+    assert!((33..=34).contains(&(c - d)), "{c} then {d}");
+}
+
+#[test]
+fn a_comment_that_waited_too_long_is_not_brought_back_by_the_next_drawing() {
+    let mut rig = rig(true, false);
+    scrolling(&mut rig, 100);
+    let start = Instant::now();
+    say(&rig, "late", true);
+    rig.captions.pump(start);
+    let later = start + UNSEEN + Duration::from_secs(1);
+    assert!(!rig.captions.showing(later));
+    assert_eq!(leftmost(&mut rig, 200, later), None, "nothing comes on after showing said no");
+    assert!(!rig.captions.showing(start + Duration::from_secs(1)), "and it is gone for good");
+}
+
+#[test]
+fn a_comment_waits_for_a_free_row_and_starts_when_there_is_one() {
+    let mut rig = rig(true, false);
+    scrolling(&mut rig, 100);
+    let start = Instant::now();
+    // 100 pixels high at the font size of this height: 85 pixels of rows, 28 a row, three rows.
+    (0..5).for_each(|n| say(&rig, &format!("c{n}"), true));
+    rig.captions.pump(start);
+    rig.captions.over(&mut black(200, 100), 200, 100, start, false);
+    let mut shown = |at: Instant| {
+        let mut rgb = black(200, 100);
+        rig.captions.over(&mut rgb, 200, 100, at, false);
+        lit(&rgb) / 3 / (8 * 4)
+    };
+    assert_eq!(shown(start + Duration::from_millis(500)), 3, "three rows are used and no row is shared");
+    // Once the first ones have moved on, the others get their turn.
+    shown(start + Duration::from_secs(2));
+    assert_eq!(shown(start + Duration::from_millis(2500)), 5);
+}
+
+#[test]
+fn rows_are_as_far_apart_as_one_line_whatever_the_height_of_a_picture() {
+    let mut rig = rig(true, false);
+    scrolling(&mut rig, 100);
+    let start = Instant::now();
+    say(&rig, "one", true);
+    say(&rig, "two", true);
+    rig.captions.pump(start);
+    rig.captions.over(&mut black(200, 100), 200, 100, start, false);
+    let mut rgb = black(200, 100);
+    rig.captions.over(&mut rgb, 200, 100, start + Duration::from_millis(500), false);
+    let rows: Vec<usize> = (0..100).filter(|&row| !columns_lit(&rgb, 200, row).is_empty()).collect();
+    assert_eq!((rows[0], rows[4]), (5, 33), "the second starts a full stride (twice the font) below the first");
+}
+
+#[test]
+fn another_source_does_not_inherit_the_words_of_the_old_one() {
+    let mut rig = rig(true, false);
+    rig.captions.set_on(true);
+    let now = Instant::now();
+    say(&rig, "heard from the speakers", false);
+    rig.captions.pump(now);
+    assert!(rig.captions.showing(now));
+    rig.captions.set_source(Source::Mic);
+    rig.captions.set_source(Source::Others);
+    assert!(!rig.captions.showing(now));
+}
+
+#[test]
+fn one_source_failing_while_another_listens_is_a_partial_state() {
+    assert_eq!(parsed_status("partial:microphone denied"), State::Partial("microphone denied".into()));
+}
+
+#[test]
+fn a_sample_is_laid_out_in_the_range_and_on_the_side_that_are_set() {
+    let rig = rig(true, false);
+    let place = |align| {
+        let mut rig = self::rig(true, false);
+        rig.captions.set_layout(Layout { width_pct: 50, align, ..Layout::default() });
+        let rgb = rig.captions.sample(style_of("classic"), "x", black(100, 40), 100, 40);
+        columns_lit(&rgb, 100, 40 - 4 - 2)
+    };
+    drop(rig);
+    assert_eq!(place(Align::Left), (0..8).collect::<Vec<_>>());
+    assert_eq!(place(Align::Right), (92..100).collect::<Vec<_>>());
 }
