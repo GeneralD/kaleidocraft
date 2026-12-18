@@ -76,6 +76,13 @@ macOS may ask for camera access again after an upgrade.
   recognition, so it never leaves it; the first use downloads the language model
   and asks for the microphone. Needs macOS 26 or
   later; on older versions the tab is not shown.
+  - **Display**: *Subtitle* (fixed at the bottom) or *Niconico* (each finished
+    sentence scrolls across the picture from right to left, in its own row).
+  - **Width**: keep the telop inside a part of the picture (20–100%, left, centre or
+    right), for a video call that shows only a part of it.
+  - **Listen to** (Settings): *My microphone*, *Other people* (the sound this Mac
+    plays, such as the others in a Meet call; asks for Screen & System Audio
+    Recording access) or *Both*.
 - **Menu bar**: <kbd>⌃</kbd> + <kbd>⌥</kbd> + <kbd>K</kbd> opens the menu from
   any app (change or clear it in Settings). Then a number fires that favorite
   effect and <kbd>D</kbd> plays or stops the Decoy, so a whole switch is

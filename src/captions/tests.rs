@@ -20,6 +20,7 @@ pub(crate) struct Script {
     pub(crate) started: u32,
     pub(crate) stopped: u32,
     pub(crate) locales: Vec<String>,
+    pub(crate) sources: Vec<Source>,
     pub(crate) refusing: Option<String>,
 }
 
@@ -29,10 +30,11 @@ impl Hearing for Scripted {
     fn available(&self) -> bool {
         self.0.borrow().available
     }
-    fn start(&mut self, locale: &str) -> Result<(), String> {
+    fn start(&mut self, locale: &str, source: Source) -> Result<(), String> {
         let mut script = self.0.borrow_mut();
         script.started += 1;
         script.locales.push(locale.to_string());
+        script.sources.push(source);
         script.refusing.clone().map_or(Ok(()), Err)
     }
     fn stop(&mut self) {
@@ -727,4 +729,25 @@ fn a_comment_that_cannot_be_drawn_is_dropped_and_switching_off_clears_them() {
     rig.captions.pump(now);
     rig.captions.set_on(false);
     assert!(!rig.captions.showing(now));
+}
+
+#[test]
+fn what_is_listened_to_is_given_at_the_start_and_a_change_restarts() {
+    let mut rig = rig(true, false);
+    rig.captions.set_on(true);
+    rig.captions.set_source(Source::Others);
+    rig.captions.set_source(Source::Others);
+    rig.captions.set_source(Source::Both);
+    let script = rig.script.borrow();
+    assert_eq!(script.sources, [Source::Mic, Source::Others, Source::Both]);
+    assert_eq!(script.stopped, 2, "each change stops the old listening");
+}
+
+#[test]
+fn a_source_chosen_while_off_is_used_at_the_next_start() {
+    let mut rig = rig(true, false);
+    rig.captions.set_source(Source::Others);
+    assert_eq!(rig.script.borrow().started, 0);
+    rig.captions.set_on(true);
+    assert_eq!(rig.script.borrow().sources, [Source::Others]);
 }

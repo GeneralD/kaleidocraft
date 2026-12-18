@@ -41,6 +41,19 @@ pub enum Align {
     Right,
 }
 
+/// What the captions listen to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// The microphone: what the person says.
+    #[default]
+    Mic,
+    /// The sound this computer plays: the other people on a call.
+    Others,
+    /// Both, each recognized on its own.
+    Both,
+}
+
 /// The least and the most of the picture's width the telop may use, in percent.
 pub const WIDTH_RANGE: std::ops::RangeInclusive<u8> = 20..=100;
 /// What the telop used before the width was a setting.
@@ -97,8 +110,8 @@ pub enum State {
 pub trait Hearing {
     /// Whether this computer can recognize speech on its own (macOS 26 or later).
     fn available(&self) -> bool;
-    /// Begin listening in `locale` ("ja-JP"); empty is the language the computer is set to.
-    fn start(&mut self, locale: &str) -> Result<(), String>;
+    /// Begin listening to `source` in `locale` ("ja-JP"); empty is the language the computer is set to.
+    fn start(&mut self, locale: &str, source: Source) -> Result<(), String>;
     fn stop(&mut self);
     /// Everything recognized since the last call, oldest first.
     fn poll(&mut self) -> Vec<Heard>;
@@ -243,6 +256,7 @@ pub struct Captions {
     painter: Box<dyn Painter>,
     on: bool,
     locale: String,
+    source: Source,
     style: &'static Style,
     layout: Layout,
     /// Why listening could not begin, until the next start.
@@ -253,7 +267,7 @@ pub struct Captions {
 
 impl Captions {
     pub fn new(hearing: Box<dyn Hearing>, painter: Box<dyn Painter>) -> Self {
-        Self { hearing, painter, on: false, locale: String::new(), style: style_of(""), layout: Layout::default(), refused: None, telop: Telop::default(), drawn: None }
+        Self { hearing, painter, on: false, locale: String::new(), source: Source::default(), style: style_of(""), layout: Layout::default(), refused: None, telop: Telop::default(), drawn: None }
     }
 
     /// This computer's own recognizer and the system font.
@@ -287,6 +301,18 @@ impl Captions {
         }
     }
 
+    /// What to listen to. A change made while listening takes effect at once.
+    pub fn set_source(&mut self, source: Source) {
+        if source == self.source {
+            return;
+        }
+        self.source = source;
+        if self.on {
+            self.hearing.stop();
+            self.begin();
+        }
+    }
+
     /// Start or stop listening. Starting twice, or stopping when off, changes nothing.
     pub fn set_on(&mut self, on: bool) {
         if on == self.on {
@@ -305,7 +331,7 @@ impl Captions {
     }
 
     fn begin(&mut self) {
-        self.refused = self.hearing.start(&self.locale).err();
+        self.refused = self.hearing.start(&self.locale, self.source).err();
     }
 
     pub fn state(&mut self) -> State {
@@ -479,7 +505,7 @@ impl Hearing for Unavailable {
     fn available(&self) -> bool {
         false
     }
-    fn start(&mut self, _: &str) -> Result<(), String> {
+    fn start(&mut self, _: &str, _: Source) -> Result<(), String> {
         Ok(())
     }
     fn stop(&mut self) {}

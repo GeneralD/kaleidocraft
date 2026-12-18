@@ -38,6 +38,8 @@ pub struct Settings {
     pub captions: bool,
     /// The language spoken, as a locale ("ja-JP"); empty is the computer's own.
     pub captions_language: String,
+    /// What the captions listen to: the microphone, the other people (the sound this Mac plays), or both.
+    pub captions_source: crate::captions::Source,
     /// The id of the look of the telop (`captions::styles`); one nobody knows means the first.
     pub captions_style: String,
     /// Ids of the favorite looks of the telop, in the order they were kept.
@@ -75,6 +77,7 @@ impl Default for Settings {
             reduce_motion: false,
             captions: false,
             captions_language: String::new(),
+            captions_source: crate::captions::Source::default(),
             captions_style: String::new(),
             favorite_telops: vec![],
             captions_mode: crate::captions::Mode::default(),
