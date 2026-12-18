@@ -1,5 +1,6 @@
-// Live captions: the microphone goes to Apple's on-device speech recognition (SpeechAnalyzer,
-// macOS 26 and later), and a line of text can be drawn into a bitmap with the system font.
+// Live captions: the microphone and/or the sound this Mac plays (the other people on a call) go to
+// Apple's on-device speech recognition (SpeechAnalyzer, macOS 26 and later), each through a
+// recognizer of its own, and a line of text can be drawn into a bitmap with the system font.
 //
 // SpeechAnalyzer has no Objective-C interface, so the Rust program cannot call it directly;
 // this small file is built by build.rs into a static library and called through the C functions
@@ -11,6 +12,8 @@ import AVFoundation
 import Foundation
 #if !KC_STUB
 import Speech
+import ScreenCaptureKit
+import CoreMedia
 #endif
 
 /// What was heard, and how things are going. Written by the listening task, read by Rust.
@@ -21,15 +24,16 @@ private final class Mailbox: @unchecked Sendable {
     private let lock = NSLock()
     private var generation = 0
     private var heard: [(String, Bool)] = []
-    private var status = "idle"
+    /// How each source (the microphone, the sound of this Mac) is doing.
+    private var statuses: [String: String] = ["mic": "idle"]
 
     /// A new session starts: its results begin empty. An older one cannot come back.
-    func begin(_ generation: Int, _ status: String) {
+    func begin(_ generation: Int, _ sources: [String], _ status: String) {
         lock.lock(); defer { lock.unlock() }
         guard generation >= self.generation else { return }
         self.generation = generation
         heard.removeAll()
-        self.status = status
+        statuses = Dictionary(uniqueKeysWithValues: sources.map { ($0, status) })
     }
 
     func push(_ generation: Int, _ text: String, _ final: Bool) {
@@ -38,10 +42,10 @@ private final class Mailbox: @unchecked Sendable {
         heard.append((text, final))
     }
 
-    func set(_ generation: Int, _ value: String) {
+    func set(_ generation: Int, _ source: String, _ value: String) {
         lock.lock(); defer { lock.unlock() }
         guard generation == self.generation else { return }
-        status = value
+        statuses[source] = value
     }
 
     func pop() -> (String, Bool)? {
@@ -49,28 +53,169 @@ private final class Mailbox: @unchecked Sendable {
         return heard.isEmpty ? nil : heard.removeFirst()
     }
 
+    /// One line for all sources: a failure of any is said first, then what is still getting ready.
     func get() -> String {
         lock.lock(); defer { lock.unlock() }
-        return status
+        let values = statuses.keys.sorted().compactMap { statuses[$0] }
+        if let failed = values.first(where: { $0.hasPrefix("error:") }) {
+            // One source failing while another still listens is not the end of the captions.
+            return values.contains("listening") ? "partial:" + failed.dropFirst("error:".count) : failed
+        }
+        if let preparing = values.first(where: { $0.hasPrefix("preparing:") }) { return preparing }
+        if !values.isEmpty, values.allSatisfy({ $0 == "listening" }) { return "listening" }
+        return values.first ?? "idle"
     }
 }
 
 private let mailbox = Mailbox()
 
 #if !KC_STUB
-/// One listening session: the microphone, the recognizer and the task reading its results.
+/// What is listened to: the microphone, or the sound this Mac plays.
+private enum Source: String {
+    case mic, system
+
+    /// The sources a setting asks for (0 the microphone, 1 the sound of this Mac, 2 both).
+    static func of(_ setting: Int32) -> [Source] {
+        switch setting {
+        case 1: return [.system]
+        case 2: return [.mic, .system]
+        default: return [.mic]
+        }
+    }
+}
+
+/// Turns the audio of a source into the format the recognizer wants, and hands it over.
+@available(macOS 26.0, *)
+private final class Feeder: @unchecked Sendable {
+    private let target: AVAudioFormat
+    private let input: AsyncStream<AnalyzerInput>.Continuation
+    private var converter: AVAudioConverter?
+    private var from: AVAudioFormat?
+
+    init(target: AVAudioFormat, input: AsyncStream<AnalyzerInput>.Continuation) {
+        self.target = target
+        self.input = input
+    }
+
+    func feed(_ buffer: AVAudioPCMBuffer) {
+        if converter == nil || from != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: target)
+            from = buffer.format
+        }
+        guard let converter else { return }
+        let room = AVAudioFrameCount(Double(buffer.frameLength) * target.sampleRate / buffer.format.sampleRate) + 16
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: room) else { return }
+        var given = false
+        var failure: NSError?
+        converter.convert(to: out, error: &failure) { _, state in
+            if given { state.pointee = .noDataNow; return nil }
+            given = true
+            state.pointee = .haveData
+            return buffer
+        }
+        if failure == nil { input.yield(AnalyzerInput(buffer: out)) }
+    }
+}
+
+/// The sound this Mac plays (everything but this app's own), taken with ScreenCaptureKit: on a
+/// call, that is the other people. It needs the "Screen & System Audio Recording" permission.
+@available(macOS 26.0, *)
+private final class SystemAudio: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let queue = DispatchQueue(label: "kc.captions.system-audio")
+    private let handler: @Sendable (AVAudioPCMBuffer) -> Void
+    private let onStop: @Sendable (Error) -> Void
+    private let lock = NSLock()
+    private var stream: SCStream?
+    private var stopped = false
+
+    init(handler: @escaping @Sendable (AVAudioPCMBuffer) -> Void, onStop: @escaping @Sendable (Error) -> Void) {
+        self.handler = handler
+        self.onStop = onStop
+    }
+
+    func start() async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let display = content.displays.first else { throw SystemAudioError.noDisplay }
+        let config = SCStreamConfiguration()
+        config.capturesAudio = true
+        config.excludesCurrentProcessAudio = true
+        config.channelCount = 1
+        // Only the sound is wanted; the picture is kept as small and as slow as it can be.
+        config.width = 2
+        config.height = 2
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 2)
+        let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: config, delegate: self)
+        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        guard keep(stream) else { throw CancellationError() }
+        try await stream.startCapture()
+        // A stop that came while the capture was starting could not end it yet: end it now.
+        if isStopped() { try? await stream.stopCapture() }
+    }
+
+    private func isStopped() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return stopped
+    }
+
+    /// The system ended the capture: the person stopped it from the sharing control, or it failed.
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        guard !isStopped() else { return }
+        onStop(error)
+    }
+
+    /// Remember the stream so that `stop` can end it; false when `stop` has already been called.
+    private func keep(_ stream: SCStream) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !stopped else { return false }
+        self.stream = stream
+        return true
+    }
+
+    func stop() {
+        lock.lock()
+        stopped = true
+        let stream = self.stream
+        self.stream = nil
+        lock.unlock()
+        if let stream { Task { try? await stream.stopCapture() } }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .audio, sampleBuffer.isValid, sampleBuffer.numSamples > 0,
+              let description = sampleBuffer.formatDescription else { return }
+        let format = AVAudioFormat(cmAudioFormatDescription: description)
+        try? sampleBuffer.withAudioBufferList { list, _ in
+            guard let pcm = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: list.unsafePointer) else { return }
+            pcm.frameLength = AVAudioFrameCount(sampleBuffer.numSamples)
+            handler(pcm)
+        }
+    }
+}
+
+private enum SystemAudioError: LocalizedError {
+    case noDisplay
+    var errorDescription: String? { "There is no screen to take the sound of this Mac from." }
+}
+
+/// One listening session: one source, the recognizer and the task reading its results.
 /// Whoever ends it (the user, a language change, a failure) calls `shutdown`, which is safe to
 /// call any number of times and from any thread, and which stops all of it without waiting.
 @available(macOS 26.0, *)
 private final class Session: @unchecked Sendable {
     private let lock = NSLock()
     private var closed = false
-    let engine = AVAudioEngine()
+    let source: Source
+    /// Only the microphone has an engine; a session of the other source must not touch it.
+    let engine: AVAudioEngine?
+    var system: SystemAudio?
     let analyzer: SpeechAnalyzer
     let input: AsyncStream<AnalyzerInput>.Continuation
     private var reader: Task<Void, Error>?
 
-    init(analyzer: SpeechAnalyzer, input: AsyncStream<AnalyzerInput>.Continuation) {
+    init(source: Source, analyzer: SpeechAnalyzer, input: AsyncStream<AnalyzerInput>.Continuation) {
+        self.source = source
+        self.engine = source == .mic ? AVAudioEngine() : nil
         self.analyzer = analyzer
         self.input = input
     }
@@ -79,8 +224,8 @@ private final class Session: @unchecked Sendable {
     func start() throws {
         lock.lock(); defer { lock.unlock() }
         guard !closed else { throw CancellationError() }
-        engine.prepare()
-        try engine.start()
+        engine?.prepare()
+        try engine?.start()
     }
 
     /// The task reading the results. One that arrives after the session was ended is cancelled at once.
@@ -96,11 +241,12 @@ private final class Session: @unchecked Sendable {
         lock.lock()
         let first = !closed
         closed = true
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
         let reader = self.reader
         lock.unlock()
         guard first else { return }
+        system?.stop()
         input.finish()
         reader?.cancel()
         let analyzer = analyzer
@@ -112,34 +258,37 @@ private final class Session: @unchecked Sendable {
 private final class Listener: @unchecked Sendable {
     private let lock = NSLock()
     private var generation = 0
-    private var task: Task<Void, Never>?
-    private var session: Session?
+    private var tasks: [Task<Void, Never>] = []
+    private var sessions: [Session] = []
 
     // Every start and every stop is a new generation: a task of an older one may still be
     // running, and must neither open the microphone nor write into the mailbox (which checks).
 
-    func start(_ localeID: String) {
+    func start(_ localeID: String, _ setting: Int32) {
+        let sources = Source.of(setting)
         lock.lock()
         generation += 1
         let mine = generation
-        let (oldTask, oldSession) = (task, session)
-        session = nil
+        let (oldTasks, oldSessions) = (tasks, sessions)
+        (tasks, sessions) = ([], [])
         lock.unlock()
-        oldTask?.cancel()
-        oldSession?.shutdown()
-        mailbox.begin(mine, "preparing:Starting")
-        let started = Task { [self] in
-            do {
-                try await run(localeID, mine)
-            } catch {
-                // Stopping cancels the task on purpose; only a real failure of the current session is reported.
-                guard !(error is CancellationError) else { return }
-                mailbox.set(mine, "error:\(error.localizedDescription)")
+        oldTasks.forEach { $0.cancel() }
+        oldSessions.forEach { $0.shutdown() }
+        mailbox.begin(mine, sources.map(\.rawValue), "preparing:Starting")
+        let started = sources.map { source in
+            Task { [self] in
+                do {
+                    try await run(source, localeID, mine)
+                } catch {
+                    // Stopping cancels the task on purpose; only a real failure of the current session is reported.
+                    guard !(error is CancellationError) else { return }
+                    report(Self.failure(of: error), source, mine)
+                }
             }
         }
         lock.lock()
-        // A stop that came in meanwhile has already moved on; this task is then stale.
-        if generation == mine { task = started } else { started.cancel() }
+        // A stop that came in meanwhile has already moved on; these tasks are then stale.
+        if generation == mine { tasks = started } else { started.forEach { $0.cancel() } }
         lock.unlock()
     }
 
@@ -147,12 +296,25 @@ private final class Listener: @unchecked Sendable {
         lock.lock()
         generation += 1
         let mine = generation
-        let (oldTask, oldSession) = (task, session)
-        (task, session) = (nil, nil)
+        let (oldTasks, oldSessions) = (tasks, sessions)
+        (tasks, sessions) = ([], [])
         lock.unlock()
-        oldTask?.cancel()
-        oldSession?.shutdown()
-        mailbox.begin(mine, "idle")
+        oldTasks.forEach { $0.cancel() }
+        oldSessions.forEach { $0.shutdown() }
+        mailbox.begin(mine, [Source.mic.rawValue], "idle")
+    }
+
+    /// What is said when a source fails: the permission that is off has its own words.
+    private static func failure(of error: Error) -> String {
+        let ns = error as NSError
+        let sck = ns.domain == SCStreamErrorDomain
+        if sck && ns.code == SCStreamError.userDeclined.rawValue {
+            return "error:Recording the sound of this Mac is off. Allow KaleidoCraft in System Settings > Privacy & Security > Screen & System Audio Recording."
+        }
+        if sck && ns.code == SCStreamError.userStopped.rawValue {
+            return "error:Recording the sound of this Mac was stopped from the macOS sharing control. Switch the telop off and on again to listen again."
+        }
+        return "error:\(error.localizedDescription)"
     }
 
     private func microphoneAllowed() async -> Bool {
@@ -163,59 +325,62 @@ private final class Listener: @unchecked Sendable {
         }
     }
 
-    /// Make the session the current one, unless a newer start or a stop came first.
+    /// Make the session a current one, unless a newer start or a stop came first.
     private func publish(_ session: Session, _ generation: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard self.generation == generation else { return false }
-        self.session = session
+        sessions.append(session)
         return true
     }
 
-    private func report(_ status: String, _ generation: Int) {
-        mailbox.set(generation, status)
+    private func report(_ status: String, _ source: Source, _ generation: Int) {
+        mailbox.set(generation, source.rawValue, status)
     }
 
-    private func run(_ localeID: String, _ generation: Int) async throws {
-        report("preparing:Waiting for microphone access", generation)
-        guard await microphoneAllowed() else {
-            report("error:Microphone access is off. Allow KaleidoCraft in System Settings > Privacy & Security > Microphone.", generation)
-            return
+    private func run(_ source: Source, _ localeID: String, _ generation: Int) async throws {
+        if source == .mic {
+            report("preparing:Waiting for microphone access", source, generation)
+            guard await microphoneAllowed() else {
+                report("error:Microphone access is off. Allow KaleidoCraft in System Settings > Privacy & Security > Microphone.", source, generation)
+                return
+            }
         }
         let wanted = localeID.isEmpty ? Locale.current : Locale(identifier: localeID)
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) else {
-            report("error:Speech recognition does not know this language (\(wanted.identifier)).", generation)
+            report("error:Speech recognition does not know this language (\(wanted.identifier)).", source, generation)
             return
         }
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-            report("preparing:Downloading the speech model", generation)
+            report("preparing:Downloading the speech model", source, generation)
             try await request.downloadAndInstall()
         }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-            report("error:Speech recognition has no audio format it can use.", generation)
+            report("error:Speech recognition has no audio format it can use.", source, generation)
             return
         }
         let (stream, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
-        let session = Session(analyzer: SpeechAnalyzer(modules: [transcriber]), input: input)
-        let micFormat = session.engine.inputNode.outputFormat(forBus: 0)
-        guard micFormat.sampleRate > 0, let converter = AVAudioConverter(from: micFormat, to: format) else {
-            report("error:No microphone is available.", generation)
-            return
-        }
-        session.engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
-            let room = AVAudioFrameCount(Double(buffer.frameLength) * format.sampleRate / micFormat.sampleRate) + 16
-            guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: room) else { return }
-            var given = false
-            var failure: NSError?
-            converter.convert(to: out, error: &failure) { _, state in
-                if given { state.pointee = .noDataNow; return nil }
-                given = true
-                state.pointee = .haveData
-                return buffer
+        let session = Session(source: source, analyzer: SpeechAnalyzer(modules: [transcriber]), input: input)
+        let feeder = Feeder(target: format, input: input)
+        switch source {
+        case .mic:
+            guard let engine = session.engine else { return }
+            let micFormat = engine.inputNode.outputFormat(forBus: 0)
+            guard micFormat.sampleRate > 0 else {
+                report("error:No microphone is available.", source, generation)
+                return
             }
-            if failure == nil { input.yield(AnalyzerInput(buffer: out)) }
+            engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in feeder.feed(buffer) }
+        case .system:
+            session.system = SystemAudio(
+                handler: { feeder.feed($0) },
+                onStop: { [weak session, self] error in
+                    // This source ends; the other one, when there is one, keeps going.
+                    report(Self.failure(of: error), .system, generation)
+                    session?.shutdown()
+                })
         }
-        // From here on the session owns the microphone, and whatever way out this function
+        // From here on the session owns its source, and whatever way out this function
         // takes ends the session.
         defer { session.shutdown() }
         guard publish(session, generation) else { throw CancellationError() }
@@ -226,9 +391,12 @@ private final class Listener: @unchecked Sendable {
             }
         }
         session.attach(reader)
-        try session.start()
+        switch source {
+        case .mic: try session.start()
+        case .system: try await session.system?.start()
+        }
         try await session.analyzer.start(inputSequence: stream)
-        report("listening", generation)
+        report("listening", source, generation)
         try await reader.value
     }
 }
@@ -248,9 +416,9 @@ public func kc_captions_available() -> Bool {
 }
 
 @_cdecl("kc_captions_start")
-public func kc_captions_start(_ locale: UnsafePointer<CChar>) {
+public func kc_captions_start(_ locale: UnsafePointer<CChar>, _ source: Int32) {
     #if !KC_STUB
-    if #available(macOS 26.0, *) { listener.start(String(cString: locale)) }
+    if #available(macOS 26.0, *) { listener.start(String(cString: locale), source) }
     #endif
 }
 

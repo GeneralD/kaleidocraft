@@ -2,7 +2,7 @@
 //! the language in the preferences and the menu-bar item. The Telop tab is in `telop_tab`.
 
 use super::App;
-use crate::captions::State;
+use crate::captions::{Source, State};
 use super::gallery::heading;
 use crate::theme::pal;
 use eframe::egui::{self, RichText};
@@ -11,21 +11,26 @@ use std::time::Instant;
 /// The languages offered: what is shown, and the locale it stands for.
 const LANGUAGES: [(&str, &str); 3] = [("Same as this Mac", ""), ("Japanese", "ja-JP"), ("English", "en-US")];
 
+const SOURCES: [(&str, Source); 3] = [("My microphone", Source::Mic), ("Other people", Source::Others), ("Both", Source::Both)];
+
 impl App {
     /// Follow the setting, and take in what was heard since the last call.
     pub(super) fn pump_captions(&mut self) {
+        self.captions.set_source(self.settings.captions_source);
         self.captions.set_locale(&self.settings.captions_language);
         self.captions.set_style(&self.settings.captions_style);
+        self.captions.set_layout(crate::captions::Layout { mode: self.settings.captions_mode, width_pct: self.settings.captions_width, align: self.settings.captions_align });
         self.captions.set_on(self.settings.captions);
         self.captions.pump(Instant::now());
         // A failure is said once wherever the person is, not only on the Telop tab (the menu bar can switch the captions on).
         let failure = match self.captions.state() {
-            State::Failed(why) => Some(why),
+            State::Failed(why) => Some(format!("Captions stopped: {why}")),
+            State::Partial(why) => Some(format!("Part of the captions stopped: {why}")),
             _ => None,
         };
         if failure != self.captions_failure {
-            if let Some(why) = &failure {
-                self.say_error(format!("Captions stopped: {why}"));
+            if let Some(said) = &failure {
+                self.say_error(said.clone());
             }
             self.captions_failure = failure;
         }
@@ -121,7 +126,16 @@ impl App {
                 }
             });
         });
-        ui.add(egui::Label::new(RichText::new("Recognized on this Mac with the microphone; the voice never leaves it. Switch the telop on in the Telop tab or from the menu bar.").size(12.0).color(pal().muted)).wrap());
+        ui.horizontal(|ui| {
+            ui.label("Listen to");
+            SOURCES.iter().for_each(|(label, source)| {
+                if ui.selectable_label(self.settings.captions_source == *source, *label).clicked() {
+                    self.settings.captions_source = *source;
+                    self.save_settings();
+                }
+            });
+        });
+        ui.add(egui::Label::new(RichText::new("\"Other people\" is the sound this Mac plays, such as the others in a Meet call (it asks for Screen & System Audio Recording access). Recognized on this Mac; the voice never leaves it. Switch the telop on in the Telop tab or from the menu bar.").size(12.0).color(pal().muted)).wrap());
         ui.add_space(16.0);
     }
 }
@@ -278,7 +292,7 @@ mod tests {
         app.settings.captions = true;
         app.pump_captions();
         app.pump_captions();
-        assert_eq!(app.captions_failure.as_deref(), Some("microphone denied"));
+        assert_eq!(app.captions_failure.as_deref(), Some("Captions stopped: microphone denied"));
         assert_eq!(app.messages.texts().len(), 1, "said once");
         app.settings.captions = false;
         app.pump_captions();

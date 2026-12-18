@@ -10,6 +10,7 @@
 mod mac;
 pub mod styles;
 
+use serde::{Deserialize, Serialize};
 use styles::{Style, style_of};
 
 use std::time::{Duration, Instant};
@@ -18,6 +19,93 @@ use std::time::{Duration, Instant};
 pub const HOLD: Duration = Duration::from_secs(4);
 /// The telop shows at most this many characters: the end of what was said.
 const MAX_CHARS: usize = 56;
+
+/// How the words reach the picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Fixed at the bottom, the last words for a few seconds.
+    #[default]
+    Subtitle,
+    /// Niconico style: every settled sentence crosses the picture from right to left, in its own row.
+    Scroll,
+}
+
+/// Where in the picture's width the telop sits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+/// What the captions listen to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// The microphone: what the person says.
+    #[default]
+    Mic,
+    /// The sound this computer plays: the other people on a call.
+    Others,
+    /// Both, each recognized on its own.
+    Both,
+}
+
+/// The least and the most of the picture's width the telop may use, in percent.
+pub const WIDTH_RANGE: std::ops::RangeInclusive<u8> = 20..=100;
+/// What the telop used before the width was a setting.
+pub const DEFAULT_WIDTH: u8 = 90;
+
+/// How the telop is laid out on the picture: the mode, and the range of the width it keeps to
+/// (for a video call that shows only a part of the picture).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub mode: Mode,
+    /// Percent of the picture's width; kept within [`WIDTH_RANGE`].
+    pub width_pct: u8,
+    pub align: Align,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self { mode: Mode::Subtitle, width_pct: DEFAULT_WIDTH, align: Align::Center }
+    }
+}
+
+impl Layout {
+    /// The part of a `width`-pixel picture the telop keeps to: where it starts and how wide it is.
+    fn region(&self, width: usize) -> (usize, usize) {
+        let pct = self.width_pct.clamp(*WIDTH_RANGE.start(), *WIDTH_RANGE.end()) as usize;
+        let wide = (width * pct / 100).max(1).min(width.max(1));
+        let start = match self.align {
+            Align::Left => 0,
+            Align::Center => (width.saturating_sub(wide)) / 2,
+            Align::Right => width.saturating_sub(wide),
+        };
+        (start, wide)
+    }
+}
+
+impl Layout {
+    /// Where the subtitle goes: the corner of the bitmap, and the columns it may cover. Along the
+    /// bottom, a little above the edge, in the range and on its side.
+    fn subtitle_place(&self, bitmap: &Bitmap, width: usize, height: usize) -> ((i64, i64), (i64, i64)) {
+        let (start, wide) = self.region(width);
+        let slack = wide as i64 - bitmap.width as i64;
+        let x = start as i64
+            + match self.align {
+                Align::Left => 0,
+                Align::Center => slack / 2,
+                Align::Right => slack,
+            };
+        let h = bitmap.height.min(height);
+        let y = height.saturating_sub(h + height / 20) as i64;
+        ((x, y), (start as i64, (start + wide) as i64))
+    }
+}
 
 /// One piece of recognized speech. `done` marks a settled sentence; until then it may be reworded.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +121,8 @@ pub enum State {
     /// Getting ready: asking for the microphone, fetching the language model.
     Preparing(String),
     Listening,
+    /// Listening, but one of two sources has failed (the other keeps going).
+    Partial(String),
     Failed(String),
 }
 
@@ -40,8 +130,8 @@ pub enum State {
 pub trait Hearing {
     /// Whether this computer can recognize speech on its own (macOS 26 or later).
     fn available(&self) -> bool;
-    /// Begin listening in `locale` ("ja-JP"); empty is the language the computer is set to.
-    fn start(&mut self, locale: &str) -> Result<(), String>;
+    /// Begin listening to `source` in `locale` ("ja-JP"); empty is the language the computer is set to.
+    fn start(&mut self, locale: &str, source: Source) -> Result<(), String>;
     fn stop(&mut self);
     /// Everything recognized since the last call, oldest first.
     fn poll(&mut self) -> Vec<Heard>;
@@ -64,11 +154,12 @@ pub trait Painter {
     fn paint(&self, text: &str, max_width: usize, font_px: usize, style: &Style) -> Option<Bitmap>;
 }
 
-/// The recognizer's status line as a [`State`]: "listening", "preparing:<what>" or "error:<why>".
+/// The recognizer's status line as a [`State`]: "listening", "preparing:<what>", "partial:<why>" or "error:<why>".
 pub fn parsed_status(line: &str) -> State {
     match line.split_once(':') {
         Some(("preparing", what)) => State::Preparing(what.to_string()),
         Some(("error", why)) => State::Failed(why.to_string()),
+        Some(("partial", why)) => State::Partial(why.to_string()),
         _ if line == "listening" => State::Listening,
         // "idle" right after a start is the moment before the listener reports in.
         _ => State::Preparing("Starting".into()),
@@ -99,17 +190,78 @@ fn tail(text: &str) -> &str {
         .map_or(&text[start..], |i| text[i..].trim_start())
 }
 
+/// How long a comment takes to cross the width of the telop's range.
+const SCROLL: Duration = Duration::from_secs(6);
+/// A comment that has not got a row yet is kept waiting for one this long.
+const UNSEEN: Duration = Duration::from_secs(12);
+/// A comment is one line however long: the painter only wraps beyond this width.
+const SINGLE_LINE: usize = 1 << 20;
+/// Comments older than this are forgotten whatever happens.
+const KEEP: Duration = Duration::from_secs(40);
+/// At most this many comments wait to be drawn.
+const MAX_COMMENTS: usize = 40;
+
+/// One settled sentence on its way across the picture (Niconico style).
+struct Comment {
+    text: String,
+    born: Instant,
+    /// The row it travels in; none while it waits for a row to be free. It starts to move, and `born`
+    /// is set again, when it gets one.
+    lane: Option<usize>,
+    /// How long it is on screen from `born`, as of the last time it was drawn.
+    ends: Option<Duration>,
+    drawn: Option<Rendered>,
+}
+
+/// A comment as a picture, for one range width, font size and look.
+struct Rendered {
+    wrap: usize,
+    font: usize,
+    style: &'static str,
+    bitmap: Option<Bitmap>,
+}
+
+impl Comment {
+    /// Whether it is still waiting for a row or crossing the picture. One decision for the caller that
+    /// asks whether anything is on screen and for the drawing alike.
+    fn alive(&self, now: Instant) -> bool {
+        let age = now.saturating_duration_since(self.born);
+        match (self.lane, self.ends) {
+            (Some(_), Some(ends)) => age < ends,
+            _ => age < UNSEEN,
+        }
+    }
+
+    /// How many widths of the telop's range it has gone since it started: every comment moves
+    /// at the same speed, whatever the range or the picture is.
+    fn travelled(&self, now: Instant) -> f32 {
+        now.saturating_duration_since(self.born).as_secs_f32() / SCROLL.as_secs_f32()
+    }
+}
+
 /// Where the telop's words and timing live.
 #[derive(Default)]
 struct Telop {
     text: String,
     at: Option<Instant>,
+    comments: Vec<Comment>,
 }
 
 impl Telop {
     fn hear(&mut self, heard: Heard, now: Instant) {
+        if heard.done && !heard.text.trim().is_empty() {
+            self.comments.retain(|c| now.saturating_duration_since(c.born) < KEEP);
+            if self.comments.len() >= MAX_COMMENTS {
+                self.comments.remove(0);
+            }
+            self.comments.push(Comment { text: heard.text.trim().to_string(), born: now, lane: None, ends: None, drawn: None });
+        }
         self.text = heard.text;
         self.at = Some(now);
+    }
+
+    fn scrolling(&self, now: Instant) -> bool {
+        self.comments.iter().any(|c| c.alive(now))
     }
 
     /// The words on screen at `now`, or `None` once they have been up long enough.
@@ -124,7 +276,8 @@ impl Telop {
 struct Drawn {
     text: String,
     style: &'static str,
-    width: usize,
+    /// The width the text was wrapped to.
+    wrap: usize,
     font: usize,
     bitmap: Option<Bitmap>,
 }
@@ -134,7 +287,9 @@ pub struct Captions {
     painter: Box<dyn Painter>,
     on: bool,
     locale: String,
+    source: Source,
     style: &'static Style,
+    layout: Layout,
     /// Why listening could not begin, until the next start.
     refused: Option<String>,
     telop: Telop,
@@ -143,7 +298,7 @@ pub struct Captions {
 
 impl Captions {
     pub fn new(hearing: Box<dyn Hearing>, painter: Box<dyn Painter>) -> Self {
-        Self { hearing, painter, on: false, locale: String::new(), style: style_of(""), refused: None, telop: Telop::default(), drawn: None }
+        Self { hearing, painter, on: false, locale: String::new(), source: Source::default(), style: style_of(""), layout: Layout::default(), refused: None, telop: Telop::default(), drawn: None }
     }
 
     /// This computer's own recognizer and the system font.
@@ -177,6 +332,21 @@ impl Captions {
         }
     }
 
+    /// What to listen to. A change made while listening takes effect at once.
+    pub fn set_source(&mut self, source: Source) {
+        if source == self.source {
+            return;
+        }
+        self.source = source;
+        // What the other source said must not stay on the picture.
+        self.telop = Telop::default();
+        self.drawn = None;
+        if self.on {
+            self.hearing.stop();
+            self.begin();
+        }
+    }
+
     /// Start or stop listening. Starting twice, or stopping when off, changes nothing.
     pub fn set_on(&mut self, on: bool) {
         if on == self.on {
@@ -195,7 +365,7 @@ impl Captions {
     }
 
     fn begin(&mut self) {
-        self.refused = self.hearing.start(&self.locale).err();
+        self.refused = self.hearing.start(&self.locale, self.source).err();
     }
 
     pub fn state(&mut self) -> State {
@@ -222,52 +392,133 @@ impl Captions {
         self.style = style_of(id);
     }
 
-    /// A picture with `text` on it in the look of `style`, as the telop would be: for the cards that show the looks.
+    /// Choose the mode and the range of width the telop keeps to.
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.layout = layout;
+    }
+
+    /// A picture with `text` on it in the look of `style`, in the range and on the side that are set, as the telop would be: for the cards that show the looks.
     pub fn sample(&self, style: &Style, text: &str, mut rgb: Vec<u8>, width: usize, height: usize) -> Vec<u8> {
         let font = (height / 9).clamp(12, 64);
-        if let Some(bitmap) = self.painter.paint(text, width * 9 / 10, font, style) {
-            blend(&mut rgb, width, height, &bitmap, false);
+        let (_, wide) = self.layout.region(width);
+        if let Some(bitmap) = self.painter.paint(text, wide, font, style) {
+            let (at, columns) = self.layout.subtitle_place(&bitmap, width, height);
+            put(&mut rgb, width, height, &bitmap, at, columns, false);
         }
         rgb
     }
 
     /// Whether there are words on screen at `now`.
     pub fn showing(&self, now: Instant) -> bool {
-        self.on && self.telop.shown(now).is_some()
+        self.on
+            && match self.layout.mode {
+                Mode::Subtitle => self.telop.shown(now).is_some(),
+                Mode::Scroll => self.telop.scrolling(now),
+            }
     }
 
-    /// Put the telop on the bottom of `rgb` (a `width` × `height` picture) while it is due.
+    /// Put the telop on `rgb` (a `width` × `height` picture) while it is due: the last words at the
+    /// bottom, or the comments crossing it.
     /// `mirrored` draws the letters reversed, for a picture that will be shown in a mirror:
     /// the mirror then turns them the right way round.
     pub fn over(&mut self, rgb: &mut [u8], width: usize, height: usize, now: Instant, mirrored: bool) {
+        match self.layout.mode {
+            Mode::Subtitle => self.subtitle(rgb, width, height, now, mirrored),
+            Mode::Scroll => self.scroll(rgb, width, height, now, mirrored),
+        }
+    }
+
+    fn subtitle(&mut self, rgb: &mut [u8], width: usize, height: usize, now: Instant, mirrored: bool) {
         let Some(text) = self.telop.shown(now).map(str::to_owned) else { return };
         let font = (height / 18).clamp(16, 64);
         let style = self.style;
-        let stale = self.drawn.as_ref().is_none_or(|d| d.text != text || d.width != width || d.font != font || d.style != style.id);
+        // The default range is what the telop always used: nine tenths of the width, in the middle.
+        let (_, wrap) = self.layout.region(width);
+        let stale = self.drawn.as_ref().is_none_or(|d| d.text != text || d.wrap != wrap || d.font != font || d.style != style.id);
         if stale {
-            let bitmap = self.painter.paint(&text, width * 9 / 10, font, style);
-            self.drawn = Some(Drawn { text, style: style.id, width, font, bitmap });
+            let bitmap = self.painter.paint(&text, wrap, font, style);
+            self.drawn = Some(Drawn { text, style: style.id, wrap, font, bitmap });
         }
         if let Some(Drawn { bitmap: Some(bitmap), .. }) = &self.drawn {
-            blend(rgb, width, height, bitmap, mirrored);
+            let (at, columns) = self.layout.subtitle_place(bitmap, width, height);
+            put(rgb, width, height, bitmap, at, columns, mirrored);
         }
+    }
+
+    fn scroll(&mut self, rgb: &mut [u8], width: usize, height: usize, now: Instant, mirrored: bool) {
+        let font = (height / 16).clamp(14, 56);
+        let style = self.style;
+        let (start, wide) = self.layout.region(width);
+        let (left, right) = (start as i64, (start + wide) as i64);
+        let painter = &self.painter;
+        let comments = &mut self.telop.comments;
+        // What has crossed over, or waited too long for a row, goes before anything is drawn.
+        comments.retain(|c| c.alive(now));
+        comments.iter_mut().for_each(|c| {
+            let stale = c.drawn.as_ref().is_none_or(|d| d.wrap != SINGLE_LINE || d.font != font || d.style != style.id);
+            if stale {
+                c.drawn = Some(Rendered { wrap: SINGLE_LINE, font, style: style.id, bitmap: painter.paint(&c.text, SINGLE_LINE, font, style) });
+            }
+            // A longer comment takes longer to cross, so that every comment moves at the same speed.
+            c.ends = c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map(|b| SCROLL.mul_f32((wide + b.width) as f32 / wide as f32));
+        });
+        comments.retain(|c| c.ends.is_some());
+        // Every row is as high as one line is, so that a row never reaches into the next.
+        let stride = font * 2;
+        let lanes = (height * 17 / 20 / stride).max(1);
+        // Where the tail of a comment has got to.
+        let tail = |c: &Comment| -> i64 {
+            let bw = c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map_or(0, |b| b.width) as i64;
+            right - (c.travelled(now) * wide as f32) as i64 + bw
+        };
+        // A comment waits until a row has room at the right edge, and starts there and then.
+        let waiting: Vec<usize> = (0..comments.len()).filter(|&n| comments[n].lane.is_none()).collect();
+        waiting.into_iter().for_each(|n| {
+            let last = |l: usize| comments.iter().filter(|c| c.lane == Some(l)).map(&tail).max().unwrap_or(i64::MIN);
+            if let Some(lane) = (0..lanes).min_by_key(|&l| last(l)).filter(|&l| last(l).saturating_add(font as i64) < right) {
+                comments[n].lane = Some(lane);
+                comments[n].born = now;
+            }
+        });
+        let top = (height / 20) as i64;
+        comments.iter().for_each(|c| {
+            let (Some(lane), Some(Rendered { bitmap: Some(bitmap), .. })) = (c.lane, &c.drawn) else { return };
+            let x = right - (c.travelled(now) * wide as f32) as i64;
+            let y = top + (lane % lanes * stride) as i64;
+            if y + bitmap.height as i64 <= height as i64 {
+                put(rgb, width, height, bitmap, (x, y), (left, right), mirrored);
+            }
+        });
     }
 }
 
 /// `rgb` with `bitmap` laid on it at the bottom centre, a little above the edge, left to right
 /// reversed when `mirrored`.
+#[cfg(test)]
 fn blend(rgb: &mut [u8], width: usize, height: usize, bitmap: &Bitmap, mirrored: bool) {
+    let h = bitmap.height.min(height);
+    let x = (width as i64 - bitmap.width as i64) / 2;
+    let y = height.saturating_sub(h + height / 20) as i64;
+    put(rgb, width, height, bitmap, (x, y), (0, width as i64), mirrored);
+}
+
+/// `bitmap` laid on `rgb` with its top left corner at `at` (x, y) as the viewer sees the picture,
+/// only where the column lies in `columns` (from, up to) and in the picture. When `mirrored`, the
+/// viewer sees the picture in a mirror: every column is then put at the place the mirror turns into
+/// the viewer's one, which draws the letters reversed in the picture itself.
+fn put(rgb: &mut [u8], width: usize, height: usize, bitmap: &Bitmap, at: (i64, i64), columns: (i64, i64), mirrored: bool) {
     if bitmap.width == 0 || bitmap.height == 0 || rgb.len() != width * height * 3 || bitmap.rgba.len() != bitmap.width * bitmap.height * 4 {
         return;
     }
-    let (w, h) = (bitmap.width.min(width), bitmap.height.min(height));
-    let (x0, from_x) = ((width - w) / 2, (bitmap.width - w) / 2);
-    let y0 = height.saturating_sub(h + height / 20);
-    (0..h).for_each(|row| {
-        (0..w).for_each(|col| {
-            let across = col + from_x;
-            let s = (row * bitmap.width + if mirrored { bitmap.width - 1 - across } else { across }) * 4;
-            let d = ((y0 + row) * width + x0 + col) * 3;
+    let (x, y) = at;
+    let first = columns.0.max(0).max(x);
+    let last = columns.1.min(width as i64).min(x + bitmap.width as i64);
+    (0..bitmap.height as i64).filter(|row| (0..height as i64).contains(&(y + row))).for_each(|row| {
+        (first..last).for_each(|seen| {
+            let col = (seen - x) as usize;
+            let s = (row as usize * bitmap.width + col) * 4;
+            let at = if mirrored { width as i64 - 1 - seen } else { seen } as usize;
+            let d = ((y + row) as usize * width + at) * 3;
             let behind = 255 - u32::from(bitmap.rgba[s + 3]);
             (0..3).for_each(|c| rgb[d + c] = (u32::from(bitmap.rgba[s + c]) + u32::from(rgb[d + c]) * behind / 255).min(255) as u8);
         });
@@ -283,7 +534,7 @@ impl Hearing for Unavailable {
     fn available(&self) -> bool {
         false
     }
-    fn start(&mut self, _: &str) -> Result<(), String> {
+    fn start(&mut self, _: &str, _: Source) -> Result<(), String> {
         Ok(())
     }
     fn stop(&mut self) {}

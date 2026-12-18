@@ -2,12 +2,12 @@
 //! Wiring only — what the captions say and when is decided in the parent module.
 
 use super::styles::Style;
-use super::{Bitmap, Heard, Hearing, Painter};
+use super::{Bitmap, Heard, Hearing, Painter, Source};
 use std::ffi::{CStr, CString, c_char};
 
 unsafe extern "C" {
     fn kc_captions_available() -> bool;
-    fn kc_captions_start(locale: *const c_char);
+    fn kc_captions_start(locale: *const c_char, source: i32);
     fn kc_captions_stop();
     fn kc_captions_poll(buffer: *mut c_char, capacity: i32, done: *mut bool) -> i32;
     fn kc_captions_status(buffer: *mut c_char, capacity: i32) -> i32;
@@ -41,10 +41,10 @@ impl Hearing for Speech {
         unsafe { kc_captions_available() }
     }
 
-    fn start(&mut self, locale: &str) -> Result<(), String> {
+    fn start(&mut self, locale: &str, source: Source) -> Result<(), String> {
         let locale = CString::new(locale).map_err(|_| "The language in the settings is not valid. Pick one again.".to_string())?;
         // SAFETY: the string outlives the call, and Swift copies what it keeps.
-        unsafe { kc_captions_start(locale.as_ptr()) };
+        unsafe { kc_captions_start(locale.as_ptr(), source as i32) };
         Ok(())
     }
 
@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_language_name_with_a_nul_is_refused_not_started() {
-        let refused = Speech.start("ja\0JP").expect_err("a NUL cannot be passed on");
+        let refused = Speech.start("ja\0JP", Source::Mic).expect_err("a NUL cannot be passed on");
         assert!(refused.contains("not valid"));
     }
 
@@ -199,7 +199,7 @@ mod tests {
     #[ignore = "needs the microphone and a person speaking"]
     fn listens() {
         let mut speech = Speech;
-        assert!(speech.start(&std::env::var("KC_CAPTIONS_LOCALE").unwrap_or_default()).is_ok());
+        assert!(speech.start(&std::env::var("KC_CAPTIONS_LOCALE").unwrap_or_default(), match std::env::var("KC_CAPTIONS_SOURCE").as_deref() { Ok("others") => Source::Others, Ok("both") => Source::Both, _ => Source::Mic }).is_ok());
         let begun = std::time::Instant::now();
         let seen = (0..400)
             .flat_map(|_| {

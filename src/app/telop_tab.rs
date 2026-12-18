@@ -6,7 +6,7 @@ use super::cards::{Card, Keeper, Picked, SCENE_SHAPE, card, gap, grid, picture_a
 use super::gallery::{heading, list};
 use super::{App, Tab, stand_in};
 use crate::camera::{self, Frame};
-use crate::captions::State;
+use crate::captions::{Align, Mode, State, WIDTH_RANGE};
 use crate::captions::styles::{STYLES, style_of};
 use crate::icons;
 use crate::theme::pal;
@@ -42,10 +42,19 @@ impl App {
     /// The pictures of the cards, a few each frame until all are there: the plain sample portrait
     /// for "off" (key 0), and the portrait with a line of sample text in each look (key 1 and up).
     fn telop_thumbs(&mut self, ctx: &egui::Context) {
-        let missing: Vec<usize> = (0..=STYLES.len()).filter(|key| !self.telop_thumbs.contains_key(key)).take(THUMBS_PER_FRAME).collect();
+        // The cards show the telop in the range and on the side that are set: a change draws them again,
+        // a few each frame, while the old pictures stay until the new ones are there.
+        let layout = (self.settings.captions_width, self.settings.captions_align);
+        if self.telop_thumbs_layout != Some(layout) {
+            self.telop_thumbs_layout = Some(layout);
+            self.telop_redo = (1..=STYLES.len()).collect();
+        }
+        self.captions.set_layout(crate::captions::Layout { mode: self.settings.captions_mode, width_pct: layout.0, align: layout.1 });
+        let missing: Vec<usize> = (0..=STYLES.len()).filter(|key| !self.telop_thumbs.contains_key(key) || self.telop_redo.contains(key)).take(THUMBS_PER_FRAME).collect();
         if missing.is_empty() {
             return;
         }
+        self.telop_redo.retain(|key| !missing.contains(key));
         let (w, h, plain) = sample_picture();
         let frame = |rgb: Vec<u8>| camera::make_preview(&Frame { width: *w, height: *h, rgb });
         missing.into_iter().for_each(|key| {
@@ -108,6 +117,33 @@ impl App {
         self.settings.favorite_telops.iter().filter_map(|id| STYLES.iter().position(|s| s.id == *id)).collect()
     }
 
+    /// How the telop is laid out: subtitle or Niconico style, how much of the width it may use, and where.
+    fn telop_layout(&mut self, ui: &mut egui::Ui) {
+        let before = (self.settings.captions_mode, self.settings.captions_width, self.settings.captions_align);
+        ui.horizontal(|ui| {
+            ui.label("Display");
+            [(Mode::Subtitle, "Subtitle"), (Mode::Scroll, "Niconico")].into_iter().for_each(|(mode, label)| {
+                if ui.selectable_label(self.settings.captions_mode == mode, label).clicked() {
+                    self.settings.captions_mode = mode;
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label("Width");
+            ui.add(egui::Slider::new(&mut self.settings.captions_width, WIDTH_RANGE).suffix("%"));
+            [(Align::Left, "Left"), (Align::Center, "Centre"), (Align::Right, "Right")].into_iter().for_each(|(align, label)| {
+                if ui.selectable_label(self.settings.captions_align == align, label).clicked() {
+                    self.settings.captions_align = align;
+                }
+            });
+        });
+        ui.add(egui::Label::new(RichText::new("Keep the telop inside the part of the picture that a video call shows").size(12.0).color(pal().muted)).wrap());
+        if before != (self.settings.captions_mode, self.settings.captions_width, self.settings.captions_align) {
+            // Written once the pointer is up, not for every step of the slider.
+            self.unsaved = true;
+        }
+    }
+
     /// A grid of cards for these looks (`None` is the Off card); what was clicked, if anything.
     fn telop_cards(&mut self, ui: &mut egui::Ui, section: &str, looks: &[Option<usize>]) -> Option<(Option<usize>, Picked)> {
         let (columns, cell) = grid(ui);
@@ -145,10 +181,16 @@ impl App {
             State::Listening => {
                 ui.label(RichText::new("Listening").size(12.0).color(pal().muted));
             }
+            State::Partial(why) => {
+                ui.label(RichText::new("Listening").size(12.0).color(pal().muted));
+                ui.add(egui::Label::new(RichText::new(why).size(12.0).color(TROUBLE)).wrap());
+            }
             State::Failed(why) => {
                 ui.add(egui::Label::new(RichText::new(why).size(12.0).color(TROUBLE)).wrap());
             }
         }
+        ui.add_space(8.0);
+        self.telop_layout(ui);
         ui.add_space(8.0);
         let mut picked = None;
         list(Tab::Telop, &mut self.to_top).show(ui, |ui| {
