@@ -42,6 +42,12 @@ pub struct Settings {
     pub captions_style: String,
     /// Ids of the favorite looks of the telop, in the order they were kept.
     pub favorite_telops: Vec<String>,
+    /// How the telop is shown: fixed at the bottom, or scrolling across like Niconico comments.
+    pub captions_mode: crate::captions::Mode,
+    /// How much of the picture's width the telop may use, in percent.
+    pub captions_width: u8,
+    /// Where in that width the telop sits.
+    pub captions_align: crate::captions::Align,
     /// How a Decoy clip is played.
     pub decoy_mode: PlayMode,
     /// How many Decoy clips without a star are kept; older ones make room for new ones.
@@ -71,6 +77,9 @@ impl Default for Settings {
             captions_language: String::new(),
             captions_style: String::new(),
             favorite_telops: vec![],
+            captions_mode: crate::captions::Mode::default(),
+            captions_width: crate::captions::DEFAULT_WIDTH,
+            captions_align: crate::captions::Align::default(),
             decoy_mode: PlayMode::default(),
             decoy_keep: 10,
         }

@@ -10,6 +10,7 @@
 mod mac;
 pub mod styles;
 
+use serde::{Deserialize, Serialize};
 use styles::{Style, style_of};
 
 use std::time::{Duration, Instant};
@@ -18,6 +19,62 @@ use std::time::{Duration, Instant};
 pub const HOLD: Duration = Duration::from_secs(4);
 /// The telop shows at most this many characters: the end of what was said.
 const MAX_CHARS: usize = 56;
+
+/// How the words reach the picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Fixed at the bottom, the last words for a few seconds.
+    #[default]
+    Subtitle,
+    /// Niconico style: every settled sentence crosses the picture from right to left, in its own row.
+    Scroll,
+}
+
+/// Where in the picture's width the telop sits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+/// The least and the most of the picture's width the telop may use, in percent.
+pub const WIDTH_RANGE: std::ops::RangeInclusive<u8> = 20..=100;
+/// What the telop used before the width was a setting.
+pub const DEFAULT_WIDTH: u8 = 90;
+
+/// How the telop is laid out on the picture: the mode, and the range of the width it keeps to
+/// (for a video call that shows only a part of the picture).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub mode: Mode,
+    /// Percent of the picture's width; kept within [`WIDTH_RANGE`].
+    pub width_pct: u8,
+    pub align: Align,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self { mode: Mode::Subtitle, width_pct: DEFAULT_WIDTH, align: Align::Center }
+    }
+}
+
+impl Layout {
+    /// The part of a `width`-pixel picture the telop keeps to: where it starts and how wide it is.
+    fn region(&self, width: usize) -> (usize, usize) {
+        let pct = self.width_pct.clamp(*WIDTH_RANGE.start(), *WIDTH_RANGE.end()) as usize;
+        let wide = (width * pct / 100).max(1).min(width.max(1));
+        let start = match self.align {
+            Align::Left => 0,
+            Align::Center => (width.saturating_sub(wide)) / 2,
+            Align::Right => width.saturating_sub(wide),
+        };
+        (start, wide)
+    }
+}
 
 /// One piece of recognized speech. `done` marks a settled sentence; until then it may be reworded.
 #[derive(Clone, Debug, PartialEq)]
@@ -99,17 +156,68 @@ fn tail(text: &str) -> &str {
         .map_or(&text[start..], |i| text[i..].trim_start())
 }
 
+/// How long a comment takes to cross the width of the telop's range.
+const SCROLL: Duration = Duration::from_secs(6);
+/// A comment that has not been drawn yet is counted as on screen this long.
+const UNSEEN: Duration = Duration::from_secs(12);
+/// Comments older than this are forgotten whatever happens.
+const KEEP: Duration = Duration::from_secs(40);
+/// At most this many comments wait to be drawn.
+const MAX_COMMENTS: usize = 40;
+
+/// One settled sentence on its way across the picture (Niconico style).
+struct Comment {
+    text: String,
+    born: Instant,
+    /// The row it travels in, chosen when it is first drawn.
+    lane: Option<usize>,
+    /// How long it is on screen, known once it has been drawn.
+    span: Option<Duration>,
+    drawn: Option<Rendered>,
+}
+
+/// A comment as a picture, for one range width, font size and look.
+struct Rendered {
+    wrap: usize,
+    font: usize,
+    style: &'static str,
+    bitmap: Option<Bitmap>,
+}
+
+impl Comment {
+    fn alive(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.born) < self.span.unwrap_or(UNSEEN)
+    }
+
+    /// How far across it is, from 0 (about to enter) to 1 (gone).
+    fn progress(&self, now: Instant) -> f32 {
+        self.span.map_or(0.0, |span| now.saturating_duration_since(self.born).as_secs_f32() / span.as_secs_f32())
+    }
+}
+
 /// Where the telop's words and timing live.
 #[derive(Default)]
 struct Telop {
     text: String,
     at: Option<Instant>,
+    comments: Vec<Comment>,
 }
 
 impl Telop {
     fn hear(&mut self, heard: Heard, now: Instant) {
+        if heard.done && !heard.text.trim().is_empty() {
+            self.comments.retain(|c| now.saturating_duration_since(c.born) < KEEP);
+            if self.comments.len() >= MAX_COMMENTS {
+                self.comments.remove(0);
+            }
+            self.comments.push(Comment { text: heard.text.trim().to_string(), born: now, lane: None, span: None, drawn: None });
+        }
         self.text = heard.text;
         self.at = Some(now);
+    }
+
+    fn scrolling(&self, now: Instant) -> bool {
+        self.comments.iter().any(|c| c.alive(now))
     }
 
     /// The words on screen at `now`, or `None` once they have been up long enough.
@@ -124,7 +232,8 @@ impl Telop {
 struct Drawn {
     text: String,
     style: &'static str,
-    width: usize,
+    /// The width the text was wrapped to.
+    wrap: usize,
     font: usize,
     bitmap: Option<Bitmap>,
 }
@@ -135,6 +244,7 @@ pub struct Captions {
     on: bool,
     locale: String,
     style: &'static Style,
+    layout: Layout,
     /// Why listening could not begin, until the next start.
     refused: Option<String>,
     telop: Telop,
@@ -143,7 +253,7 @@ pub struct Captions {
 
 impl Captions {
     pub fn new(hearing: Box<dyn Hearing>, painter: Box<dyn Painter>) -> Self {
-        Self { hearing, painter, on: false, locale: String::new(), style: style_of(""), refused: None, telop: Telop::default(), drawn: None }
+        Self { hearing, painter, on: false, locale: String::new(), style: style_of(""), layout: Layout::default(), refused: None, telop: Telop::default(), drawn: None }
     }
 
     /// This computer's own recognizer and the system font.
@@ -222,6 +332,11 @@ impl Captions {
         self.style = style_of(id);
     }
 
+    /// Choose the mode and the range of width the telop keeps to.
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.layout = layout;
+    }
+
     /// A picture with `text` on it in the look of `style`, as the telop would be: for the cards that show the looks.
     pub fn sample(&self, style: &Style, text: &str, mut rgb: Vec<u8>, width: usize, height: usize) -> Vec<u8> {
         let font = (height / 9).clamp(12, 64);
@@ -233,41 +348,122 @@ impl Captions {
 
     /// Whether there are words on screen at `now`.
     pub fn showing(&self, now: Instant) -> bool {
-        self.on && self.telop.shown(now).is_some()
+        self.on
+            && match self.layout.mode {
+                Mode::Subtitle => self.telop.shown(now).is_some(),
+                Mode::Scroll => self.telop.scrolling(now),
+            }
     }
 
-    /// Put the telop on the bottom of `rgb` (a `width` × `height` picture) while it is due.
+    /// Put the telop on `rgb` (a `width` × `height` picture) while it is due: the last words at the
+    /// bottom, or the comments crossing it.
     /// `mirrored` draws the letters reversed, for a picture that will be shown in a mirror:
     /// the mirror then turns them the right way round.
     pub fn over(&mut self, rgb: &mut [u8], width: usize, height: usize, now: Instant, mirrored: bool) {
+        match self.layout.mode {
+            Mode::Subtitle => self.subtitle(rgb, width, height, now, mirrored),
+            Mode::Scroll => self.scroll(rgb, width, height, now, mirrored),
+        }
+    }
+
+    fn subtitle(&mut self, rgb: &mut [u8], width: usize, height: usize, now: Instant, mirrored: bool) {
         let Some(text) = self.telop.shown(now).map(str::to_owned) else { return };
         let font = (height / 18).clamp(16, 64);
         let style = self.style;
-        let stale = self.drawn.as_ref().is_none_or(|d| d.text != text || d.width != width || d.font != font || d.style != style.id);
+        let (start, wide) = self.layout.region(width);
+        // The default range is what the telop always used: nine tenths of the width, in the middle.
+        let wrap = wide;
+        let stale = self.drawn.as_ref().is_none_or(|d| d.text != text || d.wrap != wrap || d.font != font || d.style != style.id);
         if stale {
-            let bitmap = self.painter.paint(&text, width * 9 / 10, font, style);
-            self.drawn = Some(Drawn { text, style: style.id, width, font, bitmap });
+            let bitmap = self.painter.paint(&text, wrap, font, style);
+            self.drawn = Some(Drawn { text, style: style.id, wrap, font, bitmap });
         }
         if let Some(Drawn { bitmap: Some(bitmap), .. }) = &self.drawn {
-            blend(rgb, width, height, bitmap, mirrored);
+            let slack = wide as i64 - bitmap.width as i64;
+            let x = start as i64
+                + match self.layout.align {
+                    Align::Left => 0,
+                    Align::Center => slack / 2,
+                    Align::Right => slack,
+                };
+            let h = bitmap.height.min(height);
+            let y = height.saturating_sub(h + height / 20) as i64;
+            put(rgb, width, height, bitmap, (x, y), (start as i64, (start + wide) as i64), mirrored);
         }
+    }
+
+    fn scroll(&mut self, rgb: &mut [u8], width: usize, height: usize, now: Instant, mirrored: bool) {
+        let font = (height / 16).clamp(14, 56);
+        let style = self.style;
+        let (start, wide) = self.layout.region(width);
+        let (left, right) = (start as i64, (start + wide) as i64);
+        // A comment is one line however long: the painter only wraps beyond this.
+        let wrap = width.max(1) * 8;
+        let painter = &self.painter;
+        let comments = &mut self.telop.comments;
+        comments.iter_mut().for_each(|c| {
+            let stale = c.drawn.as_ref().is_none_or(|d| d.wrap != wrap || d.font != font || d.style != style.id);
+            if stale {
+                c.drawn = Some(Rendered { wrap, font, style: style.id, bitmap: painter.paint(&c.text, wrap, font, style) });
+            }
+            // How long it takes depends on its length, so that every comment moves at the same speed.
+            if c.span.is_none() {
+                c.span = c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map(|b| SCROLL.mul_f32((wide + b.width) as f32 / wide as f32));
+            }
+        });
+        // What cannot be drawn, and what has crossed over, goes.
+        comments.retain(|c| c.drawn.as_ref().is_some_and(|d| d.bitmap.is_some()) && c.alive(now));
+        let lane_height = |c: &Comment| c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map_or(font, |b| b.height.max(font * 5 / 4));
+        let lanes = (height * 17 / 20 / comments.first().map_or(font * 5 / 4, lane_height).max(1)).max(1);
+        // The tail of a comment, as far left as it has got.
+        let tail = |c: &Comment| -> i64 {
+            let bw = c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map_or(0, |b| b.width) as i64;
+            right - (c.progress(now) * (wide as i64 + bw) as f32) as i64 + bw
+        };
+        let order: Vec<usize> = (0..comments.len()).filter(|&n| comments[n].lane.is_none()).collect();
+        order.into_iter().for_each(|n| {
+            // The row whose last comment has left the most room at the right edge.
+            let lane = (0..lanes).min_by_key(|&l| comments.iter().filter(|c| c.lane == Some(l)).map(&tail).max().unwrap_or(i64::MIN)).unwrap_or(0);
+            comments[n].lane = Some(lane);
+        });
+        let top = (height / 20) as i64;
+        comments.iter().for_each(|c| {
+            let (Some(lane), Some(Rendered { bitmap: Some(bitmap), .. })) = (c.lane, &c.drawn) else { return };
+            let x = right - (c.progress(now) * (wide + bitmap.width) as f32) as i64;
+            let y = top + (lane % lanes * lane_height(c)) as i64;
+            if y + bitmap.height as i64 <= height as i64 {
+                put(rgb, width, height, bitmap, (x, y), (left, right), mirrored);
+            }
+        });
     }
 }
 
 /// `rgb` with `bitmap` laid on it at the bottom centre, a little above the edge, left to right
 /// reversed when `mirrored`.
 fn blend(rgb: &mut [u8], width: usize, height: usize, bitmap: &Bitmap, mirrored: bool) {
+    let h = bitmap.height.min(height);
+    let x = (width as i64 - bitmap.width as i64) / 2;
+    let y = height.saturating_sub(h + height / 20) as i64;
+    put(rgb, width, height, bitmap, (x, y), (0, width as i64), mirrored);
+}
+
+/// `bitmap` laid on `rgb` with its top left corner at `at` (x, y) as the viewer sees the picture,
+/// only where the column lies in `columns` (from, up to) and in the picture. When `mirrored`, the
+/// viewer sees the picture in a mirror: every column is then put at the place the mirror turns into
+/// the viewer's one, which draws the letters reversed in the picture itself.
+fn put(rgb: &mut [u8], width: usize, height: usize, bitmap: &Bitmap, at: (i64, i64), columns: (i64, i64), mirrored: bool) {
     if bitmap.width == 0 || bitmap.height == 0 || rgb.len() != width * height * 3 || bitmap.rgba.len() != bitmap.width * bitmap.height * 4 {
         return;
     }
-    let (w, h) = (bitmap.width.min(width), bitmap.height.min(height));
-    let (x0, from_x) = ((width - w) / 2, (bitmap.width - w) / 2);
-    let y0 = height.saturating_sub(h + height / 20);
-    (0..h).for_each(|row| {
-        (0..w).for_each(|col| {
-            let across = col + from_x;
-            let s = (row * bitmap.width + if mirrored { bitmap.width - 1 - across } else { across }) * 4;
-            let d = ((y0 + row) * width + x0 + col) * 3;
+    let (x, y) = at;
+    let first = columns.0.max(0).max(x);
+    let last = columns.1.min(width as i64).min(x + bitmap.width as i64);
+    (0..bitmap.height as i64).filter(|row| (0..height as i64).contains(&(y + row))).for_each(|row| {
+        (first..last).for_each(|seen| {
+            let col = (seen - x) as usize;
+            let s = (row as usize * bitmap.width + col) * 4;
+            let at = if mirrored { width as i64 - 1 - seen } else { seen } as usize;
+            let d = ((y + row) as usize * width + at) * 3;
             let behind = 255 - u32::from(bitmap.rgba[s + 3]);
             (0..3).for_each(|c| rgb[d + c] = (u32::from(bitmap.rgba[s + c]) + u32::from(rgb[d + c]) * behind / 255).min(255) as u8);
         });

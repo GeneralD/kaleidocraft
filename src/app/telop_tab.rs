@@ -6,7 +6,7 @@ use super::cards::{Card, Keeper, Picked, SCENE_SHAPE, card, gap, grid, picture_a
 use super::gallery::{heading, list};
 use super::{App, Tab, stand_in};
 use crate::camera::{self, Frame};
-use crate::captions::State;
+use crate::captions::{Align, Mode, State, WIDTH_RANGE};
 use crate::captions::styles::{STYLES, style_of};
 use crate::icons;
 use crate::theme::pal;
@@ -108,6 +108,32 @@ impl App {
         self.settings.favorite_telops.iter().filter_map(|id| STYLES.iter().position(|s| s.id == *id)).collect()
     }
 
+    /// How the telop is laid out: subtitle or Niconico style, how much of the width it may use, and where.
+    fn telop_layout(&mut self, ui: &mut egui::Ui) {
+        let before = (self.settings.captions_mode, self.settings.captions_width, self.settings.captions_align);
+        ui.horizontal(|ui| {
+            ui.label("Display");
+            [(Mode::Subtitle, "Subtitle"), (Mode::Scroll, "Niconico")].into_iter().for_each(|(mode, label)| {
+                if ui.selectable_label(self.settings.captions_mode == mode, label).clicked() {
+                    self.settings.captions_mode = mode;
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label("Width");
+            ui.add(egui::Slider::new(&mut self.settings.captions_width, WIDTH_RANGE).suffix("%"));
+            [(Align::Left, "Left"), (Align::Center, "Centre"), (Align::Right, "Right")].into_iter().for_each(|(align, label)| {
+                if ui.selectable_label(self.settings.captions_align == align, label).clicked() {
+                    self.settings.captions_align = align;
+                }
+            });
+        });
+        ui.add(egui::Label::new(RichText::new("Keep the telop inside the part of the picture that a video call shows").size(12.0).color(pal().muted)).wrap());
+        if before != (self.settings.captions_mode, self.settings.captions_width, self.settings.captions_align) {
+            self.save_settings();
+        }
+    }
+
     /// A grid of cards for these looks (`None` is the Off card); what was clicked, if anything.
     fn telop_cards(&mut self, ui: &mut egui::Ui, section: &str, looks: &[Option<usize>]) -> Option<(Option<usize>, Picked)> {
         let (columns, cell) = grid(ui);
@@ -149,6 +175,8 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(why).size(12.0).color(TROUBLE)).wrap());
             }
         }
+        ui.add_space(8.0);
+        self.telop_layout(ui);
         ui.add_space(8.0);
         let mut picked = None;
         list(Tab::Telop, &mut self.to_top).show(ui, |ui| {

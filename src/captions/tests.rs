@@ -585,3 +585,146 @@ fn a_sample_is_the_picture_with_the_text_on_it_and_leaves_the_picture_alone() {
     assert_eq!(*rig.styles.borrow(), [STYLES[1].id]);
     assert!(plain.iter().all(|&v| v == 0));
 }
+
+fn columns_lit(rgb: &[u8], width: usize, row: usize) -> Vec<usize> {
+    (0..width).filter(|x| rgb[(row * width + x) * 3] > 0).collect()
+}
+
+#[test]
+fn the_default_layout_is_what_the_telop_always_did() {
+    let layout = Layout::default();
+    assert_eq!((layout.mode, layout.width_pct, layout.align), (Mode::Subtitle, 90, Align::Center));
+    assert_eq!(layout.region(100), (5, 90));
+}
+
+#[test]
+fn a_range_is_kept_inside_the_limits_and_placed_by_its_side() {
+    let at = |width_pct, align| Layout { width_pct, align, ..Layout::default() }.region(100);
+    assert_eq!(at(50, Align::Left), (0, 50));
+    assert_eq!(at(50, Align::Center), (25, 50));
+    assert_eq!(at(50, Align::Right), (50, 50));
+    assert_eq!(at(0, Align::Left), (0, 20), "never narrower than the least");
+    assert_eq!(at(250, Align::Right), (0, 100), "never wider than the picture");
+}
+
+#[test]
+fn the_text_is_wrapped_to_the_range_and_a_narrower_range_draws_again() {
+    let mut rig = rig(true, false);
+    let wraps = Rc::new(RefCell::new(vec![]));
+    rig.captions.painter = Box::new(Wraps(wraps.clone()));
+    rig.captions.set_on(true);
+    say(&rig, "hello", false);
+    let now = Instant::now();
+    rig.captions.pump(now);
+    rig.captions.set_layout(Layout { width_pct: 50, ..Layout::default() });
+    rig.captions.over(&mut black(200, 100), 200, 100, now, false);
+    rig.captions.over(&mut black(200, 100), 200, 100, now, false);
+    rig.captions.set_layout(Layout { width_pct: 30, ..Layout::default() });
+    rig.captions.over(&mut black(200, 100), 200, 100, now, false);
+    assert_eq!(*wraps.borrow(), [100, 60]);
+}
+
+/// Remembers the width every drawing was wrapped to.
+struct Wraps(Shared<Vec<usize>>);
+
+impl Painter for Wraps {
+    fn paint(&self, _: &str, max_width: usize, _: usize, _: &Style) -> Option<Bitmap> {
+        self.0.borrow_mut().push(max_width);
+        Some(Bitmap { width: 8, height: 4, rgba: vec![255; 8 * 4 * 4] })
+    }
+}
+
+#[test]
+fn the_subtitle_sits_at_the_side_the_range_names_and_a_mirror_swaps_the_sides() {
+    let place = |align, mirrored| {
+        let mut rig = rig(true, false);
+        rig.captions.set_on(true);
+        say(&rig, "hi", false);
+        let now = Instant::now();
+        rig.captions.pump(now);
+        rig.captions.set_layout(Layout { width_pct: 50, align, ..Layout::default() });
+        let mut rgb = black(100, 40);
+        rig.captions.over(&mut rgb, 100, 40, now, mirrored);
+        columns_lit(&rgb, 100, 40 - 4 - 2)
+    };
+    assert_eq!(place(Align::Left, false), (0..8).collect::<Vec<_>>());
+    assert_eq!(place(Align::Right, false), (92..100).collect::<Vec<_>>());
+    assert_eq!(place(Align::Left, true), (92..100).collect::<Vec<_>>(), "the mirror puts the left side of the picture on the right of the data");
+    assert_eq!(place(Align::Right, true), (0..8).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_settled_sentence_crosses_the_picture_from_right_to_left_in_its_own_row() {
+    let mut rig = rig(true, false);
+    rig.captions.set_on(true);
+    rig.captions.set_layout(Layout { mode: Mode::Scroll, ..Layout::default() });
+    let start = Instant::now();
+    say(&rig, "first", true);
+    rig.captions.pump(start);
+    assert!(rig.captions.showing(start));
+    let mut seen = |at: Duration| {
+        let mut rgb = black(200, 100);
+        rig.captions.over(&mut rgb, 200, 100, start + at, false);
+        (0..100).flat_map(|row| columns_lit(&rgb, 200, row)).collect::<Vec<_>>()
+    };
+    // Just born: at the right edge of the range; later: further left; at the end: gone.
+    let early = seen(Duration::from_millis(100));
+    let later = seen(Duration::from_secs(3));
+    assert!(!early.is_empty() && !later.is_empty());
+    assert!(later.iter().max() < early.iter().min(), "{early:?} then {later:?}");
+    assert!(seen(Duration::from_secs(60)).is_empty());
+    assert!(!rig.captions.showing(start + Duration::from_secs(60)));
+}
+
+#[test]
+fn only_settled_sentences_scroll_and_each_gets_a_row_of_its_own() {
+    let mut rig = rig(true, false);
+    rig.captions.set_on(true);
+    rig.captions.set_layout(Layout { mode: Mode::Scroll, ..Layout::default() });
+    let start = Instant::now();
+    say(&rig, "still being said", false);
+    rig.captions.pump(start);
+    assert!(!rig.captions.showing(start), "a sentence that may still change does not scroll");
+    say(&rig, "one", true);
+    say(&rig, "two", true);
+    rig.captions.pump(start);
+    let mut rgb = black(200, 100);
+    rig.captions.over(&mut rgb, 200, 100, start + Duration::from_millis(500), false);
+    let rows: Vec<usize> = (0..100).filter(|&row| !columns_lit(&rgb, 200, row).is_empty()).collect();
+    assert_eq!(rows.len(), 8, "two bands of four rows that do not overlap: {rows:?}");
+}
+
+#[test]
+fn comments_keep_to_the_range_and_start_at_its_right_edge() {
+    let mut rig = rig(true, false);
+    rig.captions.set_on(true);
+    rig.captions.set_layout(Layout { mode: Mode::Scroll, width_pct: 50, align: Align::Left, ..Layout::default() });
+    let start = Instant::now();
+    say(&rig, "x", true);
+    rig.captions.pump(start);
+    (0..60).for_each(|tenth| {
+        let mut rgb = black(200, 100);
+        rig.captions.over(&mut rgb, 200, 100, start + Duration::from_millis(tenth * 100), false);
+        let beyond = (0..100).flat_map(|row| columns_lit(&rgb, 200, row)).filter(|&x| x >= 100).count();
+        assert_eq!(beyond, 0, "at {tenth}");
+    });
+}
+
+#[test]
+fn a_comment_that_cannot_be_drawn_is_dropped_and_switching_off_clears_them() {
+    let mut rig = rig(true, true);
+    rig.captions.set_on(true);
+    rig.captions.set_layout(Layout { mode: Mode::Scroll, ..Layout::default() });
+    let now = Instant::now();
+    say(&rig, "nothing", true);
+    rig.captions.pump(now);
+    rig.captions.over(&mut black(200, 100), 200, 100, now, false);
+    assert!(!rig.captions.showing(now));
+    let mut rig = self::rig(true, false);
+    rig.captions.set_on(true);
+    rig.captions.set_layout(Layout { mode: Mode::Scroll, ..Layout::default() });
+    say(&rig, "bye", true);
+    rig.captions.pump(now);
+    rig.captions.set_on(false);
+    assert!(!rig.captions.showing(now));
+}
