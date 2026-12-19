@@ -97,7 +97,8 @@ private final class Feeder: @unchecked Sendable {
         self.input = input
     }
 
-    func feed(_ buffer: AVAudioPCMBuffer) {
+    func feed(_ original: AVAudioPCMBuffer) {
+        let buffer = Self.firstChannel(of: original)
         if converter == nil || from != buffer.format {
             converter = AVAudioConverter(from: buffer.format, to: target)
             from = buffer.format
@@ -114,6 +115,23 @@ private final class Feeder: @unchecked Sendable {
             return buffer
         }
         if failure == nil { input.yield(AnalyzerInput(buffer: out)) }
+    }
+
+    /// The voice-processed microphone can arrive with more than two channels (the voice first, the
+    /// rest being what the processing works with), and no downmix is defined for those: take the
+    /// first channel alone. Anything with one or two channels is left to the converter.
+    private static func firstChannel(of buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+        guard buffer.format.channelCount > 2,
+              let source = buffer.floatChannelData,
+              let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: buffer.format.sampleRate, channels: 1, interleaved: false),
+              let out = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength),
+              let destination = out.floatChannelData else { return buffer }
+        // A non-interleaved buffer keeps each channel apart; an interleaved one is spread by `stride`.
+        let stride = buffer.stride
+        let frames = Int(buffer.frameLength)
+        (0..<frames).forEach { destination[0][$0] = source[0][$0 * stride] }
+        out.frameLength = buffer.frameLength
+        return out
     }
 }
 
@@ -325,6 +343,17 @@ private final class Listener: @unchecked Sendable {
         }
     }
 
+    /// Ask the system to take out of the microphone what this Mac itself plays. Without it the
+    /// microphone hears the speakers, and the other people on a call come up as "my" words. It
+    /// is what a call app does for its own microphone; it must be set before the format is read
+    /// and before the engine starts. Other audio is left at its volume. If the system refuses,
+    /// the plain microphone is used, as before.
+    private static func cancelEcho(on engine: AVAudioEngine) {
+        guard (try? engine.inputNode.setVoiceProcessingEnabled(true)) != nil else { return }
+        engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+            AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+    }
+
     /// Make the session a current one, unless a newer start or a stop came first.
     private func publish(_ session: Session, _ generation: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
@@ -365,6 +394,7 @@ private final class Listener: @unchecked Sendable {
         switch source {
         case .mic:
             guard let engine = session.engine else { return }
+            Self.cancelEcho(on: engine)
             let micFormat = engine.inputNode.outputFormat(forBus: 0)
             guard micFormat.sampleRate > 0 else {
                 report("error:No microphone is available.", source, generation)
