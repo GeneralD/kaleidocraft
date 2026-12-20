@@ -346,12 +346,18 @@ private final class Listener: @unchecked Sendable {
     /// Ask the system to take out of the microphone what this Mac itself plays. Without it the
     /// microphone hears the speakers, and the other people on a call come up as "my" words. It
     /// is what a call app does for its own microphone; it must be set before the format is read
-    /// and before the engine starts. Other audio is left at its volume. If the system refuses,
-    /// the plain microphone is used, as before.
-    private static func cancelEcho(on engine: AVAudioEngine) {
-        guard (try? engine.inputNode.setVoiceProcessingEnabled(true)) != nil else { return }
-        engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
-            AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+    /// and before the engine starts. Other-audio ducking is kept to the minimum the API exposes.
+    /// If the system refuses, returns the error so the caller can record the fallback to the plain
+    /// microphone.
+    private static func cancelEcho(on engine: AVAudioEngine) -> Error? {
+        do {
+            try engine.inputNode.setVoiceProcessingEnabled(true)
+            engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+            return nil
+        } catch {
+            return error
+        }
     }
 
     /// Make the session a current one, unless a newer start or a stop came first.
@@ -394,7 +400,9 @@ private final class Listener: @unchecked Sendable {
         switch source {
         case .mic:
             guard let engine = session.engine else { return }
-            Self.cancelEcho(on: engine)
+            if let error = Self.cancelEcho(on: engine) {
+                fputs("captions: voice processing unavailable (\(error.localizedDescription)); using raw microphone\n", stderr)
+            }
             let micFormat = engine.inputNode.outputFormat(forBus: 0)
             guard micFormat.sampleRate > 0 else {
                 report("error:No microphone is available.", source, generation)
