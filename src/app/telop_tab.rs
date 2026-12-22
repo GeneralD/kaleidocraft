@@ -49,7 +49,7 @@ impl App {
             self.telop_thumbs_layout = Some(layout);
             self.telop_redo = (1..=STYLES.len()).collect();
         }
-        self.captions.set_layout(crate::captions::Layout { mode: self.settings.captions_mode, width_pct: layout.0, align: layout.1 });
+        self.captions.set_layout(crate::captions::Layout { mode: self.settings.captions_mode, width_pct: layout.0, align: layout.1, ..Default::default() });
         let missing: Vec<usize> = (0..=STYLES.len()).filter(|key| !self.telop_thumbs.contains_key(key) || self.telop_redo.contains(key)).take(THUMBS_PER_FRAME).collect();
         if missing.is_empty() {
             return;

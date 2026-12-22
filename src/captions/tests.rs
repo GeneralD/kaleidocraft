@@ -564,7 +564,7 @@ fn the_telop_is_drawn_in_the_chosen_look_and_a_new_look_redraws_it() {
     shown_once(&mut rig, now);
     shown_once(&mut rig, now);
     assert_eq!(*rig.styles.borrow(), [STYLES[0].id], "drawn once while nothing changes");
-    rig.captions.set_style("news");
+    rig.captions.set_style(Speaker::Me, "news");
     shown_once(&mut rig, now);
     assert_eq!(*rig.styles.borrow(), [STYLES[0].id, "news"]);
 }
@@ -837,7 +837,11 @@ fn rows_are_as_far_apart_as_one_line_whatever_the_height_of_a_picture() {
     let mut rgb = black(200, 100);
     rig.captions.over(&mut rgb, 200, 100, start + Duration::from_millis(500), false);
     let rows: Vec<usize> = (0..100).filter(|&row| !columns_lit(&rgb, 200, row).is_empty()).collect();
-    assert_eq!((rows[0], rows[4]), (5, 33), "the second starts a full stride (twice the font) below the first");
+    // Two bands of four rows, each at the top of a row: rows start five pixels down and a full
+    // stride (twice the font, 28 pixels) apart. Which rows they get is left to chance.
+    let tops = [rows[0], rows[4]];
+    assert!(tops.iter().all(|&top| top.checked_sub(5).is_some_and(|d| d % 28 == 0)), "{rows:?}");
+    assert_ne!(tops[0], tops[1], "{rows:?}");
 }
 
 #[test]
@@ -871,3 +875,5 @@ fn a_sample_is_laid_out_in_the_range_and_on_the_side_that_are_set() {
     assert_eq!(place(Align::Left), (0..8).collect::<Vec<_>>());
     assert_eq!(place(Align::Right), (92..100).collect::<Vec<_>>());
 }
+
+mod speakers;

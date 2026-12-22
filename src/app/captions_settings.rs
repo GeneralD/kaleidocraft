@@ -18,8 +18,9 @@ impl App {
     pub(super) fn pump_captions(&mut self) {
         self.captions.set_source(self.settings.captions_source);
         self.captions.set_locale(&self.settings.captions_language);
-        self.captions.set_style(&self.settings.captions_style);
-        self.captions.set_layout(crate::captions::Layout { mode: self.settings.captions_mode, width_pct: self.settings.captions_width, align: self.settings.captions_align });
+        self.captions.set_style(crate::captions::Speaker::Me, &self.settings.captions_style);
+        self.captions.set_style(crate::captions::Speaker::Others, &self.settings.captions_style);
+        self.captions.set_layout(crate::captions::Layout { mode: self.settings.captions_mode, width_pct: self.settings.captions_width, align: self.settings.captions_align, ..Default::default() });
         self.captions.set_on(self.settings.captions);
         self.captions.pump(Instant::now());
         // A failure is said once wherever the person is, not only on the Telop tab (the menu bar can switch the captions on).
