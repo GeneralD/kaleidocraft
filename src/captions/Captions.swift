@@ -23,7 +23,8 @@ import CoreMedia
 private final class Mailbox: @unchecked Sendable {
     private let lock = NSLock()
     private var generation = 0
-    private var heard: [(String, Bool)] = []
+    /// What was heard, whether it is settled, and who said it: 0 the microphone, 1 the sound of this Mac.
+    private var heard: [(String, Bool, Int32)] = []
     /// How each source (the microphone, the sound of this Mac) is doing.
     private var statuses: [String: String] = ["mic": "idle"]
 
@@ -36,10 +37,10 @@ private final class Mailbox: @unchecked Sendable {
         statuses = Dictionary(uniqueKeysWithValues: sources.map { ($0, status) })
     }
 
-    func push(_ generation: Int, _ text: String, _ final: Bool) {
+    func push(_ generation: Int, _ text: String, _ final: Bool, _ speaker: Int32) {
         lock.lock(); defer { lock.unlock() }
         guard generation == self.generation else { return }
-        heard.append((text, final))
+        heard.append((text, final, speaker))
     }
 
     func set(_ generation: Int, _ source: String, _ value: String) {
@@ -48,7 +49,7 @@ private final class Mailbox: @unchecked Sendable {
         statuses[source] = value
     }
 
-    func pop() -> (String, Bool)? {
+    func pop() -> (String, Bool, Int32)? {
         lock.lock(); defer { lock.unlock() }
         return heard.isEmpty ? nil : heard.removeFirst()
     }
@@ -73,6 +74,14 @@ private let mailbox = Mailbox()
 /// What is listened to: the microphone, or the sound this Mac plays.
 private enum Source: String {
     case mic, system
+
+    /// Who is heard through this source, as Rust numbers the speakers: 0 the person, 1 the others.
+    var speaker: Int32 {
+        switch self {
+        case .mic: return 0
+        case .system: return 1
+        }
+    }
 
     /// The sources a setting asks for (0 the microphone, 1 the sound of this Mac, 2 both).
     static func of(_ setting: Int32) -> [Source] {
@@ -425,7 +434,7 @@ private final class Listener: @unchecked Sendable {
 
         let reader = Task {
             for try await result in transcriber.results {
-                mailbox.push(generation, String(result.text.characters), result.isFinal)
+                mailbox.push(generation, String(result.text.characters), result.isFinal, source.speaker)
             }
         }
         session.attach(reader)
@@ -475,11 +484,13 @@ private func copy(_ text: String, into buffer: UnsafeMutablePointer<CChar>, _ ca
     return Int32(bytes.count)
 }
 
-/// The next thing heard: its length in bytes, or -1 when there is nothing new.
+/// The next thing heard: its length in bytes, or -1 when there is nothing new. `speaker` is who
+/// said it: 0 the person (the microphone), 1 the others (the sound of this Mac).
 @_cdecl("kc_captions_poll")
-public func kc_captions_poll(_ buffer: UnsafeMutablePointer<CChar>, _ capacity: Int32, _ final: UnsafeMutablePointer<Bool>) -> Int32 {
-    guard let (text, done) = mailbox.pop() else { return -1 }
+public func kc_captions_poll(_ buffer: UnsafeMutablePointer<CChar>, _ capacity: Int32, _ final: UnsafeMutablePointer<Bool>, _ speaker: UnsafeMutablePointer<Int32>) -> Int32 {
+    guard let (text, done, who) = mailbox.pop() else { return -1 }
     final.pointee = done
+    speaker.pointee = who
     return copy(text, into: buffer, capacity)
 }
 

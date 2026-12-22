@@ -101,10 +101,17 @@ fn rig(available: bool, nothing: bool) -> Rig {
     }
 }
 
+/// The person says `text` (heard through the microphone).
 fn say(rig: &Rig, text: &str, done: bool) {
+    say_as(rig, Speaker::Me, text, done);
+}
+
+/// `speaker` says `text`.
+fn say_as(rig: &Rig, speaker: Speaker, text: &str, done: bool) {
     rig.script.borrow_mut().queued.push(Heard {
         text: text.into(),
         done,
+        speaker,
     });
 }
 

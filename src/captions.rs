@@ -107,11 +107,21 @@ impl Layout {
     }
 }
 
+/// Who said something: the person at this Mac (heard through the microphone), or the others
+/// (heard in the sound this Mac plays). However many others there are, they are one speaker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Speaker {
+    #[default]
+    Me,
+    Others,
+}
+
 /// One piece of recognized speech. `done` marks a settled sentence; until then it may be reworded.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heard {
     pub text: String,
     pub done: bool,
+    pub speaker: Speaker,
 }
 
 /// What the listener is doing, as the settings show it.

@@ -182,7 +182,7 @@ mod tests {
         let (captions, script) = scripted(true);
         app.captions = captions;
         app.settings.captions = true;
-        script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false });
+        script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false, speaker: crate::captions::Speaker::Me });
         app.pump_captions();
         let mut rgb = vec![0u8; 64 * 48 * 3];
         app.captions.over(&mut rgb, 64, 48, std::time::Instant::now(), false);
@@ -206,7 +206,7 @@ mod tests {
         let (captions, script) = scripted(true);
         app.captions = captions;
         app.settings.captions = true;
-        script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false });
+        script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false, speaker: crate::captions::Speaker::Me });
         app.pump_captions();
         // The scripted band is solid, so tell the two apart by a picture that is not: the band stays
         // centred, and what changes is which way the letters face (checked in `captions::tests`).
@@ -231,7 +231,7 @@ mod tests {
         let (captions, script) = scripted(true);
         app.captions = captions;
         app.settings.captions = true;
-        script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false });
+        script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false, speaker: crate::captions::Speaker::Me });
         app.pump_captions();
         app
     }
@@ -362,7 +362,7 @@ mod tests {
         app.captions = captions;
         app.settings.captions_style = "news".into();
         app.settings.captions = true;
-        script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false });
+        script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false, speaker: crate::captions::Speaker::Me });
         app.pump_captions();
         let mut rgb = vec![0u8; 64 * 48 * 3];
         app.captions.over(&mut rgb, 64, 48, std::time::Instant::now(), false);
