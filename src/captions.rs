@@ -8,6 +8,7 @@
 
 #[cfg(target_os = "macos")]
 mod mac;
+mod recited;
 mod speakers;
 pub mod styles;
 
