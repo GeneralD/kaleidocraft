@@ -2,12 +2,13 @@
 //! Decoy clip or the fade back from it. A Decoy recording never gets it.
 
 use super::cards::{Card, Keeper, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
-use super::gallery::list;
+use super::gallery::{heading, list};
 use super::{App, Page, Tab, stand_in};
 use crate::burst::{self, BURSTS};
 use crate::camera::{self, Frame};
 use crate::flash;
 use crate::gpu::{Gpu, Params};
+use crate::icons;
 use crate::menu_bar::Favorite;
 use crate::theme::pal;
 use eframe::egui::{self, RichText};
@@ -189,10 +190,7 @@ impl App {
     }
 
     fn toggle_fx_favorite(&mut self, at: usize) {
-        if !burst::toggle_favorite(&mut self.settings.fx_keys, BURSTS[at].id) {
-            self.say("All ten number keys are taken. Take a star off first.");
-            return;
-        }
+        burst::toggle_favorite(&mut self.settings.favorite_fx, &mut self.settings.fx_keys, BURSTS[at].id);
         self.save_settings();
     }
 
@@ -216,38 +214,52 @@ impl App {
         }
     }
 
+    /// A grid of cards for these effects; what was clicked, if anything.
+    fn fx_cards(&mut self, ui: &mut egui::Ui, section: &str, effects: &[usize]) -> Option<(usize, Picked)> {
+        let (columns, cell) = grid(ui);
+        gap(ui);
+        let mut picked = None;
+        for row in effects.chunks(columns) {
+            ui.horizontal(|ui| {
+                for &at in row {
+                    let filter = BURSTS[at].filter();
+                    let key = burst::key_of(&self.settings.fx_keys, BURSTS[at].id);
+                    let detail = format!("{} · {:.1} s", filter.description, BURSTS[at].lasts.as_secs_f32());
+                    let c = Card {
+                        name: &filter.name,
+                        detail: &detail,
+                        on: self.fx.running.is_some_and(|(running, _)| running == at),
+                        favorite: Some(self.settings.favorite_fx.iter().any(|id| id == BURSTS[at].id)),
+                        picture: Some(self.fx.thumbs.get(&at).ok_or("No preview")),
+                        picture_size: Some(picture_area(cell, SCENE_SHAPE)),
+                        keeper: Keeper::Heart,
+                        badge: key,
+                        ..Default::default()
+                    };
+                    if let Some(what) = card(ui, egui::Id::unique(("fx", section, at)), c) {
+                        picked = Some((at, what));
+                    }
+                }
+            });
+        }
+        picked
+    }
+
     pub(super) fn fx_tab(&mut self, ui: &mut egui::Ui) {
         self.fx_thumbs(ui.ctx());
-        ui.add(egui::Label::new(RichText::new("Click a card to fire it over what you send · star up to ten to give them the number keys").size(12.0).color(pal().muted)).wrap());
+        ui.add(egui::Label::new(RichText::new("Click a card to fire it over what you send · heart the ones you use; the first ten take the number keys").size(12.0).color(pal().muted)).wrap());
         ui.add_space(8.0);
         let mut picked = None;
         list(Tab::Fx, &mut self.to_top).show(ui, |ui| {
-            let (columns, cell) = grid(ui);
-            gap(ui);
-            let all: Vec<usize> = (0..BURSTS.len()).collect();
-            for row in all.chunks(columns) {
-                ui.horizontal(|ui| {
-                    for &at in row {
-                        let filter = BURSTS[at].filter();
-                        let key = burst::key_of(&self.settings.fx_keys, BURSTS[at].id);
-                        let detail = format!("{} · {:.1} s", filter.description, BURSTS[at].lasts.as_secs_f32());
-                        let c = Card {
-                            name: &filter.name,
-                            detail: &detail,
-                            on: self.fx.running.is_some_and(|(running, _)| running == at),
-                            favorite: Some(key.is_some()),
-                            picture: Some(self.fx.thumbs.get(&at).ok_or("No preview")),
-                            picture_size: Some(picture_area(cell, SCENE_SHAPE)),
-                            keeper: Keeper::Key,
-                            badge: key,
-                            ..Default::default()
-                        };
-                        if let Some(what) = card(ui, egui::Id::unique(("fx", at)), c) {
-                            picked = Some((at, what));
-                        }
-                    }
-                });
+            let favorites: Vec<usize> = self.settings.favorite_fx.iter().filter_map(|id| BURSTS.iter().position(|b| b.id == id)).collect();
+            if !favorites.is_empty() {
+                heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites.len()));
+                picked = self.fx_cards(ui, "favorites", &favorites).or_else(|| picked.take());
+                ui.add_space(12.0);
             }
+            heading(ui, None, "ALL FX", Some(BURSTS.len()));
+            let all: Vec<usize> = (0..BURSTS.len()).collect();
+            picked = self.fx_cards(ui, "all", &all).or_else(|| picked.take());
         });
         match picked {
             Some((at, Picked::Use)) => self.fire(at),
@@ -337,6 +349,7 @@ mod tests {
             return;
         }
         app.page = Page::Main;
+        app.settings.favorite_fx = vec!["fx-quake".into()];
         app.settings.fx_keys = vec![String::new(), "fx-quake".into()];
         app.fx_keys(&pressed(egui::Key::Num2, egui::Modifiers::COMMAND));
         assert!(app.fx.running.is_none(), "with Command it is the filter's key");
@@ -378,26 +391,30 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_a_card_fires_and_the_star_gives_it_a_key() {
+    fn a_click_on_a_card_fires_and_the_heart_keeps_it() -> Result<(), Box<dyn std::error::Error>> {
         use egui_kittest::kittest::Queryable;
         let mut window = test_window(|ui, app| app.fx_tab(ui));
         window.state_mut().gpu = crate::gpu::testgl::gpu();
         if window.state().gpu.is_none() {
-            return;
+            return Ok(());
         }
         window.step();
         window.get_by_label("Color Bars").click();
         window.step();
         window.step();
         assert_eq!(window.state().fx.running.map(|r| r.0), Some(0));
-        window.get_by_label("Assign a number key to Color Bars").click();
+        window.get_by_label("Add Color Bars to Favorites").click();
         window.step();
         window.step();
-        assert_eq!(window.state().settings.fx_keys, ["fx-color-bars"]);
-        window.get_by_label("Free the number key of Color Bars").click();
+        assert_eq!(window.state().settings.favorite_fx, ["fx-color-bars"]);
+        assert_eq!(burst::key_of(&window.state().settings.fx_keys, "fx-color-bars"), Some('1'));
+        assert_eq!(window.get_all_by_label("Color Bars").count(), 2, "the favorite is listed in both sections");
+        window.get_all_by_label("Remove Color Bars from Favorites").next().ok_or_else(|| std::io::Error::other("a heart"))?.click();
         window.step();
         window.step();
+        assert!(window.state().settings.favorite_fx.is_empty());
         assert!(window.state().settings.fx_keys.iter().all(String::is_empty));
+        Ok(())
     }
 
     #[test]
@@ -474,6 +491,7 @@ mod tests {
     #[test]
     fn clearing_the_favorites_frees_the_number_keys_too() {
         let mut app = app();
+        app.settings.favorite_fx = vec!["fx-flash".into()];
         app.settings.fx_keys = vec!["fx-flash".into(), String::new()];
         assert!(app.has_picks(), "a star on an effect is something to clear");
         app.forget_picks();
@@ -624,11 +642,14 @@ mod tests {
     }
 
     #[test]
-    fn the_eleventh_star_is_refused_with_a_word() {
+    fn the_eleventh_heart_is_kept_without_a_number_key() {
         let mut app = app();
-        app.settings.fx_keys = BURSTS.iter().take(10).map(|b| b.id.to_string()).collect();
+        app.settings.favorite_fx = BURSTS.iter().take(10).map(|b| b.id.to_string()).collect();
+        app.settings.fx_keys = app.settings.favorite_fx.clone();
         app.toggle_fx_favorite(10);
-        assert!(app.messages.texts().iter().any(|t| t.contains("ten number keys")));
+        assert_eq!(app.settings.favorite_fx.len(), 11);
+        assert_eq!(burst::key_of(&app.settings.fx_keys, BURSTS[10].id), None);
+        assert!(app.messages.texts().is_empty(), "no key is missing, so nothing is refused");
     }
 
     #[test]

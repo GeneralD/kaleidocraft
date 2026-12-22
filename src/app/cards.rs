@@ -66,8 +66,6 @@ pub(super) enum Keeper {
     #[default]
     Heart,
     Star,
-    /// A star that gives the card a number key.
-    Key,
 }
 
 /// Whether the window is too low for cards of the usual size.
@@ -150,7 +148,7 @@ pub(super) fn keeper_button(ui: &egui::Ui, id: egui::Id, at: egui::Pos2, kept: b
     let family = if kept { icons::filled_family() } else { icons::family() };
     let (icon, colour, word) = match keeper {
         Keeper::Heart => (icons::HEART, HEART, "Favorites"),
-        Keeper::Star | Keeper::Key => (icons::STAR, STAR, "starred"),
+        Keeper::Star => (icons::STAR, STAR, "starred"),
     };
     corner_text(ui, area, icon, FontId::new(if lively { 18.0 } else { 16.0 }, family), if kept || lively { colour } else { FAINT });
     let said = match (keeper, kept) {
@@ -158,8 +156,6 @@ pub(super) fn keeper_button(ui: &egui::Ui, id: egui::Id, at: egui::Pos2, kept: b
         (Keeper::Heart, false) => format!("Add {name} to {word}"),
         (Keeper::Star, true) => format!("Take the star off {name}"),
         (Keeper::Star, false) => format!("Star {name}, so it is kept"),
-        (Keeper::Key, true) => format!("Free the number key of {name}"),
-        (Keeper::Key, false) => format!("Assign a number key to {name}"),
     };
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, kept, &said));
     focus_ring(ui, &response, ICON_BUTTON / 2.0);

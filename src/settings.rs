@@ -19,7 +19,9 @@ pub struct Settings {
     pub favorite_filters: Vec<String>,
     /// Ids of the filters used lately, newest first.
     pub recent_filters: Vec<String>,
-    /// The FX favorites, one per number key (1-9 then 0); an empty string is a free key.
+    /// Ids of the favorite effects, in the order they were kept. There is no count limit.
+    pub favorite_fx: Vec<String>,
+    /// The number keys of favorite effects, one per key (1-9 then 0); an empty string is a free key.
     pub fx_keys: Vec<String>,
     /// Face and background, applied before the filter.
     pub effects: Effects,
@@ -66,6 +68,7 @@ impl Default for Settings {
             auto_start_camera: true,
             hotkeys: vec![],
             favorite_filters: vec![],
+            favorite_fx: vec![],
             fx_keys: vec![],
             recent_filters: vec![],
             effects: Effects::default(),
@@ -119,14 +122,19 @@ fn path() -> Option<PathBuf> {
 /// because it may hold looks the person made.
 fn read(file: &Path) -> Settings {
     let Ok(text) = std::fs::read_to_string(file) else { return Settings::default() };
-    serde_json::from_str(&text).unwrap_or_else(|e| {
-        let aside = file.with_extension("json.unreadable");
-        eprintln!("settings: {e}; the file is kept as {}", aside.display());
-        if let Err(e) = std::fs::rename(file, &aside) {
-            eprintln!("settings: could not move it aside: {e}");
-        }
-        Settings::default()
-    })
+    serde_json::from_str(&text)
+        .map(|mut st: Settings| {
+            crate::burst::normalize_favorites(&mut st.favorite_fx, &mut st.fx_keys);
+            st
+        })
+        .unwrap_or_else(|e| {
+            let aside = file.with_extension("json.unreadable");
+            eprintln!("settings: {e}; the file is kept as {}", aside.display());
+            if let Err(e) = std::fs::rename(file, &aside) {
+                eprintln!("settings: could not move it aside: {e}");
+            }
+            Settings::default()
+        })
 }
 
 impl Settings {
@@ -188,6 +196,20 @@ mod tests {
         let back = read(&file);
         assert_eq!(back.theme, "light");
         assert_eq!(back.recent_filters, ["mono"]);
+    }
+
+    #[test]
+    fn fx_keys_saved_before_the_favorite_list_still_load_as_favorites() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kaleido-settings-fx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("settings.json");
+        std::fs::write(&file, r#"{"fx_keys":["fx-flash","","fx-moire"]}"#)?;
+        let st = read(&file);
+        assert_eq!(st.favorite_fx, ["fx-flash", "fx-moire"]);
+        assert_eq!(crate::burst::key_of(&st.fx_keys, "fx-flash"), Some('1'));
+        assert_eq!(crate::burst::key_of(&st.fx_keys, "fx-moire"), Some('3'));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 
     #[test]
