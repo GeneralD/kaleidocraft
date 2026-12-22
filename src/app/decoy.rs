@@ -911,11 +911,13 @@ mod tests {
     #[test]
     fn the_menu_bar_is_told_of_the_favorites_once_each_time_they_change() {
         let mut app = app_in("favorites");
+        app.settings.favorite_fx = vec!["fx-flash".into()];
         app.settings.fx_keys = vec!["fx-flash".into()];
         app.tell_menu_bar();
         let told = app.menu_favorites_told.clone();
         app.tell_menu_bar();
         assert_eq!(app.menu_favorites_told, told, "nothing changed, nothing told");
+        app.settings.favorite_fx.clear();
         app.settings.fx_keys.clear();
         app.tell_menu_bar();
         assert_eq!(app.menu_favorites_told, Some(vec![]));

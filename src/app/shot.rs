@@ -137,8 +137,10 @@ impl App {
         self.settings.favorite_looks = favorites.clone();
         self.settings.favorite_filters = favorites.clone();
         self.settings.favorite_backgrounds = favorites.iter().filter(|f| effects::SCENES.iter().any(|s| s.1 == *f)).map(|f| Background::Scene(f.clone())).collect();
-        // The FX keys too: the named effects take them in order.
-        self.settings.fx_keys = favorites.iter().filter(|f| crate::burst::BURSTS.iter().any(|b| b.id == f.as_str())).cloned().collect();
+        // The FX favorites too: the first ten named effects take the number keys.
+        self.settings.favorite_fx = favorites.iter().filter(|f| crate::burst::BURSTS.iter().any(|b| b.id == f.as_str())).cloned().collect();
+        self.settings.fx_keys = self.settings.favorite_fx.clone();
+        crate::burst::normalize_favorites(&mut self.settings.favorite_fx, &mut self.settings.fx_keys);
         self.settings.recent_filters = favorites;
         self.settings.saved_looks = var("KALEIDOCRAFT_MY_LOOKS")
             .split(',')
@@ -377,7 +379,8 @@ mod tests {
         let mut app = crate::app::test_window(|_, _| {}).into_state();
         app.prepare_shot_vars("/tmp/kaleidocraft-shot-test.png".into(), &vars(&[("KALEIDOCRAFT_TAB", "fx"), ("KALEIDOCRAFT_FAVORITES", "sepia,fx-flash")]));
         assert!(matches!(app.tab, super::super::Tab::Fx));
-        assert_eq!(app.settings.fx_keys, ["fx-flash"], "a filter takes no number key");
+        assert_eq!(app.settings.favorite_fx, ["fx-flash"], "a filter is no FX favorite");
+        assert_eq!(crate::burst::key_of(&app.settings.fx_keys, "fx-flash"), Some('1'));
     }
 
     #[test]
