@@ -85,6 +85,16 @@ macOS may ask for camera access again after an upgrade.
   - **Listen to** (Settings): *My microphone*, *Other people* (the sound this Mac
     plays, such as the others in a Meet call; asks for Screen & System Audio
     Recording access) or *Both*.
+  - **You and the others** (with *Both*): what you say and what the others say
+    are separate telops, each in its own look. The **Look for** switch on the
+    Telop tab (*Me* / *Other people*) says whose look a card puts on; the
+    others wear your look until you give them one of their own. With one
+    source, only that speaker's look is there to choose.
+  - **Stack** (with *Both* and *Subtitle*): *Speaking order* (who began
+    speaking first on top), *Others on top*, *Me on top*, or *Latest only*
+    (a new sentence of one replaces the other's). One speaker alone sits at
+    the bottom. In *Niconico* the comments of both share the rows and come in
+    at random heights.
 - **Menu bar**: <kbd>⌃</kbd> + <kbd>⌥</kbd> + <kbd>K</kbd> opens the menu from
   any app (change or clear it in Settings). Then a number fires that favorite
   effect and <kbd>D</kbd> plays or stops the Decoy, so a whole switch is
