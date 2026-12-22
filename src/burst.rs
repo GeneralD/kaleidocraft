@@ -34,7 +34,7 @@ macro_rules! burst {
 }
 
 /// In the order shown.
-pub const BURSTS: [Burst; 12] = [
+pub const BURSTS: [Burst; 24] = [
     burst!("color-bars", 3000, 0.5),
     burst!("torn-stripes", 2000, 0.45),
     burst!("static-storm", 1500, 0.06),
@@ -47,6 +47,18 @@ pub const BURSTS: [Burst; 12] = [
     burst!("rgb-shock", 1000, 0.15),
     burst!("quake", 1000, 0.45),
     burst!("negative", 1000, 0.2),
+    burst!("pixelate", 1500, 0.55),
+    burst!("dissolve", 2000, 0.5),
+    burst!("swirl", 2000, 0.5),
+    burst!("kaleidoscope", 2500, 0.5),
+    burst!("prism-fan", 1500, 0.55),
+    burst!("ink-bleed", 2500, 0.5),
+    burst!("thermal", 1800, 0.5),
+    burst!("neon-edges", 1800, 0.5),
+    burst!("rain-glass", 2500, 0.55),
+    burst!("venetian-blinds", 2000, 0.5),
+    burst!("zoom-punch", 1200, 0.5),
+    burst!("night-vision", 2200, 0.5),
 ];
 
 /// The keys favorites can take, in the order they are handed out.
@@ -123,6 +135,13 @@ pub fn toggle_favorite(favorites: &mut Vec<String>, slots: &mut Vec<String>, id:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_repertoire_is_at_least_twenty_four() {
+        assert!(BURSTS.len() >= 24);
+        let promised = format!("{} short effects", BURSTS.len());
+        assert!(include_str!("../README.md").contains(&promised), "the README does not say {promised}");
+    }
 
     #[test]
     fn every_effect_is_complete_named_and_short() {
