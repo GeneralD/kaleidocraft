@@ -5,6 +5,7 @@ mod background_tab;
 mod brand;
 mod capture;
 mod captions_settings;
+mod telop_speakers;
 mod telop_tab;
 mod cards;
 mod controls;
@@ -147,6 +148,8 @@ pub struct App {
     /// The width and side the cards' pictures were drawn for, and the cards still to be drawn again for a change of them.
     telop_thumbs_layout: Option<(u8, crate::captions::Align)>,
     telop_redo: Vec<usize>,
+    /// Whose look the Telop tab chooses while both the person and the others are listened to.
+    telop_for: crate::captions::Speaker,
     menu_favorites_told: Option<Vec<crate::menu_bar::Favorite>>,
     /// Settings waits for the keys of a new menu shortcut.
     recording_shortcut: bool,
@@ -229,6 +232,7 @@ impl App {
             telop_thumbs: HashMap::new(),
             telop_thumbs_layout: None,
             telop_redo: vec![],
+            telop_for: crate::captions::Speaker::Me,
             menu_favorites_told: None,
             recording_shortcut: false,
             preview_dirty: false,

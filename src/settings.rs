@@ -42,8 +42,14 @@ pub struct Settings {
     pub captions_language: String,
     /// What the captions listen to: the microphone, the other people (the sound this Mac plays), or both.
     pub captions_source: crate::captions::Source,
-    /// The id of the look of the telop (`captions::styles`); one nobody knows means the first.
+    /// The id of the look of the telop (`captions::styles`), and of what the person says while
+    /// both are listened to; one nobody knows means the first.
     pub captions_style: String,
+    /// The id of the look of what the others say. Empty follows the person's look, until the
+    /// others are given one of their own.
+    pub captions_style_others: String,
+    /// How the subtitles of the person and of the others are stacked while both are on screen.
+    pub captions_arrange: crate::captions::Arrange,
     /// Ids of the favorite looks of the telop, in the order they were kept.
     pub favorite_telops: Vec<String>,
     /// How the telop is shown: fixed at the bottom, or scrolling across like Niconico comments.
@@ -82,6 +88,8 @@ impl Default for Settings {
             captions_language: String::new(),
             captions_source: crate::captions::Source::default(),
             captions_style: String::new(),
+            captions_style_others: String::new(),
+            captions_arrange: crate::captions::Arrange::default(),
             favorite_telops: vec![],
             captions_mode: crate::captions::Mode::default(),
             captions_width: crate::captions::DEFAULT_WIDTH,
@@ -138,6 +146,23 @@ fn read(file: &Path) -> Settings {
 }
 
 impl Settings {
+    /// The id of the look of what `speaker` says.
+    pub fn telop_style(&self, speaker: crate::captions::Speaker) -> &str {
+        match speaker {
+            crate::captions::Speaker::Others if !self.captions_style_others.is_empty() => &self.captions_style_others,
+            crate::captions::Speaker::Me | crate::captions::Speaker::Others => &self.captions_style,
+        }
+    }
+
+    /// Give what `speaker` says the look `id`.
+    pub fn set_telop_style(&mut self, speaker: crate::captions::Speaker, id: &str) {
+        let slot = match speaker {
+            crate::captions::Speaker::Me => &mut self.captions_style,
+            crate::captions::Speaker::Others => &mut self.captions_style_others,
+        };
+        *slot = id.to_string();
+    }
+
     /// Forget everything saved (favorites, looks, recents, preferences).
     pub fn erase_saved() {
         let Some(p) = path() else { return };
@@ -209,6 +234,21 @@ mod tests {
         assert_eq!(crate::burst::key_of(&st.fx_keys, "fx-flash"), Some('1'));
         assert_eq!(crate::burst::key_of(&st.fx_keys, "fx-moire"), Some('3'));
         std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_others_wear_the_look_of_the_person_until_they_get_their_own() -> Result<(), serde_json::Error> {
+        use crate::captions::{Arrange, Speaker};
+        // Saved before the others had a look of their own.
+        let mut st: Settings = serde_json::from_str(r#"{"captions_style":"news"}"#)?;
+        assert_eq!((st.telop_style(Speaker::Me), st.telop_style(Speaker::Others)), ("news", "news"));
+        assert_eq!(st.captions_arrange, Arrange::Order);
+        st.set_telop_style(Speaker::Me, "cinema");
+        assert_eq!(st.telop_style(Speaker::Others), "cinema", "still following");
+        st.set_telop_style(Speaker::Others, "pop");
+        st.set_telop_style(Speaker::Me, "gold");
+        assert_eq!((st.telop_style(Speaker::Me), st.telop_style(Speaker::Others)), ("gold", "pop"));
         Ok(())
     }
 

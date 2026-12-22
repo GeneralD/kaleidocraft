@@ -11,6 +11,12 @@ pub(crate) fn scripted(available: bool) -> (Captions, Shared<Script>) {
     (rig.captions, rig.script)
 }
 
+/// The same, with the id of the look of every drawing.
+pub(crate) fn scripted_with_looks(available: bool) -> (Captions, Shared<Script>, Shared<Vec<String>>) {
+    let rig = rig(available, false);
+    (rig.captions, rig.script, rig.styles)
+}
+
 /// A recognizer that says what it is told to, and remembers how it was driven.
 #[derive(Default)]
 pub(crate) struct Script {
