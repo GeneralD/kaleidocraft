@@ -1,6 +1,6 @@
 [package]
 name = "kaleidocraft"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.96"
 description = "A macOS camera app with GPU filters, face touch-ups, make-up and background replacement"
