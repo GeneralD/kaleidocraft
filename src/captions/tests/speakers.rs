@@ -310,12 +310,13 @@ fn a_subtitle_that_would_run_off_the_top_is_left_out() {
     let start = Instant::now();
     duo.says(Speaker::Others, OTHERS, false, start);
     duo.says(Speaker::Me, ME, false, after(start, 1.0));
-    // Eight rows: the lower one fits from row 4, the one above it would start at row -4.
-    let mut rgb = black(100, 8);
-    duo.captions.over(&mut rgb, 100, 8, after(start, 1.0), false);
-    let rows: Vec<usize> = (0..8).filter(|&row| !columns_lit(&rgb, 100, row).is_empty()).collect();
-    assert_eq!(rows, [4, 5, 6, 7]);
-    assert_eq!(columns_lit(&rgb, 100, 4).len(), 4, "only mine, which began later and sits below");
+    // Ten rows: the lower one fits from row 6, the one above it would start at row -2 and show
+    // only its last two rows.
+    let mut rgb = black(100, 10);
+    duo.captions.over(&mut rgb, 100, 10, after(start, 1.0), false);
+    let rows: Vec<usize> = (0..10).filter(|&row| !columns_lit(&rgb, 100, row).is_empty()).collect();
+    assert_eq!(rows, [6, 7, 8, 9], "no half of the upper one at the top");
+    assert_eq!(columns_lit(&rgb, 100, 6).len(), 4, "only mine, which began later and sits below");
 }
 
 #[test]
