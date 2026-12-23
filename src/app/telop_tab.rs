@@ -1,13 +1,14 @@
 //! The Telop tab: favorites first, then every look. A card picks the look and switches the
 //! telop on; the one in use, clicked again, takes it off, and so does the Off card or the cross
-//! on the side panel's Telop row.
+//! on the side panel's Telop row. Listening to both, the look is picked for whoever the switch
+//! in `telop_speakers` says, and taking the telop off takes off both.
 
 use super::cards::{Card, Keeper, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
 use super::gallery::{heading, list};
 use super::{App, Tab, stand_in};
 use crate::camera::{self, Frame};
 use crate::captions::{Align, Mode, State, WIDTH_RANGE};
-use crate::captions::styles::{STYLES, style_of};
+use crate::captions::styles::STYLES;
 use crate::icons;
 use crate::theme::pal;
 use eframe::egui::{self, Color32, RichText};
@@ -49,7 +50,7 @@ impl App {
             self.telop_thumbs_layout = Some(layout);
             self.telop_redo = (1..=STYLES.len()).collect();
         }
-        self.captions.set_layout(crate::captions::Layout { mode: self.settings.captions_mode, width_pct: layout.0, align: layout.1 });
+        self.captions.set_layout(self.caption_layout());
         let missing: Vec<usize> = (0..=STYLES.len()).filter(|key| !self.telop_thumbs.contains_key(key) || self.telop_redo.contains(key)).take(THUMBS_PER_FRAME).collect();
         if missing.is_empty() {
             return;
@@ -68,22 +69,12 @@ impl App {
         ctx.request_repaint();
     }
 
-    /// The look in use, or `None` while the telop is off.
-    pub(super) fn telop_look(&self) -> Option<usize> {
-        let id = style_of(&self.settings.captions_style).id;
-        self.settings.captions.then(|| STYLES.iter().position(|s| s.id == id)).flatten()
-    }
-
-    /// What the side panel says about the telop.
-    pub(super) fn telop_name(&self) -> String {
-        self.telop_look().map_or_else(|| "None".to_string(), |at| STYLES[at].name.to_string())
-    }
-
-    /// Put a look on, which also switches the telop on; `None` switches it off.
+    /// Put a look on the speaker the tab chooses for, which also switches the telop on; `None`
+    /// switches the whole telop off.
     pub(super) fn choose_telop(&mut self, look: Option<usize>) {
         match look {
             Some(at) => {
-                self.settings.captions_style = STYLES[at].id.to_string();
+                self.settings.set_telop_style(self.telop_speaker(), STYLES[at].id);
                 self.settings.captions = true;
             }
             None => self.settings.captions = false,
@@ -92,8 +83,8 @@ impl App {
     }
 
     /// A click on a card: the look already in use is taken off again, like a background.
-    fn use_telop(&mut self, look: Option<usize>) {
-        let in_use = look.is_some() && look == self.telop_look();
+    pub(super) fn use_telop(&mut self, look: Option<usize>) {
+        let in_use = look.is_some() && look == self.telop_look() && !self.telop_borrowed();
         self.choose_telop(if in_use { None } else { look });
     }
 
@@ -117,9 +108,10 @@ impl App {
         self.settings.favorite_telops.iter().filter_map(|id| STYLES.iter().position(|s| s.id == *id)).collect()
     }
 
-    /// How the telop is laid out: subtitle or Niconico style, how much of the width it may use, and where.
+    /// How the telop is laid out: subtitle or Niconico style, how two speakers are stacked, how
+    /// much of the width it may use, and where.
     fn telop_layout(&mut self, ui: &mut egui::Ui) {
-        let before = (self.settings.captions_mode, self.settings.captions_width, self.settings.captions_align);
+        let before = self.caption_layout();
         ui.horizontal(|ui| {
             ui.label("Display");
             [(Mode::Subtitle, "Subtitle"), (Mode::Scroll, "Niconico")].into_iter().for_each(|(mode, label)| {
@@ -128,6 +120,7 @@ impl App {
                 }
             });
         });
+        self.telop_arrange(ui);
         ui.horizontal(|ui| {
             ui.label("Width");
             ui.add(egui::Slider::new(&mut self.settings.captions_width, WIDTH_RANGE).suffix("%"));
@@ -138,7 +131,7 @@ impl App {
             });
         });
         ui.add(egui::Label::new(RichText::new("Keep the telop inside the part of the picture that a video call shows").size(12.0).color(pal().muted)).wrap());
-        if before != (self.settings.captions_mode, self.settings.captions_width, self.settings.captions_align) {
+        if before != self.caption_layout() {
             // Written once the pointer is up, not for every step of the slider.
             self.unsaved = true;
         }
@@ -170,7 +163,7 @@ impl App {
 
     pub(super) fn telop_tab(&mut self, ui: &mut egui::Ui) {
         self.telop_thumbs(ui.ctx());
-        ui.add(egui::Label::new(RichText::new("Pick a look to show what you say as a telop on the picture · click it again, or pick Off, to stop").size(12.0).color(pal().muted)).wrap());
+        ui.add(egui::Label::new(RichText::new(self.telop_hint()).size(12.0).color(pal().muted)).wrap());
         match self.captions.state() {
             State::Off => {}
             State::Preparing(what) => {
@@ -191,6 +184,7 @@ impl App {
         }
         ui.add_space(8.0);
         self.telop_layout(ui);
+        self.telop_speaker_switch(ui);
         ui.add_space(8.0);
         let mut picked = None;
         list(Tab::Telop, &mut self.to_top).show(ui, |ui| {

@@ -11,6 +11,12 @@ pub(crate) fn scripted(available: bool) -> (Captions, Shared<Script>) {
     (rig.captions, rig.script)
 }
 
+/// The same, with the id of the look of every drawing.
+pub(crate) fn scripted_with_looks(available: bool) -> (Captions, Shared<Script>, Shared<Vec<String>>) {
+    let rig = rig(available, false);
+    (rig.captions, rig.script, rig.styles)
+}
+
 /// A recognizer that says what it is told to, and remembers how it was driven.
 #[derive(Default)]
 pub(crate) struct Script {
@@ -101,10 +107,17 @@ fn rig(available: bool, nothing: bool) -> Rig {
     }
 }
 
+/// The person says `text` (heard through the microphone).
 fn say(rig: &Rig, text: &str, done: bool) {
+    say_as(rig, Speaker::Me, text, done);
+}
+
+/// `speaker` says `text`.
+fn say_as(rig: &Rig, speaker: Speaker, text: &str, done: bool) {
     rig.script.borrow_mut().queued.push(Heard {
         text: text.into(),
         done,
+        speaker,
     });
 }
 
@@ -557,7 +570,7 @@ fn the_telop_is_drawn_in_the_chosen_look_and_a_new_look_redraws_it() {
     shown_once(&mut rig, now);
     shown_once(&mut rig, now);
     assert_eq!(*rig.styles.borrow(), [STYLES[0].id], "drawn once while nothing changes");
-    rig.captions.set_style("news");
+    rig.captions.set_style(Speaker::Me, "news");
     shown_once(&mut rig, now);
     assert_eq!(*rig.styles.borrow(), [STYLES[0].id, "news"]);
 }
@@ -820,17 +833,26 @@ fn a_comment_waits_for_a_free_row_and_starts_when_there_is_one() {
 
 #[test]
 fn rows_are_as_far_apart_as_one_line_whatever_the_height_of_a_picture() {
-    let mut rig = rig(true, false);
-    scrolling(&mut rig, 100);
-    let start = Instant::now();
-    say(&rig, "one", true);
-    say(&rig, "two", true);
-    rig.captions.pump(start);
-    rig.captions.over(&mut black(200, 100), 200, 100, start, false);
-    let mut rgb = black(200, 100);
-    rig.captions.over(&mut rgb, 200, 100, start + Duration::from_millis(500), false);
-    let rows: Vec<usize> = (0..100).filter(|&row| !columns_lit(&rgb, 200, row).is_empty()).collect();
-    assert_eq!((rows[0], rows[4]), (5, 33), "the second starts a full stride (twice the font) below the first");
+    // 100 pixels high: rows start five pixels down, a full stride (twice the font, 28 pixels)
+    // apart. Which rows two comments get is left to chance, so a few runs are looked at.
+    let tops: Vec<(usize, usize)> = (0..8)
+        .map(|seed| {
+            let mut rig = rig(true, false);
+            scrolling(&mut rig, 100);
+            rig.captions.reseed(seed);
+            let start = Instant::now();
+            say(&rig, "one", true);
+            say(&rig, "two", true);
+            rig.captions.pump(start);
+            rig.captions.over(&mut black(200, 100), 200, 100, start, false);
+            let mut rgb = black(200, 100);
+            rig.captions.over(&mut rgb, 200, 100, start + Duration::from_millis(500), false);
+            let rows: Vec<usize> = (0..100).filter(|&row| !columns_lit(&rgb, 200, row).is_empty()).collect();
+            (rows[0], rows[4])
+        })
+        .collect();
+    assert!(tops.iter().all(|&(a, b)| [a, b].iter().all(|top| [5, 33, 61].contains(top)) && a != b), "{tops:?}");
+    assert!(tops.iter().any(|&(a, b)| b - a == 28), "neighbouring rows are one stride apart: {tops:?}");
 }
 
 #[test]
@@ -864,3 +886,5 @@ fn a_sample_is_laid_out_in_the_range_and_on_the_side_that_are_set() {
     assert_eq!(place(Align::Left), (0..8).collect::<Vec<_>>());
     assert_eq!(place(Align::Right), (92..100).collect::<Vec<_>>());
 }
+
+mod speakers;

@@ -3,7 +3,6 @@
 use super::background_tab::background_name;
 use super::controls::{ICON_BUTTON, filled, icon_button, named};
 use super::{App, Tab};
-use crate::captions::styles::STYLES;
 use crate::effects::Background;
 use crate::effects::Effects;
 use crate::effects::looks::face_name;
@@ -253,20 +252,24 @@ impl App {
             if self.layer_row(ui, icons::SUBTITLES, "Telop", &self.telop_name(), self.telop_look().is_some(), Tab::Telop) {
                 self.choose_telop(None);
             }
-            if let Some(at) = self.telop_look() {
-                self.telop_extras(ui, STYLES[at].id);
-            }
+            self.telop_extras(ui);
         }
     }
 
-    /// The favorite heart of the telop in use, under its row.
-    fn telop_extras(&mut self, ui: &mut egui::Ui, id: &str) {
+    /// The favorite hearts of the telop in use, under its row: one for each look on the picture.
+    fn telop_extras(&mut self, ui: &mut egui::Ui) {
+        let hearts = self.telop_hearts();
+        if hearts.is_empty() {
+            return;
+        }
         ui.horizontal(|ui| {
             ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
-            let heart = if self.is_telop_favorite(id) { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
-            if icon_button(ui, heart, "Favorite telop").clicked() {
-                self.toggle_telop_favorite(id);
-            }
+            hearts.into_iter().for_each(|(id, label)| {
+                let heart = if self.is_telop_favorite(id) { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
+                if icon_button(ui, heart, label).clicked() {
+                    self.toggle_telop_favorite(id);
+                }
+            });
         });
     }
 
@@ -420,6 +423,21 @@ mod tests {
         window.get_by_label("Favorite telop").click();
         window.step();
         assert_eq!(window.state().settings.favorite_telops, [crate::captions::styles::STYLES[2].id]);
+    }
+
+    #[test]
+    fn with_both_in_different_looks_each_look_gets_a_heart_under_the_telop_row() {
+        use crate::captions::{Source, Speaker, styles::STYLES};
+        let mut window = side_with_telop();
+        window.state_mut().settings.captions_source = Source::Both;
+        window.state_mut().choose_telop(Some(2));
+        window.state_mut().telop_for = Speaker::Others;
+        window.state_mut().choose_telop(Some(5));
+        window.step();
+        window.get_by_label("Favorite my telop");
+        window.get_by_label("Favorite other people's telop").click();
+        window.step();
+        assert_eq!(window.state().settings.favorite_telops, [STYLES[5].id]);
     }
 
     #[test]

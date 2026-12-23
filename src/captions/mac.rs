@@ -2,14 +2,14 @@
 //! Wiring only — what the captions say and when is decided in the parent module.
 
 use super::styles::Style;
-use super::{Bitmap, Heard, Hearing, Painter, Source};
+use super::{Bitmap, Heard, Hearing, Painter, Source, Speaker};
 use std::ffi::{CStr, CString, c_char};
 
 unsafe extern "C" {
     fn kc_captions_available() -> bool;
     fn kc_captions_start(locale: *const c_char, source: i32);
     fn kc_captions_stop();
-    fn kc_captions_poll(buffer: *mut c_char, capacity: i32, done: *mut bool) -> i32;
+    fn kc_captions_poll(buffer: *mut c_char, capacity: i32, done: *mut bool, speaker: *mut i32) -> i32;
     fn kc_captions_status(buffer: *mut c_char, capacity: i32) -> i32;
     fn kc_captions_raster(
         text: *const c_char,
@@ -57,12 +57,14 @@ impl Hearing for Speech {
         std::iter::from_fn(|| {
             let mut buffer = vec![0 as c_char; CAPACITY];
             let mut done = false;
+            let mut speaker = 0;
             // SAFETY: the buffer holds CAPACITY bytes and Swift writes at most that many, ending with a zero.
             let length =
-                unsafe { kc_captions_poll(buffer.as_mut_ptr(), CAPACITY as i32, &mut done) };
+                unsafe { kc_captions_poll(buffer.as_mut_ptr(), CAPACITY as i32, &mut done, &mut speaker) };
             (length >= 0).then(|| Heard {
                 text: text_of(&buffer),
                 done,
+                speaker: Speaker::from_code(speaker),
             })
         })
         .collect()

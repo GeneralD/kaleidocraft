@@ -79,12 +79,22 @@ macOS may ask for camera access again after an upgrade.
   and asks for the microphone. Needs macOS 26 or
   later; on older versions the tab is not shown.
   - **Display**: *Subtitle* (fixed at the bottom) or *Niconico* (each finished
-    sentence scrolls across the picture from right to left, in its own row).
+    sentence scrolls across the picture from right to left, in a free row picked
+    at random).
   - **Width**: keep the telop inside a part of the picture (20–100%, left, centre or
     right), for a video call that shows only a part of it.
   - **Listen to** (Settings): *My microphone*, *Other people* (the sound this Mac
     plays, such as the others in a Meet call; asks for Screen & System Audio
     Recording access) or *Both*.
+  - **You and other people** (with *Both*): what you say and what other people
+    say are separate telops, each in its own look. The **Whose look** switch on
+    the Telop tab (*Me* / *Other people*) says whose look a card puts on; other
+    people wear your look until you give them one of their own. With one
+    source, only that speaker's look is there to choose.
+  - **Stack** (with *Both* and *Subtitle*): *Speaking order* (who began
+    speaking first on top), *Other people on top*, *Me on top*, or *Latest
+    only* (a new sentence of one replaces the other's). One speaker alone sits
+    at the bottom. In *Niconico* the comments of both share the rows.
 - **Menu bar**: <kbd>⌃</kbd> + <kbd>⌥</kbd> + <kbd>K</kbd> opens the menu from
   any app (change or clear it in Settings). Then a number fires that favorite
   effect and <kbd>D</kbd> plays or stops the Decoy, so a whole switch is

@@ -9,6 +9,9 @@
 //! case with `-` for spaces), `KALEIDOCRAFT_MY_LOOKS=a,b*` (show saved looks, `*` = favorite),
 //! `KALEIDOCRAFT_FAVORITES=<filter id, look name, scene id or FX id>[,...]` (FX ids such as
 //! `fx-flash` take the number keys in order),
+//! `KALEIDOCRAFT_TELOP=<mic|others|both>[,<my look>[,<the others' look>[,<order|others_above|me_above|latest>]]]`
+//! (the telop on as a subtitle, with lines said in place of a recognizer; a look is its id in
+//! `captions::styles`, such as `news`),
 //! `KALEIDOCRAFT_SOURCE=<picture>`, `KALEIDOCRAFT_SAVE_FRAME=<png>` (also save the finished
 //! camera picture), `KALEIDOCRAFT_VCAM=1`, `KALEIDOCRAFT_DEBUG_FILTERS=1` (check every filter)
 //! and `KALEIDOCRAFT_IDLE=1` (show the window as before a camera is started; with it,
@@ -47,6 +50,16 @@ impl Shot {
     pub(super) fn running(&self) -> bool {
         !self.idle
     }
+}
+
+/// What the speakers heard through `source` say in a screenshot: the person asks, the others answer.
+fn recited_lines(source: crate::captions::Source) -> Vec<crate::captions::Heard> {
+    use crate::captions::{Heard, Speaker};
+    [(Speaker::Me, "Can you hear me?"), (Speaker::Others, "Yes, loud and clear!")]
+        .into_iter()
+        .filter(|(s, _)| source.speakers().contains(s))
+        .map(|(speaker, text)| Heard { text: text.into(), done: false, speaker })
+        .collect()
 }
 
 /// A small drawn picture (sky, sun top left, hills, colour bars) for checking the filters.
@@ -158,6 +171,9 @@ impl App {
         if var("KALEIDOCRAFT_TAB") == "settings" {
             self.page = Page::Settings;
         }
+        if let Some(spec) = env("KALEIDOCRAFT_TELOP") {
+            self.recite_telop(&spec);
+        }
         if let Some(demo) = super::decoy_demo::Demo::named(&var("KALEIDOCRAFT_DECOY_DEMO")) {
             self.decoy_demo(demo);
         }
@@ -174,6 +190,30 @@ impl App {
                 self.select_filter(i);
             }
         }
+    }
+
+    /// The telop on as a subtitle as `spec` says (`both,news,cinema,order`), over lines said in
+    /// place of a recognizer by whoever is listened to. A part that is missing or unknown keeps
+    /// its setting.
+    fn recite_telop(&mut self, spec: &str) {
+        use crate::captions::{Captions, Speaker, styles::STYLES};
+        /// A setting by the name it is saved under.
+        fn named<T: serde::de::DeserializeOwned>(part: Option<&str>) -> Option<T> {
+            part.and_then(|name| serde_json::from_value(serde_json::Value::String(name.to_string())).ok())
+        }
+        let mut parts = spec.split(',');
+        self.settings.captions_source = named(parts.next()).unwrap_or(self.settings.captions_source);
+        [Speaker::Me, Speaker::Others].into_iter().zip([parts.next(), parts.next()]).for_each(|(speaker, look)| {
+            if let Some(look) = look.filter(|l| STYLES.iter().any(|s| s.id == *l)) {
+                self.settings.set_telop_style(speaker, look);
+            }
+        });
+        self.settings.captions_arrange = named(parts.next()).unwrap_or(self.settings.captions_arrange);
+        self.settings.captions_mode = crate::captions::Mode::Subtitle;
+        self.settings.captions = true;
+        self.captions = Captions::recited(recited_lines(self.settings.captions_source));
+        // Listening to both, the switch on the Telop tab is on the others, whose look was given last.
+        self.telop_for = *self.settings.captions_source.speakers().last().unwrap_or(&Speaker::Me);
     }
 
     /// Compile and run every filter once and report the ones that fail or change nothing.
@@ -381,6 +421,34 @@ mod tests {
         assert!(matches!(app.tab, super::super::Tab::Fx));
         assert_eq!(app.settings.favorite_fx, ["fx-flash"], "a filter is no FX favorite");
         assert_eq!(crate::burst::key_of(&app.settings.fx_keys, "fx-flash"), Some('1'));
+    }
+
+    #[test]
+    fn a_telop_can_be_put_on_with_lines_said_by_each_speaker() {
+        use crate::captions::{Arrange, Source, Speaker};
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.prepare_shot_vars("/tmp/kaleidocraft-shot-test.png".into(), &vars(&[("KALEIDOCRAFT_TAB", "telop"), ("KALEIDOCRAFT_TELOP", "both,news,cinema,latest")]));
+        let st = &app.settings;
+        assert!(st.captions);
+        assert_eq!((st.captions_source, st.telop_style(Speaker::Me), st.telop_style(Speaker::Others), st.captions_arrange), (Source::Both, "news", "cinema", Arrange::Latest));
+        assert_eq!(app.telop_speaker(), Speaker::Others);
+        app.pump_captions();
+        app.pump_captions();
+        assert!(app.captions.showing(std::time::Instant::now()));
+        let mut app = crate::app::test_window(|_, _| {}).into_state();
+        app.settings.captions_style = "gold".into();
+        app.prepare_shot_vars("/tmp/kaleidocraft-shot-test.png".into(), &vars(&[("KALEIDOCRAFT_TELOP", "mic,nws,,nonsense")]));
+        assert_eq!((app.settings.captions_source, app.settings.captions_arrange, app.telop_speaker()), (Source::Mic, Arrange::Order, Speaker::Me), "what is missing or unknown keeps its setting");
+        assert_eq!(app.settings.captions_style, "gold", "a look nobody knows too");
+    }
+
+    #[test]
+    fn in_a_screenshot_each_speaker_listened_to_says_a_line() {
+        use crate::captions::{Source, Speaker};
+        let said = |source| super::recited_lines(source).into_iter().map(|h| (h.speaker, h.done)).collect::<Vec<_>>();
+        assert_eq!(said(Source::Both), [(Speaker::Me, false), (Speaker::Others, false)], "never settled, so that they stay put");
+        assert_eq!(said(Source::Mic), [(Speaker::Me, false)]);
+        assert_eq!(said(Source::Others), [(Speaker::Others, false)]);
     }
 
     #[test]

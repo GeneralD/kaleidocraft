@@ -723,7 +723,7 @@ mod tests {
         let (captions, script) = crate::captions::tests::scripted(true);
         app.captions = captions;
         app.settings.captions = true;
-        script.borrow_mut().queued.push(crate::captions::Heard { text: "hello".into(), done: false });
+        script.borrow_mut().queued.push(crate::captions::Heard { text: "hello".into(), done: false, speaker: crate::captions::Speaker::Me });
         app.pump_captions();
         app.decoy.last_sent = Some(picture(64, 48, 0));
         app.decoy.sent_serial = 1;
