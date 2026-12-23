@@ -337,6 +337,7 @@ impl App {
         self.tab = Tab::Filters;
         self.category = None;
         self.filter_idx = 0;
+        self.telop_for = crate::captions::Speaker::Me;
         self.say("App state was reset");
     }
 }

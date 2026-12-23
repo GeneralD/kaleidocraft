@@ -1,4 +1,5 @@
-//! Live captions: what the person says, shown as a telop over the picture that is sent.
+//! Live captions: what the person and the others on a call say, shown as telops over the
+//! picture that is sent, each speaker in a look of its own.
 //!
 //! Recognition runs on this Mac only (Apple's SpeechAnalyzer, macOS 26 and later), so nothing
 //! of the voice leaves the computer. The operating system is reached through two seams,
@@ -28,10 +29,12 @@ const MAX_CHARS: usize = 56;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
-    /// Fixed at the bottom, the last words for a few seconds.
+    /// Fixed at the bottom, the last words of each speaker for a few seconds; two speakers are
+    /// stacked as [`Arrange`] says.
     #[default]
     Subtitle,
-    /// Niconico style: every settled sentence crosses the picture from right to left, in its own row.
+    /// Niconico style: every settled sentence crosses the picture from right to left, in a free
+    /// row picked at random.
     Scroll,
 }
 
@@ -118,6 +121,7 @@ impl Layout {
 pub struct Heard {
     pub text: String,
     pub done: bool,
+    /// Who said it: the person through the microphone, the others through the sound of this Mac.
     pub speaker: Speaker,
 }
 
@@ -140,7 +144,8 @@ pub trait Hearing {
     /// Begin listening to `source` in `locale` ("ja-JP"); empty is the language the computer is set to.
     fn start(&mut self, locale: &str, source: Source) -> Result<(), String>;
     fn stop(&mut self);
-    /// Everything recognized since the last call, oldest first.
+    /// Everything recognized since the last call, oldest first, each with who said it: only
+    /// the speakers of the source listened to.
     fn poll(&mut self) -> Vec<Heard>;
     /// How the listener is doing, as the status line the recognizer reports.
     fn status(&mut self) -> String;
@@ -467,11 +472,16 @@ impl Captions {
         let order: Vec<(Speaker, String)> = self.telop.stacked(now, self.layout.arrange).into_iter().map(|(s, text)| (s, text.to_owned())).collect();
         order.iter().for_each(|(speaker, text)| self.draw(*speaker, text, wrap, font));
         // The lowest one sits where a single subtitle does; each one above it a little higher.
+        // One that would run off the top of the picture is left out, with all above it.
         let gap = (font / 4) as i64;
-        order.iter().rev().filter_map(|(s, _)| self.drawn[s.index()].as_ref().and_then(|d| d.bitmap.as_ref())).fold(0, |lifted, bitmap| {
+        order.iter().rev().filter_map(|(s, _)| self.drawn[s.index()].as_ref().and_then(|d| d.bitmap.as_ref())).try_fold(0, |lifted, bitmap| {
             let ((x, y), columns) = self.layout.subtitle_place(bitmap, width, height);
-            put(rgb, width, height, bitmap, (x, y - lifted), columns, mirrored);
-            lifted + bitmap.height as i64 + gap
+            let top = y - lifted;
+            if lifted > 0 && top < 0 {
+                return None;
+            }
+            put(rgb, width, height, bitmap, (x, top), columns, mirrored);
+            Some(lifted + bitmap.height as i64 + gap)
         });
     }
 

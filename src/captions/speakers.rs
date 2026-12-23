@@ -17,6 +17,15 @@ pub enum Speaker {
 impl Speaker {
     pub const BOTH: [Speaker; 2] = [Speaker::Me, Speaker::Others];
 
+    /// Who said what the recognizer hands over with a number (`kc_captions_poll` in
+    /// `captions/Captions.swift`): 1 is the sound of this Mac, anything else the microphone.
+    pub(super) fn from_code(code: i32) -> Self {
+        match code {
+            1 => Speaker::Others,
+            _ => Speaker::Me,
+        }
+    }
+
     /// Its place in a pair kept for both speakers.
     pub(super) fn index(self) -> usize {
         match self {
@@ -49,7 +58,8 @@ pub enum Arrange {
     OthersAbove,
     /// The person always above, the others always below.
     MeAbove,
-    /// Only the one who began speaking last: the words of the other go.
+    /// Only the one who began speaking last: the words of the other go. Of two who began at
+    /// the same moment, the others count as the later, as in `Order`.
     Latest,
 }
 
@@ -70,7 +80,7 @@ impl Arrange {
                 .filter(|s| on.iter().any(|(o, _)| o == s))
                 .collect()
         };
-        // A tie goes to the person first, so that the order never flickers.
+        // A tie puts the person first (and so the others later), so that the order never flickers.
         let mut by_start = on.to_vec();
         by_start.sort_by_key(|&(s, began)| (began, s.index()));
         match self {

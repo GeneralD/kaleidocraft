@@ -42,8 +42,8 @@ pub struct Settings {
     pub captions_language: String,
     /// What the captions listen to: the microphone, the other people (the sound this Mac plays), or both.
     pub captions_source: crate::captions::Source,
-    /// The id of the look of the telop (`captions::styles`), and of what the person says while
-    /// both are listened to; one nobody knows means the first.
+    /// The id of the look of what the person says (`captions::styles`), which the others wear
+    /// too until they get one of their own; one nobody knows means the first.
     pub captions_style: String,
     /// The id of the look of what the others say. Empty follows the person's look, until the
     /// others are given one of their own.

@@ -64,8 +64,7 @@ impl Hearing for Speech {
             (length >= 0).then(|| Heard {
                 text: text_of(&buffer),
                 done,
-                // 1 is the sound of this Mac; anything else is the microphone.
-                speaker: if speaker == 1 { Speaker::Others } else { Speaker::Me },
+                speaker: Speaker::from_code(speaker),
             })
         })
         .collect()

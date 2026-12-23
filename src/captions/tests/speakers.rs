@@ -4,14 +4,14 @@
 use super::*;
 
 /// Draws a text as a white band two pixels wide for every character and four high, so that a
-/// band on the picture tells whose words it is; and records the look of every drawing.
+/// band on the picture tells whose words it is; and records every drawing with its look.
 struct Sized {
-    styles: Shared<Vec<String>>,
+    drawn: Shared<Vec<(String, String)>>,
 }
 
 impl Painter for Sized {
     fn paint(&self, text: &str, _: usize, _: usize, style: &Style) -> Option<Bitmap> {
-        self.styles.borrow_mut().push(style.id.to_string());
+        self.drawn.borrow_mut().push((text.to_string(), style.id.to_string()));
         let width = text.chars().count() * 2;
         Some(Bitmap {
             width,
@@ -25,7 +25,8 @@ impl Painter for Sized {
 struct Duo {
     captions: Captions,
     script: Shared<Script>,
-    styles: Shared<Vec<String>>,
+    /// Every drawing: the text and the id of its look.
+    drawn: Shared<Vec<(String, String)>>,
 }
 
 fn duo(layout: Layout) -> Duo {
@@ -34,11 +35,11 @@ fn duo(layout: Layout) -> Duo {
         status: "listening".into(),
         ..Script::default()
     }));
-    let styles = Rc::new(RefCell::new(vec![]));
+    let drawn = Rc::new(RefCell::new(vec![]));
     let mut captions = Captions::new(
         Box::new(Scripted(script.clone())),
         Box::new(Sized {
-            styles: styles.clone(),
+            drawn: drawn.clone(),
         }),
     );
     captions.set_source(Source::Both);
@@ -47,7 +48,7 @@ fn duo(layout: Layout) -> Duo {
     Duo {
         captions,
         script,
-        styles,
+        drawn,
     }
 }
 
@@ -206,9 +207,9 @@ fn each_speaker_is_drawn_in_its_own_look_in_both_modes() {
         duo.says(Speaker::Others, OTHERS, true, start);
         duo.captions
             .over(&mut black(200, 100), 200, 100, start, false);
-        let mut styles = duo.styles.borrow().clone();
-        styles.sort();
-        assert_eq!(styles, ["cinema", "news"], "{mode:?}");
+        let mut drawn = duo.drawn.borrow().clone();
+        drawn.sort();
+        assert_eq!(drawn, looks(&[(ME, "news"), (OTHERS, "cinema")]), "{mode:?}");
     });
 }
 
@@ -220,8 +221,108 @@ fn listening_to_one_speaker_draws_it_in_its_own_look() {
     duo.captions.set_style(Speaker::Others, "cinema");
     let start = Instant::now();
     duo.says(Speaker::Others, OTHERS, false, start);
+    assert!(duo.captions.showing(start), "what the others say alone is a telop too");
     assert_eq!(duo.bands(start), [(34, 12)]);
-    assert_eq!(*duo.styles.borrow(), ["cinema"]);
+    assert_eq!(*duo.drawn.borrow(), looks(&[(OTHERS, "cinema")]));
+}
+
+/// Texts with the ids of their looks, as `Duo::drawn` keeps them.
+fn looks(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|&(text, look)| (text.to_string(), look.to_string())).collect()
+}
+
+#[test]
+fn the_comments_of_the_others_alone_are_a_telop_in_their_look() {
+    let mut duo = duo(Layout {
+        mode: Mode::Scroll,
+        ..Layout::default()
+    });
+    duo.captions.set_source(Source::Others);
+    duo.captions.set_style(Speaker::Me, "news");
+    duo.captions.set_style(Speaker::Others, "cinema");
+    let start = Instant::now();
+    duo.says(Speaker::Others, OTHERS, true, start);
+    assert!(duo.captions.showing(start));
+    duo.captions.over(&mut black(200, 100), 200, 100, start, false);
+    assert_eq!(*duo.drawn.borrow(), looks(&[(OTHERS, "cinema")]));
+}
+
+/// The lit pixels of the comments on a 200 × 100 picture one second after they set off: a
+/// comment of mine is 16 of them, one of the others 48.
+fn comment_pixels(duo: &mut Duo, start: Instant) -> usize {
+    duo.captions.over(&mut black(200, 100), 200, 100, start, false);
+    let mut rgb = black(200, 100);
+    duo.captions.over(&mut rgb, 200, 100, after(start, 1.0), false);
+    lit(&rgb) / 3
+}
+
+#[test]
+fn a_change_of_source_keeps_the_comments_of_who_is_still_listened_to_and_only_those() {
+    [(Source::Mic, 16), (Source::Others, 48)].into_iter().for_each(|(kept, pixels)| {
+        let mut duo = duo(Layout {
+            mode: Mode::Scroll,
+            ..Layout::default()
+        });
+        let start = Instant::now();
+        duo.says(Speaker::Me, ME, true, start);
+        duo.says(Speaker::Others, OTHERS, true, start);
+        duo.captions.set_source(kept);
+        assert!(duo.captions.showing(start), "{kept:?}");
+        assert_eq!(comment_pixels(&mut duo, start), pixels, "{kept:?}");
+    });
+}
+
+#[test]
+fn words_after_the_old_ones_went_begin_anew_and_go_below_in_order() {
+    let mut duo = arranged(Arrange::Order);
+    let start = Instant::now();
+    duo.says(Speaker::Others, OTHERS, false, start);
+    duo.says(Speaker::Me, ME, false, after(start, 1.0));
+    duo.says(Speaker::Me, ME, false, after(start, 3.5));
+    // The others' words went at four seconds; mine, begun at one, are still being said.
+    duo.says(Speaker::Others, OTHERS, false, after(start, 5.0));
+    assert_eq!(duo.bands(after(start, 5.0)), [(26, 4), (34, 12)]);
+}
+
+#[test]
+fn the_upper_subtitle_keeps_to_the_range_and_its_side_and_turns_in_the_mirror() {
+    let place = |align, mirrored| {
+        let mut duo = duo(Layout {
+            width_pct: 50,
+            align,
+            ..Layout::default()
+        });
+        let start = Instant::now();
+        duo.says(Speaker::Others, OTHERS, false, start);
+        duo.says(Speaker::Me, ME, false, after(start, 1.0));
+        let mut rgb = black(100, 40);
+        duo.captions.over(&mut rgb, 100, 40, after(start, 1.0), mirrored);
+        (columns_lit(&rgb, 100, 26), columns_lit(&rgb, 100, 34))
+    };
+    assert_eq!(place(Align::Left, false), ((0..12).collect(), (0..4).collect()));
+    assert_eq!(place(Align::Right, false), ((88..100).collect(), (96..100).collect()));
+    assert_eq!(place(Align::Left, true), ((88..100).collect(), (96..100).collect()), "the mirror turns both");
+}
+
+#[test]
+fn a_subtitle_that_would_run_off_the_top_is_left_out() {
+    let mut duo = arranged(Arrange::Order);
+    let start = Instant::now();
+    duo.says(Speaker::Others, OTHERS, false, start);
+    duo.says(Speaker::Me, ME, false, after(start, 1.0));
+    // Eight rows: the lower one fits from row 4, the one above it would start at row -4.
+    let mut rgb = black(100, 8);
+    duo.captions.over(&mut rgb, 100, 8, after(start, 1.0), false);
+    let rows: Vec<usize> = (0..8).filter(|&row| !columns_lit(&rgb, 100, row).is_empty()).collect();
+    assert_eq!(rows, [4, 5, 6, 7]);
+    assert_eq!(columns_lit(&rgb, 100, 4).len(), 4, "only mine, which began later and sits below");
+}
+
+#[test]
+fn the_number_the_recognizer_hands_over_says_who_spoke() {
+    assert_eq!(Speaker::from_code(0), Speaker::Me);
+    assert_eq!(Speaker::from_code(1), Speaker::Others);
+    assert_eq!(Speaker::from_code(7), Speaker::Me, "a number nobody knows is the microphone");
 }
 
 #[test]
@@ -285,7 +386,7 @@ fn comments_come_in_at_random_heights_a_row_apart() {
 }
 
 #[test]
-fn a_tie_puts_the_person_first_so_the_order_never_flickers() {
+fn a_tie_puts_the_person_first_so_the_order_never_flickers_and_the_others_count_as_later() {
     let now = Instant::now();
     assert_eq!(
         Arrange::Order.stacked(&[(Speaker::Others, now), (Speaker::Me, now)]),

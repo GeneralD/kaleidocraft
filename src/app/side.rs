@@ -435,7 +435,7 @@ mod tests {
         window.state_mut().choose_telop(Some(5));
         window.step();
         window.get_by_label("Favorite my telop");
-        window.get_by_label("Favorite the others' telop").click();
+        window.get_by_label("Favorite other people's telop").click();
         window.step();
         assert_eq!(window.state().settings.favorite_telops, [STYLES[5].id]);
     }

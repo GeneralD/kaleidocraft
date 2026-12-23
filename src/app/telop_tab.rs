@@ -1,6 +1,7 @@
 //! The Telop tab: favorites first, then every look. A card picks the look and switches the
 //! telop on; the one in use, clicked again, takes it off, and so does the Off card or the cross
-//! on the side panel's Telop row.
+//! on the side panel's Telop row. Listening to both, the look is picked for whoever the switch
+//! in `telop_speakers` says, and taking the telop off takes off both.
 
 use super::cards::{Card, Keeper, Picked, SCENE_SHAPE, card, gap, grid, picture_area};
 use super::gallery::{heading, list};
@@ -82,8 +83,8 @@ impl App {
     }
 
     /// A click on a card: the look already in use is taken off again, like a background.
-    fn use_telop(&mut self, look: Option<usize>) {
-        let in_use = look.is_some() && look == self.telop_look();
+    pub(super) fn use_telop(&mut self, look: Option<usize>) {
+        let in_use = look.is_some() && look == self.telop_look() && !self.telop_borrowed();
         self.choose_telop(if in_use { None } else { look });
     }
 
@@ -107,7 +108,8 @@ impl App {
         self.settings.favorite_telops.iter().filter_map(|id| STYLES.iter().position(|s| s.id == *id)).collect()
     }
 
-    /// How the telop is laid out: subtitle or Niconico style, how much of the width it may use, and where.
+    /// How the telop is laid out: subtitle or Niconico style, how two speakers are stacked, how
+    /// much of the width it may use, and where.
     fn telop_layout(&mut self, ui: &mut egui::Ui) {
         let before = self.caption_layout();
         ui.horizontal(|ui| {

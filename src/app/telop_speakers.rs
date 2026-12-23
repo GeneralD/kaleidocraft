@@ -15,13 +15,13 @@ fn arrange_label(arrange: Arrange) -> (&'static str, &'static str) {
             "Who began speaking first is on top, who began later below",
         ),
         Arrange::OthersAbove => (
-            "Others on top",
-            "The others always on top, you always below",
+            "Other people on top",
+            "Other people always on top, you always below",
         ),
-        Arrange::MeAbove => ("Me on top", "You always on top, the others always below"),
+        Arrange::MeAbove => ("Me on top", "You always on top, other people always below"),
         Arrange::Latest => (
             "Latest only",
-            "Only who began speaking last; the other's words go",
+            "Only the one who began speaking last; the other's words go",
         ),
     }
 }
@@ -97,7 +97,7 @@ impl App {
             [] => vec![],
             [me, others] if me != others => vec![
                 (*me, "Favorite my telop"),
-                (*others, "Favorite the others' telop"),
+                (*others, "Favorite other people's telop"),
             ],
             [id, ..] => vec![(*id, "Favorite telop")],
         }
@@ -107,8 +107,8 @@ impl App {
     pub(super) fn telop_hint(&self) -> String {
         let pick = match self.settings.captions_source {
             Source::Mic => "Pick a look to show what you say as a telop on the picture",
-            Source::Others => "Pick a look to show what the others say as a telop on the picture",
-            Source::Both => "Pick a look for what you say and one for what the others say",
+            Source::Others => "Pick a look to show what other people say as a telop on the picture",
+            Source::Both => "Pick a look for what you say and one for what other people say: Whose look says which a card sets",
         };
         format!("{pick} · click it again, or pick Off, to stop")
     }
@@ -120,7 +120,7 @@ impl App {
         }
         let chosen = self.telop_speaker();
         ui.horizontal(|ui| {
-            ui.label("Look for");
+            ui.label("Whose look");
             [(Speaker::Me, "Me"), (Speaker::Others, "Other people")]
                 .into_iter()
                 .for_each(|(speaker, label)| {
@@ -129,6 +129,14 @@ impl App {
                     }
                 });
         });
+    }
+
+    /// Other people are chosen for and still wear the person's look, so a card gives them a
+    /// look of their own, even the one they are seen in, rather than taking the telop off.
+    pub(super) fn telop_borrowed(&self) -> bool {
+        self.telop_speakers().len() > 1
+            && self.telop_speaker() == Speaker::Others
+            && self.settings.captions_style_others.is_empty()
     }
 
     /// How the subtitles of the two speakers are stacked, for the subtitle of both.
@@ -243,7 +251,7 @@ mod tests {
             app.telop_hearts(),
             [
                 (STYLES[0].id, "Favorite my telop"),
-                (STYLES[1].id, "Favorite the others' telop")
+                (STYLES[1].id, "Favorite other people's telop")
             ]
         );
         app.settings.captions_source = Source::Others;
@@ -266,10 +274,46 @@ mod tests {
             .collect();
         assert!(
             hints[0].contains("what you say")
-                && hints[1].contains("what the others say")
-                && hints[2].contains("one for what the others say"),
+                && hints[1].contains("what other people say")
+                && hints[2].contains("Whose look"),
             "{hints:?}"
         );
+    }
+
+    #[test]
+    fn a_card_dresses_other_people_in_the_look_they_borrow_and_only_then_takes_it_off() {
+        let mut app = both();
+        app.use_telop(Some(3));
+        app.telop_for = Speaker::Others;
+        assert_eq!(app.telop_look(), Some(3), "they are seen in my look");
+        app.use_telop(Some(3));
+        assert!(app.settings.captions, "the telop stays on");
+        assert_eq!(app.settings.captions_style_others, STYLES[3].id, "the look is theirs now");
+        app.use_telop(Some(1));
+        assert_eq!(app.telop_look_of(Speaker::Me), Some(3), "and no longer follows mine");
+        app.use_telop(Some(1));
+        assert!(!app.settings.captions, "a look of their own, clicked again, takes the telop off");
+    }
+
+    #[test]
+    fn listening_to_other_people_only_the_look_in_use_clicked_again_takes_the_telop_off() {
+        let mut app = test_app();
+        app.settings.captions_source = Source::Others;
+        app.use_telop(Some(2));
+        assert_eq!(app.settings.captions_style_others, STYLES[2].id);
+        app.settings.captions_style_others.clear();
+        app.settings.captions_style = STYLES[2].id.into();
+        app.use_telop(Some(2));
+        assert!(!app.settings.captions, "the borrowing is not seen with one source, so nothing is pinned");
+    }
+
+    #[test]
+    fn resetting_chooses_for_the_person_again() {
+        let mut app = both();
+        app.telop_for = Speaker::Others;
+        app.reset(&eframe::egui::Context::default());
+        app.settings.captions_source = Source::Both;
+        assert_eq!(app.telop_speaker(), Speaker::Me);
     }
 
     /// A window of the Telop tab over recognition that is there, listening to `source`.
@@ -295,7 +339,7 @@ mod tests {
         .for_each(|(source, mode, switch, stack)| {
             let window = telop_window(source, mode);
             assert_eq!(
-                window.query_by_label("Look for").is_some(),
+                window.query_by_label("Whose look").is_some(),
                 switch,
                 "{source:?} {mode:?}"
             );
@@ -369,7 +413,7 @@ mod tests {
             },
         ]);
         assert_eq!(draw(&mut app), ["cinema", "news"]);
-        // Only the latest: both began at the same moment, and a tie goes to the person first.
+        // Only the latest: both began at the same moment, and of two who began together other people count as the later.
         app.settings.captions_arrange = Arrange::Latest;
         script.borrow_mut().queued.push(Heard {
             text: "hi there".into(),
@@ -385,7 +429,7 @@ mod tests {
         assert_eq!(
             draw(&mut app),
             ["pop"],
-            "the others began last, so only they are on screen"
+            "other people count as the later of the two, so only they are on screen"
         );
     }
 }

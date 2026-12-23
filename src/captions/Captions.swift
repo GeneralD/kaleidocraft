@@ -75,7 +75,8 @@ private let mailbox = Mailbox()
 private enum Source: String {
     case mic, system
 
-    /// Who is heard through this source, as Rust numbers the speakers: 0 the person, 1 the others.
+    /// Who is heard through this source, as `Speaker::from_code` in captions/speakers.rs reads the
+    /// number: 0 the person, 1 the others.
     var speaker: Int32 {
         switch self {
         case .mic: return 0

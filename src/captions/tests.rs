@@ -833,21 +833,26 @@ fn a_comment_waits_for_a_free_row_and_starts_when_there_is_one() {
 
 #[test]
 fn rows_are_as_far_apart_as_one_line_whatever_the_height_of_a_picture() {
-    let mut rig = rig(true, false);
-    scrolling(&mut rig, 100);
-    let start = Instant::now();
-    say(&rig, "one", true);
-    say(&rig, "two", true);
-    rig.captions.pump(start);
-    rig.captions.over(&mut black(200, 100), 200, 100, start, false);
-    let mut rgb = black(200, 100);
-    rig.captions.over(&mut rgb, 200, 100, start + Duration::from_millis(500), false);
-    let rows: Vec<usize> = (0..100).filter(|&row| !columns_lit(&rgb, 200, row).is_empty()).collect();
-    // Two bands of four rows, each at the top of a row: rows start five pixels down and a full
-    // stride (twice the font, 28 pixels) apart. Which rows they get is left to chance.
-    let tops = [rows[0], rows[4]];
-    assert!(tops.iter().all(|&top| top.checked_sub(5).is_some_and(|d| d % 28 == 0)), "{rows:?}");
-    assert_ne!(tops[0], tops[1], "{rows:?}");
+    // 100 pixels high: rows start five pixels down, a full stride (twice the font, 28 pixels)
+    // apart. Which rows two comments get is left to chance, so a few runs are looked at.
+    let tops: Vec<(usize, usize)> = (0..8)
+        .map(|seed| {
+            let mut rig = rig(true, false);
+            scrolling(&mut rig, 100);
+            rig.captions.reseed(seed);
+            let start = Instant::now();
+            say(&rig, "one", true);
+            say(&rig, "two", true);
+            rig.captions.pump(start);
+            rig.captions.over(&mut black(200, 100), 200, 100, start, false);
+            let mut rgb = black(200, 100);
+            rig.captions.over(&mut rgb, 200, 100, start + Duration::from_millis(500), false);
+            let rows: Vec<usize> = (0..100).filter(|&row| !columns_lit(&rgb, 200, row).is_empty()).collect();
+            (rows[0], rows[4])
+        })
+        .collect();
+    assert!(tops.iter().all(|&(a, b)| [a, b].iter().all(|top| [5, 33, 61].contains(top)) && a != b), "{tops:?}");
+    assert!(tops.iter().any(|&(a, b)| b - a == 28), "neighbouring rows are one stride apart: {tops:?}");
 }
 
 #[test]
