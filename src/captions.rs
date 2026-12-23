@@ -259,6 +259,10 @@ impl Comment {
 struct Telop {
     lines: [Line; 2],
     comments: Vec<Comment>,
+    /// How many pieces of words were heard, over both speakers. A line begins with the number of
+    /// its piece, so who began first follows the order of hearing, also among pieces that were
+    /// handed over at once and share one moment.
+    pieces: u64,
 }
 
 impl Telop {
@@ -270,7 +274,8 @@ impl Telop {
             }
             self.comments.push(Comment { text: heard.text.trim().to_string(), speaker: heard.speaker, born: now, lane: None, ends: None, drawn: None });
         }
-        self.lines[heard.speaker.index()].hear(heard.text, heard.done, now);
+        self.pieces += 1;
+        self.lines[heard.speaker.index()].hear(heard.text, heard.done, now, self.pieces);
     }
 
     fn scrolling(&self, now: Instant) -> bool {
@@ -279,7 +284,7 @@ impl Telop {
 
     /// The speakers with words on screen at `now` and their words, top first as `arrange` stacks them.
     fn stacked(&self, now: Instant, arrange: Arrange) -> Vec<(Speaker, &str)> {
-        let on: Vec<(Speaker, Instant)> = Speaker::BOTH
+        let on: Vec<(Speaker, u64)> = Speaker::BOTH
             .into_iter()
             .filter_map(|s| {
                 let line = &self.lines[s.index()];

@@ -413,7 +413,7 @@ mod tests {
             },
         ]);
         assert_eq!(draw(&mut app), ["cinema", "news"]);
-        // Only the latest: both began at the same moment, and of two who began together other people count as the later.
+        // Only the latest: in the one batch other people were heard after the person, so they began later.
         app.settings.captions_arrange = Arrange::Latest;
         script.borrow_mut().queued.push(Heard {
             text: "hi there".into(),
@@ -429,7 +429,7 @@ mod tests {
         assert_eq!(
             draw(&mut app),
             ["pop"],
-            "other people count as the later of the two, so only they are on screen"
+            "other people began later, so only they are on screen"
         );
     }
 }

@@ -396,21 +396,48 @@ fn comments_come_in_at_random_heights_a_row_apart() {
 }
 
 #[test]
-fn a_tie_puts_the_person_first_so_the_order_never_flickers_and_the_others_count_as_later() {
-    let now = Instant::now();
+fn who_began_first_is_told_by_the_piece_the_words_began_with() {
     assert_eq!(
-        Arrange::Order.stacked(&[(Speaker::Others, now), (Speaker::Me, now)]),
-        [Speaker::Me, Speaker::Others]
+        Arrange::Order.stacked(&[(Speaker::Me, 2), (Speaker::Others, 1)]),
+        [Speaker::Others, Speaker::Me]
     );
     assert_eq!(
-        Arrange::Latest.stacked(&[(Speaker::Others, now), (Speaker::Me, now)]),
-        [Speaker::Others]
+        Arrange::Latest.stacked(&[(Speaker::Others, 1), (Speaker::Me, 2)]),
+        [Speaker::Me]
     );
     assert_eq!(
-        Arrange::OthersAbove.stacked(&[(Speaker::Me, now)]),
+        Arrange::OthersAbove.stacked(&[(Speaker::Me, 1)]),
         [Speaker::Me],
         "one alone is one alone"
     );
+}
+
+#[test]
+fn of_words_handed_over_at_once_the_ones_heard_first_began_first() {
+    // One poll brings the words of the others and then the person's, at one moment.
+    [
+        (Arrange::Order, vec![(26, 12), (34, 4)]),
+        (Arrange::Latest, vec![(34, 4)]),
+    ]
+    .into_iter()
+    .for_each(|(arrange, bands)| {
+        let mut duo = arranged(arrange);
+        let start = Instant::now();
+        duo.script.borrow_mut().queued.extend([
+            Heard {
+                text: OTHERS.into(),
+                done: false,
+                speaker: Speaker::Others,
+            },
+            Heard {
+                text: ME.into(),
+                done: false,
+                speaker: Speaker::Me,
+            },
+        ]);
+        duo.captions.pump(start);
+        assert_eq!(duo.bands(start), bands, "{arrange:?}");
+    });
 }
 
 #[test]

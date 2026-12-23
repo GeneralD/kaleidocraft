@@ -58,8 +58,7 @@ pub enum Arrange {
     OthersAbove,
     /// The person always above, the others always below.
     MeAbove,
-    /// Only the one who began speaking last: the words of the other go. Of two who began at
-    /// the same moment, the others count as the later, as in `Order`.
+    /// Only the one who began speaking last: the words of the other go.
     Latest,
 }
 
@@ -71,18 +70,17 @@ impl Arrange {
         Arrange::Latest,
     ];
 
-    /// The speakers on screen, top first. `on` holds each one with the moment its words on
-    /// screen began.
-    pub(super) fn stacked(self, on: &[(Speaker, Instant)]) -> Vec<Speaker> {
+    /// The speakers on screen, top first. `on` holds each one with the piece of words its words
+    /// on screen began with, counted over both speakers: the lower number began first.
+    pub(super) fn stacked(self, on: &[(Speaker, u64)]) -> Vec<Speaker> {
         let fixed = |order: [Speaker; 2]| {
             order
                 .into_iter()
                 .filter(|s| on.iter().any(|(o, _)| o == s))
                 .collect()
         };
-        // A tie puts the person first (and so the others later), so that the order never flickers.
         let mut by_start = on.to_vec();
-        by_start.sort_by_key(|&(s, began)| (began, s.index()));
+        by_start.sort_by_key(|&(_, began)| began);
         match self {
             Arrange::Order => by_start.into_iter().map(|(s, _)| s).collect(),
             Arrange::OthersAbove => fixed([Speaker::Others, Speaker::Me]),
@@ -98,17 +96,18 @@ pub(super) struct Line {
     text: String,
     /// When the last words were heard.
     at: Option<Instant>,
-    /// When the words on screen began: new words after a settled sentence, or after the old
-    /// ones went, begin again.
-    began: Option<Instant>,
+    /// The piece of words the words on screen began with, counted over both speakers: new words
+    /// after a settled sentence, or after the old ones went, begin again.
+    began: Option<u64>,
     /// The last words were a settled sentence.
     settled: bool,
 }
 
 impl Line {
-    pub(super) fn hear(&mut self, text: String, done: bool, now: Instant) {
+    /// Take in words heard at `now` as the piece numbered `piece`.
+    pub(super) fn hear(&mut self, text: String, done: bool, now: Instant, piece: u64) {
         let anew = self.settled || self.shown(now).is_none();
-        self.began = anew.then_some(now).or(self.began);
+        self.began = anew.then_some(piece).or(self.began);
         self.text = text;
         self.at = Some(now);
         self.settled = done;
@@ -123,7 +122,7 @@ impl Line {
         (fresh && !text.is_empty()).then_some(text)
     }
 
-    pub(super) fn began(&self) -> Option<Instant> {
+    pub(super) fn began(&self) -> Option<u64> {
         self.began
     }
 }
