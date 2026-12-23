@@ -365,15 +365,18 @@ impl Captions {
         }
     }
 
-    /// What to listen to. A change made while listening takes effect at once.
-    pub fn set_source(&mut self, source: Source) {
+    /// What to listen to. A change made while listening takes effect at once. Returns whether
+    /// someone is no longer listened to: their words go from the telop, so a picture that already
+    /// has them needs drawing again.
+    pub fn set_source(&mut self, source: Source) -> bool {
         if source == self.source {
-            return;
+            return false;
         }
         // What a speaker no longer listened to said must not stay on the picture; the words of
         // one who is still listened to stay.
         let gone: Vec<Speaker> = self.source.speakers().iter().copied().filter(|s| !source.speakers().contains(s)).collect();
         self.source = source;
+        let someone_gone = !gone.is_empty();
         gone.into_iter().for_each(|s| {
             self.telop.forget(s);
             self.drawn[s.index()] = None;
@@ -382,6 +385,7 @@ impl Captions {
             self.hearing.stop();
             self.begin();
         }
+        someone_gone
     }
 
     /// Start or stop listening. Starting twice, or stopping when off, changes nothing.

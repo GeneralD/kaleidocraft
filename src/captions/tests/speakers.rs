@@ -320,6 +320,15 @@ fn a_subtitle_that_would_run_off_the_top_is_left_out() {
 }
 
 #[test]
+fn a_change_of_source_says_whether_someone_is_no_longer_listened_to() {
+    let mut duo = duo(Layout::default());
+    assert!(!duo.captions.set_source(Source::Both), "no change");
+    assert!(duo.captions.set_source(Source::Mic), "the others went");
+    assert!(!duo.captions.set_source(Source::Both), "the others came back, nobody went");
+    assert!(duo.captions.set_source(Source::Others), "the person went");
+}
+
+#[test]
 fn the_number_the_recognizer_hands_over_says_who_spoke() {
     assert_eq!(Speaker::from_code(0), Speaker::Me);
     assert_eq!(Speaker::from_code(1), Speaker::Others);

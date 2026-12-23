@@ -16,11 +16,15 @@ const SOURCES: [(&str, Source); 3] = [("My microphone", Source::Mic), ("Other pe
 impl App {
     /// Follow the setting, and take in what was heard since the last call.
     pub(super) fn pump_captions(&mut self) {
-        self.captions.set_source(self.settings.captions_source);
+        let someone_gone = self.captions.set_source(self.settings.captions_source);
         self.captions.set_locale(&self.settings.captions_language);
         crate::captions::Speaker::BOTH.into_iter().for_each(|speaker| self.captions.set_style(speaker, self.settings.telop_style(speaker)));
         self.captions.set_layout(self.caption_layout());
         self.captions.set_on(self.settings.captions);
+        // The words of someone no longer listened to go at once from a picture that is held too.
+        if someone_gone {
+            self.redraw_held_captions();
+        }
         self.captions.pump(Instant::now());
         // A failure is said once wherever the person is, not only on the Telop tab (the menu bar can switch the captions on).
         let failure = match self.captions.state() {
@@ -76,19 +80,33 @@ impl App {
         if self.captions.showing(Instant::now()) {
             return;
         }
-        // A fade back from a Decoy that is kept goes out without the words as well.
-        if let Some(mix) = self.decoy.take_mixed_plain() {
+        self.redraw_held_captions();
+    }
+
+    /// Draw the pictures that are held again from their plain copies, with only the words due now:
+    /// the last picture of a camera that stopped sending (on the preview and, where the camera is
+    /// what is sent, to the virtual camera) and a fade back from a Decoy that is kept. With no
+    /// words due they are put back plain, with nothing kept to go back to.
+    pub(super) fn redraw_held_captions(&mut self) {
+        let now = Instant::now();
+        // A fade back from a Decoy that is kept goes out with the same words.
+        if let Some(plain) = self.decoy.take_mixed_plain() {
+            let mut mix = plain.clone();
+            self.captions.over(&mut mix.rgb, mix.width, mix.height, now, false);
             if let Some(v) = &self.vcam {
                 v.push(&mix.rgb, mix.width, mix.height);
             }
-            self.decoy.replace_mix(mix, None);
+            self.decoy.replace_mix(mix, self.captions.showing(now).then_some(plain));
             self.preview_dirty = true;
         }
         let Some(plain) = self.captionless.take().filter(|_| self.full.is_some()) else { return };
         if let (None, Some(v)) = (self.decoy.on_air(), &self.vcam) {
-            v.push(&plain.rgb, plain.width, plain.height);
+            // What is sent is never mirrored.
+            let mut sent = plain.rgb.clone();
+            self.captions.over(&mut sent, plain.width, plain.height, now, false);
+            v.push(&sent, plain.width, plain.height);
         }
-        self.full = Some(plain);
+        self.full = Some(self.with_words(plain, now));
         self.preview_dirty = true;
     }
 
@@ -281,6 +299,30 @@ mod tests {
         assert!(app.decoy.on_air().is_some_and(|f| f.rgb.iter().all(|&v| v == 0)), "the plain mix is back");
         app.clear_stale_captions();
         assert!(app.decoy.take_mixed_plain().is_none());
+    }
+
+    #[test]
+    fn a_camera_that_stalled_loses_at_once_the_words_of_who_is_no_longer_listened_to() {
+        let mut app = test_app();
+        let (captions, script) = scripted(true);
+        app.captions = captions;
+        app.settings.captions = true;
+        app.settings.captions_source = crate::captions::Source::Both;
+        crate::captions::Speaker::BOTH.into_iter().for_each(|speaker| script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false, speaker }));
+        app.pump_captions();
+        app.process_frame(blank(64, 48));
+        let mut fade = blank(64, 48);
+        fade.rgb.fill(200);
+        app.decoy.keep_mixed(Some(fade));
+        app.decoy.keep_mixed_plain(Some(blank(64, 48)));
+        let lit = |f: Option<&crate::camera::Frame>| f.map_or(0, |f| f.rgb.iter().filter(|&&v| v != 0).count());
+        let both = lit(app.full.as_ref());
+        app.settings.captions_source = crate::captions::Source::Mic;
+        app.pump_captions();
+        let mine = lit(app.full.as_ref());
+        assert!(0 < mine && mine < both, "only the words of the person stay: {mine} of {both}");
+        assert_eq!(lit(app.decoy.on_air()), mine, "on a kept fade as well");
+        assert!(app.captionless.is_some(), "and the plain picture is still kept to go back to");
     }
 
     #[test]
