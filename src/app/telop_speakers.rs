@@ -103,14 +103,23 @@ impl App {
         }
     }
 
-    /// What the tab asks for, by who is listened to.
+    /// What the tab asks for, by who is listened to. While other people only borrow the
+    /// person's look, a click on a card gives them that look rather than taking the telop off,
+    /// so only Off is said to stop it.
     pub(super) fn telop_hint(&self) -> String {
         let pick = match self.settings.captions_source {
             Source::Mic => "Pick a look to show what you say as a telop on the picture",
             Source::Others => "Pick a look to show what other people say as a telop on the picture",
-            Source::Both => "Pick a look for what you say and one for what other people say: Whose look says which a card sets",
+            Source::Both => {
+                "Pick a look for what you say and one for what other people say: Whose look says which a card sets"
+            }
         };
-        format!("{pick} · click it again, or pick Off, to stop")
+        let stop = if self.telop_borrowed() {
+            "pick Off to stop"
+        } else {
+            "click it again, or pick Off, to stop"
+        };
+        format!("{pick} · {stop}")
     }
 
     /// The switch between the person and the others, while both are listened to.
@@ -281,6 +290,28 @@ mod tests {
     }
 
     #[test]
+    fn while_other_people_borrow_the_look_only_off_is_said_to_stop_the_telop() {
+        let mut app = both();
+        app.use_telop(Some(3));
+        assert!(
+            app.telop_hint()
+                .ends_with("click it again, or pick Off, to stop"),
+            "choosing for me"
+        );
+        app.telop_for = Speaker::Others;
+        assert!(
+            app.telop_hint().ends_with(" · pick Off to stop"),
+            "a click would give them my look"
+        );
+        app.use_telop(Some(3));
+        assert!(
+            app.telop_hint()
+                .ends_with("click it again, or pick Off, to stop"),
+            "the look is theirs now"
+        );
+    }
+
+    #[test]
     fn a_card_dresses_other_people_in_the_look_they_borrow_and_only_then_takes_it_off() {
         let mut app = both();
         app.use_telop(Some(3));
@@ -288,11 +319,21 @@ mod tests {
         assert_eq!(app.telop_look(), Some(3), "they are seen in my look");
         app.use_telop(Some(3));
         assert!(app.settings.captions, "the telop stays on");
-        assert_eq!(app.settings.captions_style_others, STYLES[3].id, "the look is theirs now");
+        assert_eq!(
+            app.settings.captions_style_others, STYLES[3].id,
+            "the look is theirs now"
+        );
         app.use_telop(Some(1));
-        assert_eq!(app.telop_look_of(Speaker::Me), Some(3), "and no longer follows mine");
+        assert_eq!(
+            app.telop_look_of(Speaker::Me),
+            Some(3),
+            "and no longer follows mine"
+        );
         app.use_telop(Some(1));
-        assert!(!app.settings.captions, "a look of their own, clicked again, takes the telop off");
+        assert!(
+            !app.settings.captions,
+            "a look of their own, clicked again, takes the telop off"
+        );
     }
 
     #[test]
@@ -304,7 +345,10 @@ mod tests {
         app.settings.captions_style_others.clear();
         app.settings.captions_style = STYLES[2].id.into();
         app.use_telop(Some(2));
-        assert!(!app.settings.captions, "the borrowing is not seen with one source, so nothing is pinned");
+        assert!(
+            !app.settings.captions,
+            "the borrowing is not seen with one source, so nothing is pinned"
+        );
     }
 
     #[test]
