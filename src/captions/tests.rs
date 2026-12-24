@@ -887,4 +887,5 @@ fn a_sample_is_laid_out_in_the_range_and_on_the_side_that_are_set() {
     assert_eq!(place(Align::Right), (92..100).collect::<Vec<_>>());
 }
 
+mod echo;
 mod speakers;

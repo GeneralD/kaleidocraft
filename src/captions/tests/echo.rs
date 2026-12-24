@@ -1,0 +1,344 @@
+//! The echo: the microphone takes up what the others say from the sound this Mac plays, and the
+//! recognizer writes it down again as the person's own words. Judged by the text and the time only.
+
+use super::*;
+use crate::captions::echo::{KEPT, Settled, copied_from, copies, same_time};
+use std::time::Duration;
+
+const OTHERS: &str =
+    "来週の打ち合わせは火曜日の午後3時からです。資料は金曜日までに共有してください。";
+/// The same sentence as the microphone wrote it down: other spacing, punctuation and a word wrong.
+const LEAK: &str = "来週の合わせは火曜日の午後 3時からです。資料は金曜日までに共有してください";
+
+fn duet(layout: Layout) -> Rig {
+    let mut rig = rig(true, false);
+    rig.captions.set_source(Source::Both);
+    rig.captions.set_layout(layout);
+    rig.captions.set_on(true);
+    rig
+}
+
+/// Who has words on screen at `now`, top first.
+fn speakers_on(captions: &Captions, now: Instant) -> Vec<Speaker> {
+    captions
+        .telop
+        .stacked(now, captions.layout.arrange)
+        .into_iter()
+        .map(|(speaker, _)| speaker)
+        .collect()
+}
+
+#[test]
+fn a_sentence_leaked_with_other_spacing_and_punctuation_is_a_copy() {
+    assert!(copies(LEAK, OTHERS));
+}
+
+#[test]
+fn a_leaked_start_with_a_word_added_is_a_copy() {
+    assert!(copies("来週の打ち合わせはうん。", OTHERS));
+}
+
+#[test]
+fn a_leaked_tail_with_one_word_misheard_is_a_copy() {
+    assert!(copies(
+        "料金曜日までに共有してください",
+        "資料は金曜日までに共有してください"
+    ));
+}
+
+#[test]
+fn katakana_and_hiragana_of_the_same_word_are_the_same() {
+    assert!(copies("ありがとうございます", "アリガトウゴザイマス"));
+}
+
+#[test]
+fn a_backchannel_is_never_a_copy_however_much_of_it_the_others_said() {
+    assert!(!copies(
+        "うん",
+        "うん、いいですね。来週の打ち合わせは火曜日でいいですか"
+    ));
+    assert!(!copies(
+        "ええ、そうですね",
+        "ええ、そうですね、では火曜日にしましょう"
+    ));
+}
+
+#[test]
+fn a_short_partial_of_a_leak_is_a_copy() {
+    assert!(copies("料金曜日ま", OTHERS));
+    assert!(copies("料金曜日まで", OTHERS));
+}
+
+#[test]
+fn a_copy_spanning_two_of_the_others_sentences_is_found() -> Result<(), Box<dyn std::error::Error>>
+{
+    let now = Instant::now();
+    let mut settled = Settled::default();
+    settled.settle("来週の打ち合わせは火曜日の午後3時からです。", now);
+    settled.settle("資料は金曜日までに共有してください。", now);
+    assert!(!copies(LEAK, "来週の打ち合わせは火曜日の午後3時からです。"));
+    assert!(!copies(LEAK, "資料は金曜日までに共有してください。"));
+    assert!(copied_from(LEAK, now, &settled, None));
+    Ok(())
+}
+
+#[test]
+fn double_talk_is_kept_against_two_of_the_others_sentences()
+-> Result<(), Box<dyn std::error::Error>> {
+    let now = Instant::now();
+    let mut settled = Settled::default();
+    settled.settle("来週の打ち合わせは火曜日の午後3時からです。", now);
+    settled.settle("資料は金曜日までに共有してください。", now);
+    assert!(!copied_from("飯はカレーにしようと", now, &settled, None));
+    assert!(!copied_from(
+        "ういいね。いいね。いえーイエイ",
+        now,
+        &settled,
+        None
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_backchannel_is_never_a_copy_even_when_it_is_a_whole_word_of_the_others() {
+    assert!(!copies(
+        "いいですね",
+        "来週の打ち合わせはいいですね、火曜日で"
+    ));
+    assert!(!copies(
+        "ええそうですね",
+        "ええ、そうですね、では火曜日にしましょう"
+    ));
+}
+
+#[test]
+fn words_about_something_else_are_not_copies() {
+    assert!(!copies("飯はカレーにしようと", OTHERS));
+    assert!(!copies("ういいね。いいね。いえーイエイ", OTHERS));
+    assert!(!copies(
+        "明日は雨が降りそうですね",
+        "来週の打ち合わせは火曜日でいいですか"
+    ));
+}
+
+#[test]
+fn words_are_about_the_same_time_within_eight_seconds_only() {
+    let now = Instant::now();
+    assert!(same_time(now, now + Duration::from_secs(8)));
+    assert!(same_time(now + Duration::from_secs(8), now));
+    assert!(!same_time(now, now + Duration::from_secs(9)));
+}
+
+#[test]
+fn only_the_last_settled_sentences_are_kept_to_be_copied_from() {
+    let now = Instant::now();
+    let mut settled = Settled::default();
+    (0..KEPT + 3).for_each(|n| settled.settle(&format!("文{n}"), now));
+    assert_eq!(settled.about(now).count(), KEPT);
+    assert_eq!(settled.about(now).next(), Some("文3"));
+}
+
+#[test]
+fn the_person_is_not_shown_saying_what_the_others_just_said() {
+    let mut rig = duet(Layout::default());
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, OTHERS, true);
+    rig.captions.pump(now);
+    say(&rig, LEAK, false);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert_eq!(
+        speakers_on(&rig.captions, now + Duration::from_secs(1)),
+        [Speaker::Others]
+    );
+}
+
+#[test]
+fn a_leak_that_came_first_goes_once_the_others_say_it() {
+    let mut rig = duet(Layout::default());
+    let now = Instant::now();
+    say(&rig, LEAK, false);
+    rig.captions.pump(now);
+    assert_eq!(speakers_on(&rig.captions, now), [Speaker::Me]);
+    say_as(&rig, Speaker::Others, OTHERS, true);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert_eq!(
+        speakers_on(&rig.captions, now + Duration::from_secs(1)),
+        [Speaker::Others]
+    );
+}
+
+#[test]
+fn growing_volatile_text_is_judged_at_every_step() {
+    let mut rig = duet(Layout::default());
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, "来週の打ち合わせは", false);
+    say(&rig, "来週の合わせは火曜日の午後", false);
+    rig.captions.pump(now);
+    assert!(
+        speakers_on(&rig.captions, now).contains(&Speaker::Me),
+        "a few words are not yet a copy"
+    );
+    rig.script.borrow_mut().queued.clear();
+    say_as(
+        &rig,
+        Speaker::Others,
+        "来週の打ち合わせは火曜日の午後3時からです",
+        false,
+    );
+    say(&rig, "来週の合わせは火曜日の午後3時からです", false);
+    rig.captions.pump(now + Duration::from_millis(500));
+    assert_eq!(
+        speakers_on(&rig.captions, now + Duration::from_millis(500)),
+        [Speaker::Others]
+    );
+}
+
+#[test]
+fn under_latest_only_the_others_stay_when_the_leak_comes_last() {
+    let mut rig = duet(Layout {
+        arrange: Arrange::Latest,
+        ..Layout::default()
+    });
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, OTHERS, true);
+    rig.captions.pump(now);
+    say(&rig, LEAK, false);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert_eq!(
+        speakers_on(&rig.captions, now + Duration::from_secs(1)),
+        [Speaker::Others]
+    );
+}
+
+#[test]
+fn under_latest_only_the_others_stay_when_the_leak_comes_first() {
+    let mut rig = duet(Layout {
+        arrange: Arrange::Latest,
+        ..Layout::default()
+    });
+    let now = Instant::now();
+    say(&rig, LEAK, false);
+    rig.captions.pump(now);
+    say_as(&rig, Speaker::Others, OTHERS, true);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert_eq!(
+        speakers_on(&rig.captions, now + Duration::from_secs(1)),
+        [Speaker::Others]
+    );
+}
+
+#[test]
+fn a_repeat_said_long_after_the_others_is_kept() {
+    let mut rig = duet(Layout::default());
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, OTHERS, true);
+    rig.captions.pump(now);
+    say(&rig, LEAK, false);
+    let later = now + Duration::from_secs(30);
+    rig.captions.pump(later);
+    assert!(speakers_on(&rig.captions, later).contains(&Speaker::Me));
+}
+
+#[test]
+fn a_backchannel_inside_the_others_words_is_kept() {
+    let mut rig = duet(Layout::default());
+    let now = Instant::now();
+    say_as(
+        &rig,
+        Speaker::Others,
+        "うん、いいですね。来週の打ち合わせは火曜日でいいですか",
+        true,
+    );
+    rig.captions.pump(now);
+    say(&rig, "うん", true);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert!(speakers_on(&rig.captions, now + Duration::from_secs(1)).contains(&Speaker::Me));
+}
+
+#[test]
+fn double_talk_at_the_same_time_is_kept() {
+    let mut rig = duet(Layout::default());
+    let now = Instant::now();
+    say_as(
+        &rig,
+        Speaker::Others,
+        "来週の合わせは火曜日の資料は金曜日までに共有してください。",
+        true,
+    );
+    rig.captions.pump(now);
+    say(&rig, "飯はカレーにしようと", false);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert_eq!(
+        speakers_on(&rig.captions, now + Duration::from_secs(1)),
+        [Speaker::Others, Speaker::Me]
+    );
+    say(&rig, "ういいね。いいね。いえーイエイ", false);
+    rig.captions.pump(now + Duration::from_secs(2));
+    assert!(speakers_on(&rig.captions, now + Duration::from_secs(2)).contains(&Speaker::Me));
+}
+
+#[test]
+fn the_others_are_forgotten_when_they_are_no_longer_listened_to() {
+    let mut rig = duet(Layout::default());
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, OTHERS, true);
+    rig.captions.pump(now);
+    rig.captions.set_source(Source::Mic);
+    rig.captions.set_source(Source::Both);
+    say(&rig, LEAK, false);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert!(speakers_on(&rig.captions, now + Duration::from_secs(1)).contains(&Speaker::Me));
+}
+
+#[test]
+fn a_leaked_comment_is_taken_back_when_the_others_say_it() {
+    let mut rig = duet(Layout {
+        mode: Mode::Scroll,
+        ..Layout::default()
+    });
+    let now = Instant::now();
+    say(&rig, LEAK, true);
+    rig.captions.pump(now);
+    assert_eq!(
+        rig.captions
+            .telop
+            .comments
+            .iter()
+            .map(|c| c.speaker)
+            .collect::<Vec<_>>(),
+        [Speaker::Me]
+    );
+    say_as(&rig, Speaker::Others, OTHERS, true);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert_eq!(
+        rig.captions
+            .telop
+            .comments
+            .iter()
+            .map(|c| c.speaker)
+            .collect::<Vec<_>>(),
+        [Speaker::Others]
+    );
+}
+
+#[test]
+fn a_leak_that_settles_after_the_others_adds_no_comment() {
+    let mut rig = duet(Layout {
+        mode: Mode::Scroll,
+        ..Layout::default()
+    });
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, OTHERS, true);
+    rig.captions.pump(now);
+    say(&rig, LEAK, true);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert_eq!(
+        rig.captions
+            .telop
+            .comments
+            .iter()
+            .map(|c| c.speaker)
+            .collect::<Vec<_>>(),
+        [Speaker::Others]
+    );
+}

@@ -308,7 +308,7 @@ mod tests {
         app.captions = captions;
         app.settings.captions = true;
         app.settings.captions_source = crate::captions::Source::Both;
-        crate::captions::Speaker::BOTH.into_iter().for_each(|speaker| script.borrow_mut().queued.push(Heard { text: "hello".into(), done: false, speaker }));
+        crate::captions::Speaker::BOTH.into_iter().for_each(|speaker| script.borrow_mut().queued.push(Heard { text: if speaker == crate::captions::Speaker::Me { "good morning" } else { "hello there" }.into(), done: false, speaker }));
         app.pump_captions();
         app.process_frame(blank(64, 48));
         let mut fade = blank(64, 48);

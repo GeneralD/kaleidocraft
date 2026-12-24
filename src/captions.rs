@@ -7,6 +7,7 @@
 //! what the telop says, how long it stays, where it is put on the picture — is tested with
 //! scripted stand-ins.
 
+mod echo;
 #[cfg(target_os = "macos")]
 mod mac;
 mod recited;
@@ -263,19 +264,71 @@ struct Telop {
     /// its piece, so who began first follows the order of hearing, also among pieces that were
     /// handed over at once and share one moment.
     pieces: u64,
+    /// The settled sentences of each speaker: what the other side may be copying.
+    settled: [echo::Settled; 2],
 }
 
 impl Telop {
     fn hear(&mut self, heard: Heard, now: Instant) {
         if heard.done && !heard.text.trim().is_empty() {
-            self.comments.retain(|c| now.saturating_duration_since(c.born) < KEEP);
-            if self.comments.len() >= MAX_COMMENTS {
-                self.comments.remove(0);
-            }
-            self.comments.push(Comment { text: heard.text.trim().to_string(), speaker: heard.speaker, born: now, lane: None, ends: None, drawn: None });
+            self.settle(heard.speaker, heard.text.trim(), now);
         }
         self.pieces += 1;
         self.lines[heard.speaker.index()].hear(heard.text, heard.done, now, self.pieces);
+    }
+
+    /// A sentence of `speaker` settled at `now`. The microphone may have taken it up from the
+    /// others, so the person's copy is not shown; the others' sentence takes back the person's
+    /// comments that copy it, whichever came first.
+    fn settle(&mut self, speaker: Speaker, text: &str, now: Instant) {
+        self.settled[speaker.index()].settle(text, now);
+        if speaker == Speaker::Others {
+            self.drop_copies();
+        }
+        if speaker == Speaker::Me && self.copied(text, now) {
+            return;
+        }
+        self.comments
+            .retain(|c| now.saturating_duration_since(c.born) < KEEP);
+        if self.comments.len() >= MAX_COMMENTS {
+            self.comments.remove(0);
+        }
+        self.comments.push(Comment {
+            text: text.to_string(),
+            speaker,
+            born: now,
+            lane: None,
+            ends: None,
+            drawn: None,
+        });
+    }
+
+    /// The person's comments that copy what the others said about the time they were heard go.
+    fn drop_copies(&mut self) {
+        let comments = std::mem::take(&mut self.comments);
+        self.comments = comments
+            .into_iter()
+            .filter(|c| c.speaker != Speaker::Me || !self.copied(&c.text, c.born))
+            .collect();
+    }
+
+    /// Whether `text`, the person's words heard at `at`, copy what the others said about then: their
+    /// settled sentences and their last words, heard within the window.
+    fn copied(&self, text: &str, at: Instant) -> bool {
+        let theirs = &self.lines[Speaker::Others.index()];
+        echo::copied_from(
+            text,
+            at,
+            &self.settled[Speaker::Others.index()],
+            theirs.heard_at().map(|heard| (heard, theirs.text())),
+        )
+    }
+
+    /// Whether the words the person said last are a copy of the others' words.
+    fn mic_copies(&self) -> bool {
+        let mine = &self.lines[Speaker::Me.index()];
+        mine.heard_at()
+            .is_some_and(|at| self.copied(mine.text(), at))
     }
 
     fn scrolling(&self, now: Instant) -> bool {
@@ -284,8 +337,10 @@ impl Telop {
 
     /// The speakers with words on screen at `now` and their words, top first as `arrange` stacks them.
     fn stacked(&self, now: Instant, arrange: Arrange) -> Vec<(Speaker, &str)> {
+        let copying = self.mic_copies();
         let on: Vec<(Speaker, u64)> = Speaker::BOTH
             .into_iter()
+            .filter(|&s| s != Speaker::Me || !copying)
             .filter_map(|s| {
                 let line = &self.lines[s.index()];
                 line.shown(now).and(line.began()).map(|began| (s, began))
@@ -297,6 +352,7 @@ impl Telop {
     /// Everything `speaker` said goes: it is no longer listened to.
     fn forget(&mut self, speaker: Speaker) {
         self.lines[speaker.index()] = Line::default();
+        self.settled[speaker.index()] = echo::Settled::default();
         self.comments.retain(|c| c.speaker != speaker);
     }
 }
