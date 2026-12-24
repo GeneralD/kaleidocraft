@@ -8,12 +8,14 @@
 //! scripted stand-ins.
 
 mod echo;
+mod language;
 #[cfg(target_os = "macos")]
 mod mac;
 mod recited;
 mod speakers;
 pub mod styles;
 
+use language::Mac;
 pub use speakers::{Arrange, Speaker};
 use serde::{Deserialize, Serialize};
 use speakers::{Dice, Line};
@@ -150,6 +152,10 @@ pub trait Hearing {
     fn poll(&mut self) -> Vec<Heard>;
     /// How the listener is doing, as the status line the recognizer reports.
     fn status(&mut self) -> String;
+    /// What this computer says of its languages, for "Same as this Mac". Nothing by default.
+    fn languages(&self) -> Mac {
+        Mac::default()
+    }
 }
 
 /// A line of text as a picture: RGBA with premultiplied alpha, top row first.
@@ -467,7 +473,8 @@ impl Captions {
     }
 
     fn begin(&mut self) {
-        self.refused = self.hearing.start(&self.locale, self.source).err();
+        let locale = language::resolved(&self.locale, &self.hearing.languages());
+        self.refused = self.hearing.start(&locale, self.source).err();
     }
 
     pub fn state(&mut self) -> State {

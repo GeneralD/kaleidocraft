@@ -501,6 +501,30 @@ public func kc_captions_status(_ buffer: UnsafeMutablePointer<CChar>, _ capacity
     copy(mailbox.get(), into: buffer, capacity)
 }
 
+/// What this Mac says of its languages, one tab-separated line each: "region<TAB>JP" for the region
+/// it is set to, and "preferred<TAB>ja-JP<TAB>JP" for each language it prefers, in its order, with
+/// the region that language is most likely spoken in. `captions/language.rs` makes the choice.
+private func macLanguages() -> String {
+    guard #available(macOS 13, *) else { return "" }
+    let region = Locale.current.region?.identifier ?? ""
+    let preferred = Locale.preferredLanguages.map { "preferred\t\($0)\t\(likelyRegion(ofLanguageOf: $0))" }
+    return (["region\t\(region)"] + preferred).joined(separator: "\n")
+}
+
+/// The region a language is most likely spoken in, from its language code alone ("en-JP" is English,
+/// most likely in the US).
+@available(macOS 13, *)
+private func likelyRegion(ofLanguageOf tag: String) -> String {
+    let code = Locale.Language(identifier: tag).languageCode?.identifier ?? ""
+    let likely = Locale.Language(identifier: Locale.Language(identifier: code).maximalIdentifier)
+    return likely.region?.identifier ?? ""
+}
+
+@_cdecl("kc_captions_languages")
+public func kc_captions_languages(_ buffer: UnsafeMutablePointer<CChar>, _ capacity: Int32) -> Int32 {
+    copy(macLanguages(), into: buffer, capacity)
+}
+
 private func color(_ rgba: UInt32) -> NSColor {
     NSColor(srgbRed: CGFloat((rgba >> 24) & 0xFF) / 255, green: CGFloat((rgba >> 16) & 0xFF) / 255, blue: CGFloat((rgba >> 8) & 0xFF) / 255, alpha: CGFloat(rgba & 0xFF) / 255)
 }

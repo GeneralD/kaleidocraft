@@ -1,6 +1,7 @@
 //! The Swift side of live captions (`Captions.swift`), called through C functions.
 //! Wiring only — what the captions say and when is decided in the parent module.
 
+use super::language::{self, Mac};
 use super::styles::Style;
 use super::{Bitmap, Heard, Hearing, Painter, Source, Speaker};
 use std::ffi::{CStr, CString, c_char};
@@ -11,6 +12,7 @@ unsafe extern "C" {
     fn kc_captions_stop();
     fn kc_captions_poll(buffer: *mut c_char, capacity: i32, done: *mut bool, speaker: *mut i32) -> i32;
     fn kc_captions_status(buffer: *mut c_char, capacity: i32) -> i32;
+    fn kc_captions_languages(buffer: *mut c_char, capacity: i32) -> i32;
     fn kc_captions_raster(
         text: *const c_char,
         max_width: i32,
@@ -75,6 +77,13 @@ impl Hearing for Speech {
         // SAFETY: as in `poll`.
         unsafe { kc_captions_status(buffer.as_mut_ptr(), CAPACITY as i32) };
         text_of(&buffer)
+    }
+
+    fn languages(&self) -> Mac {
+        let mut buffer = vec![0 as c_char; CAPACITY];
+        // SAFETY: as in `poll`.
+        unsafe { kc_captions_languages(buffer.as_mut_ptr(), CAPACITY as i32) };
+        language::parsed(&text_of(&buffer))
     }
 }
 
