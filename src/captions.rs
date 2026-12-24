@@ -226,6 +226,8 @@ struct Comment {
     /// Who said it: it is drawn in that speaker's look.
     speaker: Speaker,
     born: Instant,
+    /// When its words were heard. It stays, while `born` moves on when the comment starts to cross.
+    heard: Instant,
     /// The row it travels in; none while it waits for a row to be free. It starts to move, and `born`
     /// is set again, when it gets one.
     lane: Option<usize>,
@@ -276,22 +278,25 @@ struct Telop {
 
 impl Telop {
     fn hear(&mut self, heard: Heard, now: Instant) {
-        if heard.done && !heard.text.trim().is_empty() {
-            self.settle(heard.speaker, heard.text.trim(), now);
-        }
+        let sentence = Some(heard.text.trim().to_string()).filter(|t| heard.done && !t.is_empty());
         self.pieces += 1;
         self.lines[heard.speaker.index()].hear(heard.text, heard.done, now, self.pieces);
+        // After the line, so that the others' sentence is not judged by their earlier partial.
+        if let Some(sentence) = sentence {
+            self.settle(heard.speaker, &sentence, now);
+        }
     }
 
     /// A sentence of `speaker` settled at `now`. The microphone may have taken it up from the
     /// others, so the person's copy is not shown; the others' sentence takes back the person's
-    /// comments that copy it, whichever came first.
+    /// comments that copy it, whichever came first. Only their settled sentences remove a comment:
+    /// a partial may still be corrected, so it only hides one (`hidden`).
     fn settle(&mut self, speaker: Speaker, text: &str, now: Instant) {
         self.settled[speaker.index()].settle(text, now);
         if speaker == Speaker::Others {
             self.drop_copies();
         }
-        if speaker == Speaker::Me && self.copied(text, now) {
+        if speaker == Speaker::Me && self.copied_settled(text, now) {
             return;
         }
         self.comments
@@ -303,6 +308,7 @@ impl Telop {
             text: text.to_string(),
             speaker,
             born: now,
+            heard: now,
             lane: None,
             ends: None,
             drawn: None,
@@ -314,7 +320,7 @@ impl Telop {
         let comments = std::mem::take(&mut self.comments);
         self.comments = comments
             .into_iter()
-            .filter(|c| c.speaker != Speaker::Me || !self.copied(&c.text, c.born))
+            .filter(|c| c.speaker != Speaker::Me || !self.copied_settled(&c.text, c.heard))
             .collect();
     }
 
@@ -330,6 +336,16 @@ impl Telop {
         )
     }
 
+    /// Whether `text`, heard at `at`, copies a sentence the others have settled.
+    fn copied_settled(&self, text: &str, at: Instant) -> bool {
+        echo::copied_from(text, at, &self.settled[Speaker::Others.index()], None)
+    }
+
+    /// Whether the comment is kept back: the person's, copying what the others say as of now.
+    fn hidden(&self, comment: &Comment) -> bool {
+        comment.speaker == Speaker::Me && self.copied(&comment.text, comment.heard)
+    }
+
     /// Whether the words the person said last are a copy of the others' words.
     fn mic_copies(&self) -> bool {
         let mine = &self.lines[Speaker::Me.index()];
@@ -338,7 +354,7 @@ impl Telop {
     }
 
     fn scrolling(&self, now: Instant) -> bool {
-        self.comments.iter().any(|c| c.alive(now))
+        self.comments.iter().any(|c| c.alive(now) && !self.hidden(c))
     }
 
     /// The speakers with words on screen at `now` and their words, top first as `arrange` stacks them.
@@ -608,7 +624,8 @@ impl Captions {
             }
         });
         let top = (height / 20) as i64;
-        comments.iter().for_each(|c| {
+        let telop = &self.telop;
+        telop.comments.iter().filter(|c| !telop.hidden(c)).for_each(|c| {
             let (Some(lane), Some(Rendered { bitmap: Some(bitmap), .. })) = (c.lane, &c.drawn) else { return };
             let x = right - (c.travelled(now) * wide as f32) as i64;
             let y = top + (lane % lanes * stride) as i64;

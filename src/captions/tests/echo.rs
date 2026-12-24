@@ -342,3 +342,60 @@ fn a_leak_that_settles_after_the_others_adds_no_comment() {
         [Speaker::Others]
     );
 }
+
+/// The words of the comments that would be drawn.
+fn comments_on(captions: &Captions) -> Vec<&str> {
+    let telop = &captions.telop;
+    telop
+        .comments
+        .iter()
+        .filter(|c| !telop.hidden(c))
+        .map(|c| c.text.as_str())
+        .collect()
+}
+
+#[test]
+fn a_stale_partial_of_the_others_takes_nothing_back_when_they_settle() {
+    let mut rig = duet(Layout::default());
+    let now = Instant::now();
+    say(&rig, "次の角を左に曲がって", true);
+    rig.captions.pump(now);
+    say_as(&rig, Speaker::Others, "次の角を左に曲がって", false);
+    rig.captions.pump(now);
+    say_as(&rig, Speaker::Others, "やっぱり真っすぐ進みます", true);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert!(comments_on(&rig.captions).contains(&"次の角を左に曲がって"));
+}
+
+#[test]
+fn a_comment_hidden_by_a_partial_of_the_others_comes_back_when_it_is_corrected() {
+    let mut rig = duet(Layout::default());
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, "次の角を左に曲がって", false);
+    rig.captions.pump(now);
+    say(&rig, "次の角を左に曲がって", true);
+    rig.captions.pump(now);
+    assert!(comments_on(&rig.captions).is_empty());
+    say_as(&rig, Speaker::Others, "やっぱり真っすぐ進みます", true);
+    rig.captions.pump(now + Duration::from_secs(1));
+    assert!(comments_on(&rig.captions).contains(&"次の角を左に曲がって"));
+}
+
+#[test]
+fn a_comment_that_starts_to_cross_later_keeps_the_time_it_was_heard() {
+    let mut rig = duet(Layout::default());
+    let now = Instant::now();
+    say(&rig, OTHERS, true);
+    rig.captions.pump(now);
+    // As drawing does when the comment gets its row.
+    rig.captions.telop.comments[0].born = now + Duration::from_secs(4);
+    say_as(&rig, Speaker::Others, OTHERS, true);
+    rig.captions.pump(now + Duration::from_secs(9));
+    assert_eq!(comments_on(&rig.captions), [OTHERS, OTHERS]);
+}
+
+#[test]
+fn several_backchannels_in_a_row_are_never_a_copy() {
+    let said = "そう、そうですね、ですね";
+    assert!(!copies(said, said));
+}

@@ -88,8 +88,8 @@ and reopen the app.
   and in photos and videos. Heart a look to keep it under Favorites. **Off** stops it, and so does the cross on the Telop row of the side panel, and the menu bar item switches it
   too. Pick the language you speak in Settings: Japanese, English, or *Same as
   this Mac*, which uses the system language, except that a first language written
-  for another region than this Mac's (English (Japan), say, on a Mac set to Japan)
-  gives way to the next preferred language of this Mac's region. Choose Japanese
+  for this Mac's region but mostly spoken elsewhere (English (Japan), say, on a
+  Mac set to Japan) gives way to a preferred language that belongs to the region. Choose Japanese
   or English by hand to set it yourself. The voice is recognized on your Mac with Apple's speech
   recognition, so it never leaves it; the first use downloads the language model
   and asks for the microphone. Needs macOS 26 or

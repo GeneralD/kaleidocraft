@@ -17,9 +17,8 @@ const MIN_CHARS: usize = 5;
 /// recognizer that writes a few words differently or drops punctuation still leaves most pairs in
 /// common; words of the person's own, about something else, do not come near it.
 const SHARE_PCT: usize = 70;
-/// Words that only answer the others ("うん", "ええ、そうですね"), in the folded form, longest first
-/// so that a word is taken out whole before a shorter word inside it. Words made of nothing else are
-/// never taken for an echo, however much of them the others said.
+/// Words that only answer the others ("うん", "ええ、そうですね"), in the folded form. Words made of
+/// nothing else are never taken for an echo, however much of them the others said.
 const BACKCHANNELS: [&str; 15] = [
     "いいですね",
     "いいですか",
@@ -92,15 +91,20 @@ pub(super) fn copies(words: &str, said: &str) -> bool {
     mine.len() >= MIN_CHARS && !backchannel(&mine) && shared * 100 >= pairs.len() * SHARE_PCT
 }
 
-/// Whether the folded `chars` are nothing but backchannels: once every one of them is taken out,
-/// nothing is left.
+/// Whether the folded `chars` are nothing but backchannels: they can be cut, start to end, into
+/// words of `BACKCHANNELS`.
 fn backchannel(chars: &[char]) -> bool {
-    BACKCHANNELS
-        .iter()
-        .fold(chars.iter().collect::<String>(), |rest, word| {
-            rest.replace(word, "")
-        })
-        .is_empty()
+    // `cut[n]`: whether the first n characters can be cut so.
+    let cut = (1..=chars.len()).fold(vec![true], |mut cut, end| {
+        let reached = BACKCHANNELS.iter().any(|word| {
+            end.checked_sub(word.chars().count()).is_some_and(|start| {
+                cut[start] && chars[start..end].iter().copied().eq(word.chars())
+            })
+        });
+        cut.push(reached);
+        cut
+    });
+    cut.last() == Some(&true)
 }
 
 /// The characters that carry the words: letters and digits, lower case, katakana as hiragana.
