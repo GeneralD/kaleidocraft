@@ -76,9 +76,22 @@ fn written_bundle(app: &std::path::Path, exe: &std::path::Path) -> bool {
     false
 }
 
-/// The bundle itself: the program copied in, its description and icon, ad-hoc signed so the
-/// system treats it as one application. Apart from `relaunch_as_bundle` so a test can watch
-/// it happen in a temporary folder.
+/// The identifier every bundle is signed under, here and in `make_app.sh`.
+///
+/// An ad-hoc signature with no requirement names one build by its hash (cdhash), so every
+/// rebuild looks like another program to the privacy database and loses its Camera, Microphone
+/// and Screen Recording grants. Naming the identifier in the designated requirement lets a later
+/// build with the same identifier satisfy the grant.
+///
+/// Trade-off: nothing ties the identifier to a developer identity, so any ad-hoc program that
+/// claims this identifier satisfies the same requirement. The test below checks the requirement
+/// only; whether macOS keeps a grant across an upgrade is not tested here.
+#[cfg(target_os = "macos")]
+const SIGNING_IDENTIFIER: &str = "io.github.generald.kaleidocraft";
+
+/// The bundle itself: the program copied in, its description and icon, ad-hoc signed under
+/// `SIGNING_IDENTIFIER` so the system treats it as one application. Apart from
+/// `relaunch_as_bundle` so a test can watch it happen in a temporary folder.
 #[cfg(target_os = "macos")]
 fn write_bundle(app: &std::path::Path, exe: &std::path::Path) -> bool {
     use std::process::Command;
@@ -94,7 +107,17 @@ fn write_bundle(app: &std::path::Path, exe: &std::path::Path) -> bool {
         return false;
     }
     Command::new("/usr/bin/codesign")
-        .args(["--force", "--deep", "--sign", "-"])
+        .args([
+            "--force",
+            "--deep",
+            "--sign",
+            "-",
+            "--identifier",
+            SIGNING_IDENTIFIER,
+        ])
+        .arg(format!(
+            "-r=designated => identifier \"{SIGNING_IDENTIFIER}\""
+        ))
         .arg(app)
         .status()
         .map(|s| s.success())
@@ -140,6 +163,45 @@ mod tests {
             let mut perms = std::fs::metadata(&ro)?.permissions();
             perms.set_mode(0o755);
             std::fs::set_permissions(&ro, perms)?;
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        Ok(())
+    }
+
+    #[test]
+    fn two_different_programs_share_one_designated_requirement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir =
+            std::env::temp_dir().join(format!("kaleidocraft-requirement-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir)?;
+        let wanted = format!("designated => identifier \"{SIGNING_IDENTIFIER}\"");
+        // Two different real programs have different hashes, but the requirement must be the same.
+        for (name, program) in [("first", "/usr/bin/true"), ("second", "/bin/echo")] {
+            let app = dir.join(format!("{name}.app"));
+            assert!(
+                write_bundle(&app, std::path::Path::new(program)),
+                "the bundle writes and signs"
+            );
+            let out = std::process::Command::new("/usr/bin/codesign")
+                .args(["-d", "-r-"])
+                .arg(&app)
+                .output()?;
+            // codesign writes the requirement to stderr.
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                text.contains(&wanted),
+                "{name}: the requirement names the identifier, not a build hash: {text}"
+            );
+            let verified = std::process::Command::new("/usr/bin/codesign")
+                .args(["--verify", "--strict"])
+                .arg(&app)
+                .status()?;
+            assert!(verified.success(), "{name}: the signed bundle verifies");
         }
         std::fs::remove_dir_all(&dir).ok();
         Ok(())
