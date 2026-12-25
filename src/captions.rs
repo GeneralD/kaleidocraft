@@ -217,6 +217,9 @@ const UNSEEN: Duration = Duration::from_secs(12);
 const SINGLE_LINE: usize = 1 << 20;
 /// Comments older than this are forgotten whatever happens.
 const KEEP: Duration = Duration::from_secs(40);
+/// A comment kept back by the others' partial comes back once that partial is corrected, but only
+/// within this long of its words being heard: a partial never finalized cannot bring an old sentence back late.
+const RETURN_WITHIN: Duration = Duration::from_secs(30);
 /// At most this many comments wait to be drawn.
 const MAX_COMMENTS: usize = 40;
 
@@ -228,8 +231,11 @@ struct Comment {
     born: Instant,
     /// When its words were heard. It stays, while `born` moves on when the comment starts to cross.
     heard: Instant,
-    /// The row it travels in; none while it waits for a row to be free. It starts to move, and `born`
-    /// is set again, when it gets one.
+    /// Whether it has been kept back. It then stays so for as long as the others' last words copy it,
+    /// however late they come, and their settled copy removes it.
+    held: bool,
+    /// The row it travels in; none while it waits for a row to be free, or while it is kept back. It
+    /// starts to move, and `born` is set again, when it gets one.
     lane: Option<usize>,
     /// How long it is on screen from `born`, as of the last time it was drawn.
     ends: Option<Duration>,
@@ -294,7 +300,7 @@ impl Telop {
     fn settle(&mut self, speaker: Speaker, text: &str, now: Instant) {
         self.settled[speaker.index()].settle(text, now);
         if speaker == Speaker::Others {
-            self.drop_copies();
+            self.drop_copies(text);
         }
         if speaker == Speaker::Me && self.copied_settled(text, now) {
             return;
@@ -309,6 +315,7 @@ impl Telop {
             speaker,
             born: now,
             heard: now,
+            held: false,
             lane: None,
             ends: None,
             drawn: None,
@@ -316,11 +323,15 @@ impl Telop {
     }
 
     /// The person's comments that copy what the others said about the time they were heard go.
-    fn drop_copies(&mut self) {
+    /// `said` is the sentence they just settled: it takes a comment kept back whenever it was heard.
+    fn drop_copies(&mut self, said: &str) {
         let comments = std::mem::take(&mut self.comments);
         self.comments = comments
             .into_iter()
-            .filter(|c| c.speaker != Speaker::Me || !self.copied_settled(&c.text, c.heard))
+            .filter(|c| {
+                c.speaker != Speaker::Me
+                    || !(self.copied_settled(&c.text, c.heard) || c.held && echo::copies(&c.text, said))
+            })
             .collect();
     }
 
@@ -343,7 +354,27 @@ impl Telop {
 
     /// Whether the comment is kept back: the person's, copying what the others say as of now.
     fn hidden(&self, comment: &Comment) -> bool {
-        comment.speaker == Speaker::Me && self.copied(&comment.text, comment.heard)
+        let theirs = &self.lines[Speaker::Others.index()];
+        comment.speaker == Speaker::Me
+            && (self.copied(&comment.text, comment.heard)
+                || comment.held && echo::copies(&comment.text, theirs.text()))
+    }
+
+    /// Withdraws the comments kept back as of `now`, once the words are heard: each gives up its row
+    /// and waits from `now`, so that it starts over at the right edge when it comes back. A comment
+    /// without a row whose words were heard `RETURN_WITHIN` ago or more is let go.
+    fn withdraw(&mut self, now: Instant) {
+        let kept_back: Vec<bool> = self.comments.iter().map(|c| self.hidden(c)).collect();
+        let comments = std::mem::take(&mut self.comments);
+        self.comments = comments
+            .into_iter()
+            .zip(kept_back)
+            .map(|(c, kept)| match kept {
+                true => Comment { held: true, lane: None, born: now, ..c },
+                false => c,
+            })
+            .filter(|c| c.lane.is_some() || now.saturating_duration_since(c.heard) < RETURN_WITHIN)
+            .collect();
     }
 
     /// Whether the words the person said last are a copy of the others' words.
@@ -509,6 +540,8 @@ impl Captions {
         let heard = self.hearing.poll();
         let any = !heard.is_empty();
         heard.into_iter().for_each(|h| self.telop.hear(h, now));
+        // Every pump, not only where words came in: the wait of a comment kept back is measured from here.
+        self.telop.withdraw(now);
         any
     }
 

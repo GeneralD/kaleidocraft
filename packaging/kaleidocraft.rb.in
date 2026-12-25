@@ -12,10 +12,10 @@ cask "kaleidocraft" do
 
   app "KaleidoCraft.app"
 
-  # The app is ad-hoc signed and not notarized, so macOS refuses it while it carries the download
-  # quarantine. Homebrew leaves a symlink to the installed app in the staged path; the trailing
-  # slash makes xattr follow it and clear the whole bundle. Cask steps run in a sandbox that only
-  # permits writes to writable_paths.
+  # The app has no Apple Developer ID and is not notarized, so macOS refuses it while it carries
+  # the download quarantine. Homebrew leaves a symlink to the installed app in the staged path; the
+  # trailing slash makes xattr follow it and clear the whole bundle. Cask steps run in a sandbox that
+  # only permits writes to writable_paths.
   postflight_steps do
     run "/usr/bin/xattr",
         args:           ["-dr", "com.apple.quarantine", "{{staged_path}}/KaleidoCraft.app/"],

@@ -414,3 +414,160 @@ fn a_hidden_comment_takes_no_row() {
         .over(&mut black(200, 100), 200, 100, now, false);
     assert!(rig.captions.telop.comments.iter().all(|c| c.lane.is_none()));
 }
+
+/// The telop in scroll mode, with the person and the others listened to.
+fn scrolling() -> Rig {
+    duet(Layout {
+        mode: Mode::Scroll,
+        ..Layout::default()
+    })
+}
+
+/// The comment of `text` as it is kept now.
+fn kept_comment<'a>(captions: &'a Captions, text: &str) -> Result<&'a Comment, Box<dyn std::error::Error>> {
+    captions
+        .telop
+        .comments
+        .iter()
+        .find(|c| c.text == text)
+        .ok_or_else(|| format!("no comment for {text:?}").into())
+}
+
+/// One frame of the picture, drawn at `now`.
+fn frame(captions: &mut Captions, now: Instant) {
+    captions.over(&mut black(200, 100), 200, 100, now, false);
+}
+
+const TURN: &str = "次の角を左に曲がって";
+const STRAIGHT: &str = "やっぱり真っすぐ進みます";
+
+#[test]
+fn a_comment_hidden_by_a_partial_is_restored_by_a_late_correction_after_frames()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut rig = scrolling();
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, TURN, false);
+    say(&rig, TURN, true);
+    rig.captions.pump(now);
+    [1, 4, 8, 11].into_iter().for_each(|s| {
+        let at = now + Duration::from_secs(s);
+        rig.captions.pump(at);
+        frame(&mut rig.captions, at);
+    });
+    assert!(comments_on(&rig.captions).is_empty());
+    let later = now + Duration::from_secs(13);
+    say_as(&rig, Speaker::Others, STRAIGHT, true);
+    rig.captions.pump(later);
+    frame(&mut rig.captions, later);
+    assert!(kept_comment(&rig.captions, TURN)?.lane.is_some());
+    assert!(comments_on(&rig.captions).contains(&TURN));
+    Ok(())
+}
+
+#[test]
+fn a_comment_hidden_by_a_partial_is_restored_when_no_frame_is_drawn_meanwhile()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut rig = scrolling();
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, TURN, false);
+    say(&rig, TURN, true);
+    rig.captions.pump(now);
+    // Every comment is hidden, so nothing is drawn: only the pumps run while the partial stays.
+    [4, 8, 11].into_iter().for_each(|s| {
+        rig.captions.pump(now + Duration::from_secs(s));
+    });
+    assert!(!rig.captions.showing(now + Duration::from_secs(11)));
+    let later = now + Duration::from_secs(13);
+    say_as(&rig, Speaker::Others, STRAIGHT, true);
+    rig.captions.pump(later);
+    frame(&mut rig.captions, later);
+    assert!(comments_on(&rig.captions).contains(&TURN));
+    Ok(())
+}
+
+#[test]
+fn a_visible_comment_hidden_by_a_late_partial_gives_up_its_row_and_starts_over_when_restored()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut rig = scrolling();
+    let now = Instant::now();
+    say(&rig, TURN, true);
+    rig.captions.pump(now);
+    frame(&mut rig.captions, now);
+    assert!(kept_comment(&rig.captions, TURN)?.lane.is_some());
+    let partial = now + Duration::from_secs(3);
+    say_as(&rig, Speaker::Others, TURN, false);
+    rig.captions.pump(partial);
+    frame(&mut rig.captions, partial);
+    assert!(kept_comment(&rig.captions, TURN)?.lane.is_none());
+    assert!(comments_on(&rig.captions).is_empty());
+    let back = now + Duration::from_secs(5);
+    say_as(&rig, Speaker::Others, STRAIGHT, true);
+    rig.captions.pump(back);
+    frame(&mut rig.captions, back);
+    let restored = kept_comment(&rig.captions, TURN)?;
+    assert!(restored.lane.is_some());
+    assert_eq!(restored.born, back, "it starts over at the right edge");
+    assert_eq!(restored.heard, now, "the time its words were heard does not move");
+    assert!(comments_on(&rig.captions).contains(&TURN));
+    Ok(())
+}
+
+#[test]
+fn a_hidden_comment_comes_back_when_the_correction_is_within_the_bound()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut rig = scrolling();
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, TURN, false);
+    say(&rig, TURN, true);
+    rig.captions.pump(now);
+    rig.captions.pump(now + Duration::from_secs(10));
+    let later = now + Duration::from_secs(20);
+    say_as(&rig, Speaker::Others, STRAIGHT, true);
+    rig.captions.pump(later);
+    frame(&mut rig.captions, later);
+    assert!(comments_on(&rig.captions).contains(&TURN));
+    Ok(())
+}
+
+#[test]
+fn a_hidden_comment_is_dropped_past_the_bound_so_a_late_correction_cannot_bring_it_back()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut rig = scrolling();
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, TURN, false);
+    say(&rig, TURN, true);
+    rig.captions.pump(now);
+    let stale = now + Duration::from_secs(60);
+    rig.captions.pump(stale);
+    assert!(rig.captions.telop.comments.iter().all(|c| c.text != TURN));
+    let later = now + Duration::from_secs(61);
+    say_as(&rig, Speaker::Others, STRAIGHT, true);
+    rig.captions.pump(later);
+    frame(&mut rig.captions, later);
+    assert!(!comments_on(&rig.captions).contains(&TURN));
+    Ok(())
+}
+
+#[test]
+fn a_hidden_comment_stays_gone_when_the_others_settle_the_same_words_late() {
+    let mut rig = scrolling();
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, TURN, false);
+    say(&rig, TURN, true);
+    rig.captions.pump(now);
+    // The same words again, long after the window, first still partial and then settled.
+    let late = now + Duration::from_secs(20);
+    say_as(&rig, Speaker::Others, TURN, false);
+    rig.captions.pump(late);
+    assert_eq!(comments_on(&rig.captions), Vec::<&str>::new());
+    say_as(&rig, Speaker::Others, TURN, true);
+    rig.captions.pump(late + Duration::from_secs(1));
+    assert_eq!(comments_on(&rig.captions), [TURN], "only the others' comment");
+    assert!(
+        rig.captions
+            .telop
+            .comments
+            .iter()
+            .all(|c| c.speaker == Speaker::Others)
+    );
+}
