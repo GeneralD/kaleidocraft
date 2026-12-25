@@ -399,3 +399,18 @@ fn several_backchannels_in_a_row_are_never_a_copy() {
     let said = "そう、そうですね、ですね";
     assert!(!copies(said, said));
 }
+
+#[test]
+fn a_hidden_comment_takes_no_row() {
+    let mut rig = duet(Layout {
+        mode: Mode::Scroll,
+        ..Layout::default()
+    });
+    let now = Instant::now();
+    say_as(&rig, Speaker::Others, "次の角を左に曲がって", false);
+    say(&rig, "次の角を左に曲がって", true);
+    rig.captions.pump(now);
+    rig.captions
+        .over(&mut black(200, 100), 200, 100, now, false);
+    assert!(rig.captions.telop.comments.iter().all(|c| c.lane.is_none()));
+}

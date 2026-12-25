@@ -603,6 +603,9 @@ impl Captions {
             c.ends = c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map(|b| SCROLL.mul_f32((wide + b.width) as f32 / wide as f32));
         });
         comments.retain(|c| c.ends.is_some());
+        // A comment that is kept back takes no row and is in no other comment's way.
+        let hidden: Vec<bool> = self.telop.comments.iter().map(|c| self.telop.hidden(c)).collect();
+        let comments = &mut self.telop.comments;
         // Every row is as high as one line is, so that a row never reaches into the next.
         let stride = font * 2;
         let lanes = (height * 17 / 20 / stride).max(1);
@@ -614,9 +617,9 @@ impl Captions {
         // A comment waits until a row has room at the right edge, and starts there and then: in
         // one of the rows with room, picked at random, so that the comments come in at all heights.
         let dice = &mut self.dice;
-        let waiting: Vec<usize> = (0..comments.len()).filter(|&n| comments[n].lane.is_none()).collect();
+        let waiting: Vec<usize> = (0..comments.len()).filter(|&n| !hidden[n] && comments[n].lane.is_none()).collect();
         waiting.into_iter().for_each(|n| {
-            let last = |l: usize| comments.iter().filter(|c| c.lane == Some(l)).map(&tail).max().unwrap_or(i64::MIN);
+            let last = |l: usize| comments.iter().zip(&hidden).filter(|(c, kept_back)| !**kept_back && c.lane == Some(l)).map(|(c, _)| tail(c)).max().unwrap_or(i64::MIN);
             let free: Vec<usize> = (0..lanes).filter(|&l| last(l).saturating_add(font as i64) < right).collect();
             if let Some(&lane) = free.get(dice.below(free.len())) {
                 comments[n].lane = Some(lane);
