@@ -19,10 +19,10 @@ brew install --cask generald/tap/kaleidocraft
 This installs a prebuilt app for Apple Silicon Macs. The app is not signed with
 an Apple Developer ID or notarized, so the cask removes the download quarantine
 to let macOS open it. If you would rather not run a prebuilt file that way,
-[build it yourself](#build-and-run). The app is signed under a fixed identifier
-rather than a per-build signature, so later versions are expected (not
-guaranteed) to keep the camera, microphone and screen recording permissions.
-Upgrading from 0.9.0 or earlier, the old permissions no longer match: reset them
+[build it yourself](#build-and-run). Releases are signed with a
+self-signed certificate of the project's own, so later versions are expected to
+keep the camera, microphone and screen recording permissions; a build you make
+yourself is signed ad-hoc and asks again after each rebuild. Upgrading from 0.9.0 or earlier, the old permissions no longer match: reset them
 once, then open the app again and allow them when asked:
 
 ```bash

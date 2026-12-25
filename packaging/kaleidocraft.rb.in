@@ -33,8 +33,8 @@ cask "kaleidocraft" do
     Recording: allow KaleidoCraft there. If that does not take effect, quit and
     reopen the app.
 
-    The app is not signed with an Apple Developer ID. It is signed under a fixed
-    identifier, so later versions are expected (not guaranteed) to keep the camera,
+    The app is not signed with an Apple Developer ID. It is signed with the
+    project's own certificate, so later versions are expected to keep the camera,
     microphone and screen recording permissions. Upgrading from 0.9.0 or earlier,
     the old permissions no longer match: reset them once, then open the app again
     and allow them when asked:
