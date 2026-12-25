@@ -19,8 +19,21 @@ brew install --cask generald/tap/kaleidocraft
 This installs a prebuilt app for Apple Silicon Macs. The app is not signed with
 an Apple Developer ID or notarized, so the cask removes the download quarantine
 to let macOS open it. If you would rather not run a prebuilt file that way,
-[build it yourself](#build-and-run). Each build has a different signature, so
-macOS may ask for camera access again after an upgrade.
+[build it yourself](#build-and-run). Releases are signed with a
+self-signed certificate of the project's own, so later versions are expected to
+keep the camera, microphone and screen recording permissions; a build you make
+yourself is signed ad-hoc and asks again after each rebuild. Upgrading from 0.9.0 or earlier, the old permissions no longer match: reset them
+once, then open the app again and allow them when asked:
+
+```bash
+tccutil reset Camera io.github.generald.kaleidocraft
+tccutil reset Microphone io.github.generald.kaleidocraft
+tccutil reset ScreenCapture io.github.generald.kaleidocraft
+```
+
+Captions of other people (the sound this Mac plays) also need Screen & System
+Audio Recording: allow KaleidoCraft there. If that does not take effect, quit
+and reopen the app.
 
 ## Features
 
@@ -73,8 +86,11 @@ macOS may ask for camera access again after an upgrade.
   News or Highlighter; each card shows how it will look), and what you say appears
   as a telop at the bottom of the picture, on the preview, in the virtual camera,
   and in photos and videos. Heart a look to keep it under Favorites. **Off** stops it, and so does the cross on the Telop row of the side panel, and the menu bar item switches it
-  too. Pick the language you speak in Settings (Japanese, English, or the one the
-  Mac is set to). The voice is recognized on your Mac with Apple's speech
+  too. Pick the language you speak in Settings: Japanese, English, or *Same as
+  this Mac*, which uses the system language, except that a first language written
+  for this Mac's region but mostly spoken elsewhere (English (Japan), say, on a
+  Mac set to Japan) gives way to a preferred language that belongs to the region. Choose Japanese
+  or English by hand to set it yourself. The voice is recognized on your Mac with Apple's speech
   recognition, so it never leaves it; the first use downloads the language model
   and asks for the microphone. Needs macOS 26 or
   later; on older versions the tab is not shown.
@@ -84,8 +100,12 @@ macOS may ask for camera access again after an upgrade.
   - **Width**: keep the telop inside a part of the picture (20–100%, left, centre or
     right), for a video call that shows only a part of it.
   - **Listen to** (Settings): *My microphone*, *Other people* (the sound this Mac
-    plays, such as the others in a Meet call; asks for Screen & System Audio
-    Recording access) or *Both*.
+    plays, such as the others in a Meet call; needs Screen & System Audio
+    Recording; if that does not take effect, quit and reopen the app) or *Both*.
+  - **Virtual audio devices**: with one such as Boom3D, echo cancellation can
+    fail, and the other people's words can come back through your microphone.
+    The app hides your own words that repeat what the other people just said,
+    but built-in speakers or headphones tend to work best.
   - **You and other people** (with *Both*): what you say and what other people
     say are separate telops, each in its own look. The **Whose look** switch on
     the Telop tab (*Me* / *Other people*) says whose look a card puts on; other

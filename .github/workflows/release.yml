@@ -50,8 +50,40 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # A self-signed certificate of the project's own: macOS ties the privacy grants to it, so they
+      # survive an upgrade. A pull request builds ad-hoc and never sees the key.
+      - name: Import the signing certificate
+        if: github.event_name != 'pull_request'
+        env:
+          CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          [ -n "$CERT_P12" ] && [ -n "$CERT_PASSWORD" ] || { echo "::error::The signing certificate secrets are not set"; exit 1; }
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(uuidgen)
+          base64 --decode <<<"$CERT_P12" > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity=$(security find-identity -p codesigning "$keychain" | awk '/KaleidoCraft Release Signing/ { print $2; exit }')
+          [ -n "$identity" ] || { echo "::error::The certificate holds no code signing identity"; exit 1; }
+          echo "SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+
       - name: Build the app
         run: ./make_app.sh
+
+      # An ad-hoc release would lose everyone's grants again, so it must not be published.
+      - name: Check the signature
+        if: github.event_name != 'pull_request'
+        run: |
+          requirement=$(codesign -d -r- dist/KaleidoCraft.app 2>&1)
+          echo "$requirement"
+          grep -q 'certificate' <<<"$requirement" || { echo "::error::The app is not signed with the certificate"; exit 1; }
+          codesign --verify --deep --strict dist/KaleidoCraft.app
 
       - name: Zip the app
         env:

@@ -12,10 +12,10 @@ cask "kaleidocraft" do
 
   app "KaleidoCraft.app"
 
-  # The app is ad-hoc signed and not notarized, so macOS refuses it while it carries the download
-  # quarantine. Homebrew leaves a symlink to the installed app in the staged path; the trailing
-  # slash makes xattr follow it and clear the whole bundle. Cask steps run in a sandbox that only
-  # permits writes to writable_paths.
+  # The app has no Apple Developer ID and is not notarized, so macOS refuses it while it carries
+  # the download quarantine. Homebrew leaves a symlink to the installed app in the staged path; the
+  # trailing slash makes xattr follow it and clear the whole bundle. Cask steps run in a sandbox that
+  # only permits writes to writable_paths.
   postflight_steps do
     run "/usr/bin/xattr",
         args:           ["-dr", "com.apple.quarantine", "{{staged_path}}/KaleidoCraft.app/"],
@@ -29,10 +29,22 @@ cask "kaleidocraft" do
   zap trash: "~/Library/Application Support/kaleidocraft"
 
   caveats <<~EOS
-    The app is not signed with an Apple Developer ID, so macOS may ask for camera
-    access again after an upgrade. If the camera stays unavailable, reset the old
-    permission and open the app again:
+    Captions of other people (the sound this Mac plays) need Screen & System Audio
+    Recording: allow KaleidoCraft there. If that does not take effect, quit and
+    reopen the app.
+
+    The app is not signed with an Apple Developer ID. It is signed with the
+    project's own certificate, so later versions are expected to keep the camera,
+    microphone and screen recording permissions. Upgrading from 0.9.0 or earlier,
+    the old permissions no longer match: reset them once, then open the app again
+    and allow them when asked:
       tccutil reset Camera io.github.generald.kaleidocraft
+      tccutil reset Microphone io.github.generald.kaleidocraft
+      tccutil reset ScreenCapture io.github.generald.kaleidocraft
+
+    With a virtual audio device such as Boom3D, echo cancellation can fail. The app
+    hides your own words that repeat what the other people just said, but built-in
+    speakers or headphones tend to work best.
 
     Video recording needs ffmpeg:
       brew install ffmpeg

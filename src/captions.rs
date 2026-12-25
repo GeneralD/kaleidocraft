@@ -7,12 +7,15 @@
 //! what the telop says, how long it stays, where it is put on the picture — is tested with
 //! scripted stand-ins.
 
+mod echo;
+mod language;
 #[cfg(target_os = "macos")]
 mod mac;
 mod recited;
 mod speakers;
 pub mod styles;
 
+use language::Mac;
 pub use speakers::{Arrange, Speaker};
 use serde::{Deserialize, Serialize};
 use speakers::{Dice, Line};
@@ -149,6 +152,10 @@ pub trait Hearing {
     fn poll(&mut self) -> Vec<Heard>;
     /// How the listener is doing, as the status line the recognizer reports.
     fn status(&mut self) -> String;
+    /// What this computer says of its languages, for "Same as this Mac". Nothing by default.
+    fn languages(&self) -> Mac {
+        Mac::default()
+    }
 }
 
 /// A line of text as a picture: RGBA with premultiplied alpha, top row first.
@@ -210,6 +217,9 @@ const UNSEEN: Duration = Duration::from_secs(12);
 const SINGLE_LINE: usize = 1 << 20;
 /// Comments older than this are forgotten whatever happens.
 const KEEP: Duration = Duration::from_secs(40);
+/// A comment kept back by the others' partial comes back once that partial is corrected, but only
+/// within this long of its words being heard: a partial never finalized cannot bring an old sentence back late.
+const RETURN_WITHIN: Duration = Duration::from_secs(30);
 /// At most this many comments wait to be drawn.
 const MAX_COMMENTS: usize = 40;
 
@@ -219,8 +229,13 @@ struct Comment {
     /// Who said it: it is drawn in that speaker's look.
     speaker: Speaker,
     born: Instant,
-    /// The row it travels in; none while it waits for a row to be free. It starts to move, and `born`
-    /// is set again, when it gets one.
+    /// When its words were heard. It stays, while `born` moves on when the comment starts to cross.
+    heard: Instant,
+    /// Whether it has been kept back. It then stays so for as long as the others' last words copy it,
+    /// however late they come, and their settled copy removes it.
+    held: bool,
+    /// The row it travels in; none while it waits for a row to be free, or while it is kept back. It
+    /// starts to move, and `born` is set again, when it gets one.
     lane: Option<usize>,
     /// How long it is on screen from `born`, as of the last time it was drawn.
     ends: Option<Duration>,
@@ -263,29 +278,122 @@ struct Telop {
     /// its piece, so who began first follows the order of hearing, also among pieces that were
     /// handed over at once and share one moment.
     pieces: u64,
+    /// The settled sentences of each speaker: what the other side may be copying.
+    settled: [echo::Settled; 2],
 }
 
 impl Telop {
     fn hear(&mut self, heard: Heard, now: Instant) {
-        if heard.done && !heard.text.trim().is_empty() {
-            self.comments.retain(|c| now.saturating_duration_since(c.born) < KEEP);
-            if self.comments.len() >= MAX_COMMENTS {
-                self.comments.remove(0);
-            }
-            self.comments.push(Comment { text: heard.text.trim().to_string(), speaker: heard.speaker, born: now, lane: None, ends: None, drawn: None });
-        }
+        let sentence = Some(heard.text.trim().to_string()).filter(|t| heard.done && !t.is_empty());
         self.pieces += 1;
         self.lines[heard.speaker.index()].hear(heard.text, heard.done, now, self.pieces);
+        // After the line, so that the others' sentence is not judged by their earlier partial.
+        if let Some(sentence) = sentence {
+            self.settle(heard.speaker, &sentence, now);
+        }
+    }
+
+    /// A sentence of `speaker` settled at `now`. The microphone may have taken it up from the
+    /// others, so the person's copy is not shown; the others' sentence takes back the person's
+    /// comments that copy it, whichever came first. Only their settled sentences remove a comment:
+    /// a partial may still be corrected, so it only hides one (`hidden`).
+    fn settle(&mut self, speaker: Speaker, text: &str, now: Instant) {
+        self.settled[speaker.index()].settle(text, now);
+        if speaker == Speaker::Others {
+            self.drop_copies(text);
+        }
+        if speaker == Speaker::Me && self.copied_settled(text, now) {
+            return;
+        }
+        self.comments
+            .retain(|c| now.saturating_duration_since(c.born) < KEEP);
+        if self.comments.len() >= MAX_COMMENTS {
+            self.comments.remove(0);
+        }
+        self.comments.push(Comment {
+            text: text.to_string(),
+            speaker,
+            born: now,
+            heard: now,
+            held: false,
+            lane: None,
+            ends: None,
+            drawn: None,
+        });
+    }
+
+    /// The person's comments that copy what the others said about the time they were heard go.
+    /// `said` is the sentence they just settled: it takes a comment kept back whenever it was heard.
+    fn drop_copies(&mut self, said: &str) {
+        let comments = std::mem::take(&mut self.comments);
+        self.comments = comments
+            .into_iter()
+            .filter(|c| {
+                c.speaker != Speaker::Me
+                    || !(self.copied_settled(&c.text, c.heard) || c.held && echo::copies(&c.text, said))
+            })
+            .collect();
+    }
+
+    /// Whether `text`, the person's words heard at `at`, copy what the others said about then: their
+    /// settled sentences and their last words, heard within the window.
+    fn copied(&self, text: &str, at: Instant) -> bool {
+        let theirs = &self.lines[Speaker::Others.index()];
+        echo::copied_from(
+            text,
+            at,
+            &self.settled[Speaker::Others.index()],
+            theirs.heard_at().map(|heard| (heard, theirs.text())),
+        )
+    }
+
+    /// Whether `text`, heard at `at`, copies a sentence the others have settled.
+    fn copied_settled(&self, text: &str, at: Instant) -> bool {
+        echo::copied_from(text, at, &self.settled[Speaker::Others.index()], None)
+    }
+
+    /// Whether the comment is kept back: the person's, copying what the others say as of now.
+    fn hidden(&self, comment: &Comment) -> bool {
+        let theirs = &self.lines[Speaker::Others.index()];
+        comment.speaker == Speaker::Me
+            && (self.copied(&comment.text, comment.heard)
+                || comment.held && echo::copies(&comment.text, theirs.text()))
+    }
+
+    /// Withdraws the comments kept back as of `now`, once the words are heard: each gives up its row
+    /// and waits from `now`, so that it starts over at the right edge when it comes back. A comment
+    /// without a row whose words were heard `RETURN_WITHIN` ago or more is let go.
+    fn withdraw(&mut self, now: Instant) {
+        let kept_back: Vec<bool> = self.comments.iter().map(|c| self.hidden(c)).collect();
+        let comments = std::mem::take(&mut self.comments);
+        self.comments = comments
+            .into_iter()
+            .zip(kept_back)
+            .map(|(c, kept)| match kept {
+                true => Comment { held: true, lane: None, born: now, ..c },
+                false => c,
+            })
+            .filter(|c| c.lane.is_some() || now.saturating_duration_since(c.heard) < RETURN_WITHIN)
+            .collect();
+    }
+
+    /// Whether the words the person said last are a copy of the others' words.
+    fn mic_copies(&self) -> bool {
+        let mine = &self.lines[Speaker::Me.index()];
+        mine.heard_at()
+            .is_some_and(|at| self.copied(mine.text(), at))
     }
 
     fn scrolling(&self, now: Instant) -> bool {
-        self.comments.iter().any(|c| c.alive(now))
+        self.comments.iter().any(|c| c.alive(now) && !self.hidden(c))
     }
 
     /// The speakers with words on screen at `now` and their words, top first as `arrange` stacks them.
     fn stacked(&self, now: Instant, arrange: Arrange) -> Vec<(Speaker, &str)> {
+        let copying = self.mic_copies();
         let on: Vec<(Speaker, u64)> = Speaker::BOTH
             .into_iter()
+            .filter(|&s| s != Speaker::Me || !copying)
             .filter_map(|s| {
                 let line = &self.lines[s.index()];
                 line.shown(now).and(line.began()).map(|began| (s, began))
@@ -297,6 +405,7 @@ impl Telop {
     /// Everything `speaker` said goes: it is no longer listened to.
     fn forget(&mut self, speaker: Speaker) {
         self.lines[speaker.index()] = Line::default();
+        self.settled[speaker.index()] = echo::Settled::default();
         self.comments.retain(|c| c.speaker != speaker);
     }
 }
@@ -411,7 +520,8 @@ impl Captions {
     }
 
     fn begin(&mut self) {
-        self.refused = self.hearing.start(&self.locale, self.source).err();
+        let locale = language::resolved(&self.locale, &self.hearing.languages());
+        self.refused = self.hearing.start(&locale, self.source).err();
     }
 
     pub fn state(&mut self) -> State {
@@ -430,6 +540,8 @@ impl Captions {
         let heard = self.hearing.poll();
         let any = !heard.is_empty();
         heard.into_iter().for_each(|h| self.telop.hear(h, now));
+        // Every pump, not only where words came in: the wait of a comment kept back is measured from here.
+        self.telop.withdraw(now);
         any
     }
 
@@ -524,6 +636,9 @@ impl Captions {
             c.ends = c.drawn.as_ref().and_then(|d| d.bitmap.as_ref()).map(|b| SCROLL.mul_f32((wide + b.width) as f32 / wide as f32));
         });
         comments.retain(|c| c.ends.is_some());
+        // A comment that is kept back takes no row and is in no other comment's way.
+        let hidden: Vec<bool> = self.telop.comments.iter().map(|c| self.telop.hidden(c)).collect();
+        let comments = &mut self.telop.comments;
         // Every row is as high as one line is, so that a row never reaches into the next.
         let stride = font * 2;
         let lanes = (height * 17 / 20 / stride).max(1);
@@ -535,9 +650,9 @@ impl Captions {
         // A comment waits until a row has room at the right edge, and starts there and then: in
         // one of the rows with room, picked at random, so that the comments come in at all heights.
         let dice = &mut self.dice;
-        let waiting: Vec<usize> = (0..comments.len()).filter(|&n| comments[n].lane.is_none()).collect();
+        let waiting: Vec<usize> = (0..comments.len()).filter(|&n| !hidden[n] && comments[n].lane.is_none()).collect();
         waiting.into_iter().for_each(|n| {
-            let last = |l: usize| comments.iter().filter(|c| c.lane == Some(l)).map(&tail).max().unwrap_or(i64::MIN);
+            let last = |l: usize| comments.iter().zip(&hidden).filter(|(c, kept_back)| !**kept_back && c.lane == Some(l)).map(|(c, _)| tail(c)).max().unwrap_or(i64::MIN);
             let free: Vec<usize> = (0..lanes).filter(|&l| last(l).saturating_add(font as i64) < right).collect();
             if let Some(&lane) = free.get(dice.below(free.len())) {
                 comments[n].lane = Some(lane);
@@ -545,7 +660,8 @@ impl Captions {
             }
         });
         let top = (height / 20) as i64;
-        comments.iter().for_each(|c| {
+        let telop = &self.telop;
+        telop.comments.iter().filter(|c| !telop.hidden(c)).for_each(|c| {
             let (Some(lane), Some(Rendered { bitmap: Some(bitmap), .. })) = (c.lane, &c.drawn) else { return };
             let x = right - (c.travelled(now) * wide as f32) as i64;
             let y = top + (lane % lanes * stride) as i64;

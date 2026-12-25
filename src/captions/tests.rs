@@ -28,6 +28,8 @@ pub(crate) struct Script {
     pub(crate) locales: Vec<String>,
     pub(crate) sources: Vec<Source>,
     pub(crate) refusing: Option<String>,
+    /// What this Mac reports of its languages.
+    pub(crate) mac: Mac,
 }
 
 struct Scripted(Shared<Script>);
@@ -35,6 +37,9 @@ struct Scripted(Shared<Script>);
 impl Hearing for Scripted {
     fn available(&self) -> bool {
         self.0.borrow().available
+    }
+    fn languages(&self) -> Mac {
+        self.0.borrow().mac.clone()
     }
     fn start(&mut self, locale: &str, source: Source) -> Result<(), String> {
         let mut script = self.0.borrow_mut();
@@ -887,4 +892,6 @@ fn a_sample_is_laid_out_in_the_range_and_on_the_side_that_are_set() {
     assert_eq!(place(Align::Right), (92..100).collect::<Vec<_>>());
 }
 
+mod echo;
+mod language;
 mod speakers;

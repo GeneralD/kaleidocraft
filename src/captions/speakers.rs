@@ -125,6 +125,16 @@ impl Line {
     pub(super) fn began(&self) -> Option<u64> {
         self.began
     }
+
+    /// The last words heard, whether or not they are still on screen.
+    pub(super) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// When the last words were heard.
+    pub(super) fn heard_at(&self) -> Option<Instant> {
+        self.at
+    }
 }
 
 /// Picks the rows comments cross in, so that they come in at random heights: a small
