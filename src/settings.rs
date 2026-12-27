@@ -136,7 +136,9 @@ fn read(file: &Path) -> Settings {
     serde_json::from_str(&text)
         .map(|mut st: Settings| {
             crate::burst::normalize_favorites(&mut st.favorite_fx, &mut st.fx_keys);
-            // Keys picked by hand keep their places: they are the order the favorites now take.
+            // Keys picked by hand decide the order the favorites take now. The model is
+            // positional: sparse assignments compress — a favorite held on digit 2 alone lands
+            // at index 0 and answers Cmd/Ctrl + 1. The picker could not express anything else.
             st.favorite_filters.sort_by_key(|id| st.hotkeys.iter().find(|(x, _)| x == id).map_or(u8::MAX, |(_, k)| *k));
             st.hotkeys.clear();
             st

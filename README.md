@@ -39,8 +39,10 @@ and reopen the app.
 
 - **149 GPU filters** in six categories (Color, Film, Glitch, Art, Warp, Mood),
   previewed live on each card. Search by name (<kbd>⌘</kbd> + <kbd>F</kbd>), mark
-  favorites, and give a favorite a <kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>9</kbd>
-  shortcut. <kbd>⌘</kbd> + <kbd>Return</kbd> takes a photo and <kbd>⌘</kbd> +
+  favorites, and order them by drag (or modifier + arrow keys on a focused card): the
+  first ten favorites take <kbd>⌘</kbd> + <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd>.
+  Shortcuts are positional — a favorite moved up takes the key of its new place,
+  and favorites held on sparse digits are compacted upward. <kbd>⌘</kbd> + <kbd>Return</kbd> takes a photo and <kbd>⌘</kbd> +
   <kbd>R</kbd> starts and stops a recording. <kbd>⌘</kbd> + <kbd>,</kbd> opens
   Settings.
 - **Background**: keep the room, blur it, or replace it with one of 48 built-in
