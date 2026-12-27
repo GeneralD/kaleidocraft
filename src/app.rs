@@ -305,24 +305,15 @@ impl App {
         }
         if self.is_favorite(id) {
             self.settings.favorite_filters.retain(|x| x != id);
-            self.settings.hotkeys.retain(|(x, _)| x != id);
         } else {
-            self.settings.favorite_filters.insert(0, id.to_string());
+            self.settings.favorite_filters.push(id.to_string());
         }
         self.save_settings();
     }
 
-    fn hotkey_of(&self, id: &str) -> Option<u8> {
-        self.settings.hotkeys.iter().find(|(l, _)| l == id).map(|(_, k)| *k)
-    }
-
-    fn set_hotkey(&mut self, id: &str, key: Option<u8>) {
-        let from = moved_hotkey(&mut self.settings.hotkeys, id, key);
-        if let (Some(from), Some(k)) = (from, key) {
-            let name = self.filters.iter().find(|f| f.id == from).map_or(from.clone(), |f| f.name.clone());
-            self.say(format!("Cmd/Ctrl + {k} moved from {name}"));
-        }
-        self.save_settings();
+    /// The key the favorite answers to: its place in the favorites, the first ten only.
+    fn hotkey_of(&self, id: &str) -> Option<char> {
+        crate::burst::KEYS.get(self.settings.favorite_filters.iter().position(|x| x == id)?).copied()
     }
 
     fn reset(&mut self, ctx: &egui::Context) {
@@ -354,17 +345,9 @@ fn succeeded(status: std::process::ExitStatus) -> std::io::Result<()> {
     status.success().then_some(()).ok_or_else(|| std::io::Error::other(format!("the file manager gave up ({status})")))
 }
 
-/// Give `id` the digit `key` (or none); returns the id of the filter the digit was taken from.
-fn moved_hotkey(hotkeys: &mut Vec<(String, u8)>, id: &str, key: Option<u8>) -> Option<String> {
-    let from = hotkeys.iter().find(|(l, k)| l != id && Some(*k) == key).map(|(l, _)| l.clone());
-    hotkeys.retain(|(l, k)| l != id && Some(*k) != key);
-    hotkeys.extend(key.map(|k| (id.to_string(), k)));
-    from
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{moved_hotkey, succeeded, test_window};
+    use super::{succeeded, test_window};
 
     #[cfg(unix)]
     #[test]
@@ -375,17 +358,6 @@ mod tests {
         assert!(succeeded(ExitStatus::from_raw(0)).is_ok());
         assert!(succeeded(ExitStatus::from_raw(1 << 8)).is_err());
         Ok(())
-    }
-
-    #[test]
-    fn taking_a_digit_from_another_filter_says_which() {
-        let mut keys = vec![("vhs".to_string(), 3), ("mono".to_string(), 1)];
-        assert_eq!(moved_hotkey(&mut keys, "sepia", Some(3)).as_deref(), Some("vhs"));
-        assert_eq!(keys, [("mono".to_string(), 1), ("sepia".to_string(), 3)]);
-        // Choosing the digit it already has, or none, takes nothing from anybody.
-        assert_eq!(moved_hotkey(&mut keys, "sepia", Some(3)), None);
-        assert_eq!(moved_hotkey(&mut keys, "sepia", None), None);
-        assert_eq!(keys, [("mono".to_string(), 1)]);
     }
 
     #[test]

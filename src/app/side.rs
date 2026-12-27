@@ -22,6 +22,14 @@ const FLASH: Duration = Duration::from_millis(250);
 const RECORDING: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
 /// The amber of "a clip is being sent": white text on it is easy to read.
 const DECOY: Color32 = super::cards::ON_AIR;
+/// The row under a layer row, indented to line up with the row's name: it holds the favorite
+/// hearts of the choice shown there, and stays away while the choice cannot be kept.
+fn extras_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
+        add(ui);
+    });
+}
 
 /// A dark pill with white text in a corner of the preview.
 fn badge(painter: &egui::Painter, corner: egui::Rect, fill: Color32, text: &str) {
@@ -245,9 +253,11 @@ impl App {
         if self.layer_row(ui, icons::MOUNTAINS, "Background", &background_name(&fx.background), fx.background != Background::Keep, Tab::Background) {
             self.choose_background(Background::Keep);
         }
+        self.background_extras(ui);
         if self.layer_row(ui, icons::SMILEY, "Face", &self.face_label(&fx), fx.touches_face(), Tab::Face) {
             self.wear(Effects::default());
         }
+        self.face_extras(ui);
         if self.captions.available() {
             if self.layer_row(ui, icons::SUBTITLES, "Telop", &self.telop_name(), self.telop_look().is_some(), Tab::Telop) {
                 self.choose_telop(None);
@@ -256,14 +266,62 @@ impl App {
         }
     }
 
+    /// The favorite heart of the background in use, under its row: a choice that cannot be kept
+    /// (the room as it is) gets none, one rule for every row.
+    fn background_extras(&mut self, ui: &mut egui::Ui) {
+        let choice = self.settings.effects.background.clone();
+        if choice == Background::Keep {
+            return;
+        }
+        extras_row(ui, |ui| {
+            let liked = self.settings.favorite_backgrounds.contains(&choice);
+            let heart = if liked { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
+            let name = background_name(&choice);
+            let said = if liked { format!("Remove {name} from Favorites") } else { format!("Add {name} to Favorites") };
+            if icon_button(ui, heart, &said).clicked() {
+                self.toggle_favorite_background(&choice);
+            }
+        });
+    }
+
+    /// The favorite heart of the look worn, under its row: a ready-made look is kept by name, a
+    /// saved one in place. A face left alone or made by hand and never saved has nothing to keep.
+    fn face_extras(&mut self, ui: &mut egui::Ui) {
+        let fx = self.settings.effects.clone();
+        let name = face_name(&fx);
+        let saved = self.settings.saved_looks.iter().position(|look| fx.same_face(&look.effects));
+        if name == "None" || name == "Custom" && saved.is_none() {
+            return;
+        }
+        let shown = self.face_label(&fx);
+        extras_row(ui, |ui| {
+            let liked = match saved {
+                Some(i) if name == "Custom" => self.settings.saved_looks[i].favorite,
+                _ => self.settings.favorite_looks.iter().any(|x| x == name),
+            };
+            let heart = if liked { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
+            let said = if liked { format!("Remove {shown} from Favorites") } else { format!("Add {shown} to Favorites") };
+            if !icon_button(ui, heart, &said).clicked() {
+                return;
+            }
+            match saved {
+                Some(i) if name == "Custom" => {
+                    let look = &mut self.settings.saved_looks[i];
+                    look.favorite = !look.favorite;
+                    self.unsaved = true;
+                }
+                _ => self.toggle_favorite_look(name),
+            }
+        });
+    }
+
     /// The favorite hearts of the telop in use, under its row: one for each look on the picture.
     fn telop_extras(&mut self, ui: &mut egui::Ui) {
         let hearts = self.telop_hearts();
         if hearts.is_empty() {
             return;
         }
-        ui.horizontal(|ui| {
-            ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
+        extras_row(ui, |ui| {
             hearts.into_iter().for_each(|(id, label)| {
                 let heart = if self.is_telop_favorite(id) { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
                 if icon_button(ui, heart, label).clicked() {
@@ -273,30 +331,18 @@ impl App {
         });
     }
 
-    /// The favorite heart and the hotkey of the filter in use, under its row.
+    /// The favorite heart of the filter in use, under its row, and the key the favorite took:
+    /// its place in the favorites, moved by dragging the cards of the gallery.
     fn filter_extras(&mut self, ui: &mut egui::Ui, id: &str) {
-        ui.horizontal(|ui| {
-            ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
-            let favorite = self.is_favorite(id);
-            let heart = if favorite { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
-            if icon_button(ui, heart, "Favorite filter").clicked() {
+        extras_row(ui, |ui| {
+            let heart = if self.is_favorite(id) { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
+            let name = self.filters.iter().find(|f| f.id.as_str() == id).map_or(id, |f| f.name.as_str());
+            let said = if self.is_favorite(id) { format!("Remove {name} from Favorites") } else { format!("Add {name} to Favorites") };
+            if icon_button(ui, heart, &said).clicked() {
                 self.toggle_favorite(id);
             }
-            if !favorite {
-                return;
-            }
-            let current = self.hotkey_of(id);
-            let mut pick = current;
-            theme::field(ui, |ui| {
-                egui::ComboBox::from_id_salt("hotkey").selected_text(current.map_or_else(|| "No hotkey".to_string(), |k| format!("Cmd/Ctrl + {k}"))).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut pick, None, "No hotkey");
-                    for k in 1..=9u8 {
-                        ui.selectable_value(&mut pick, Some(k), format!("Cmd/Ctrl + {k}"));
-                    }
-                });
-            });
-            if pick != current {
-                self.set_hotkey(id, pick);
+            if let Some(key) = self.hotkey_of(id) {
+                ui.label(RichText::new(format!("Cmd/Ctrl + {key}")).size(12.0).color(pal().muted));
             }
         });
     }
@@ -423,6 +469,55 @@ mod tests {
         window.get_by_label("Favorite telop").click();
         window.step();
         assert_eq!(window.state().settings.favorite_telops, [crate::captions::styles::STYLES[2].id]);
+    }
+
+    #[test]
+    fn the_heart_under_the_background_row_keeps_the_choice_in_use() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        window.state_mut().settings.effects.background = Background::Blur;
+        window.step();
+        window.get_by_label("Add Blur to Favorites").click();
+        window.step();
+        assert_eq!(window.state().settings.favorite_backgrounds, [Background::Blur]);
+        window.step();
+        window.get_by_label("Remove Blur from Favorites").click();
+        window.step();
+        assert!(window.state().settings.favorite_backgrounds.is_empty());
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_kept_has_no_heart() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        window.step();
+        let hearts = egui_kittest::kittest::By::new().label_contains("Favorites");
+        assert_eq!(window.query_all(hearts.clone()).count(), 0);
+        // Face settings made by hand and never saved have nothing to keep either.
+        window.state_mut().settings.effects.smooth = 0.5;
+        window.step();
+        assert_eq!(window.query_all(hearts).count(), 0);
+    }
+
+    #[test]
+    fn the_heart_under_the_face_row_keeps_the_ready_made_look_in_use() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        let (name, look) = crate::effects::looks::ready_made(&Background::Keep).next().map(|(n, f)| (n.to_string(), f)).unwrap_or_else(|| ("?".into(), Effects::default()));
+        window.state_mut().wear(look);
+        window.step();
+        window.get_by_label(&format!("Add {name} to Favorites")).click();
+        window.step();
+        assert_eq!(window.state().settings.favorite_looks, [name]);
+    }
+
+    #[test]
+    fn the_heart_under_the_face_row_keeps_a_saved_look_in_place() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        let custom = Effects { liner: 0.77, ..Effects::default() };
+        window.state_mut().settings.saved_looks = vec![crate::effects::looks::SavedLook { name: "mine".into(), effects: custom.clone(), favorite: false }];
+        window.state_mut().settings.effects = custom;
+        window.step();
+        window.get_by_label("Add mine to Favorites").click();
+        window.step();
+        assert!(window.state().settings.saved_looks[0].favorite);
     }
 
     #[test]
@@ -641,23 +736,24 @@ mod tests {
     }
 
     #[test]
-    fn the_hotkey_combo_shows_the_pick_of_the_favorite() {
+    fn the_key_under_the_filter_row_is_the_place_of_the_favorite() {
         let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
         let id = {
             let app = window.state_mut();
             app.filter_idx = 1;
             let id = app.filters.get(1).map(|f| f.id.clone()).unwrap_or_default();
-            app.settings.favorite_filters = vec![id.clone()];
-            app.set_hotkey(&id, Some(3));
+            app.settings.favorite_filters = vec!["other".to_string(), id.clone()];
             id
         };
         window.step();
-        // The favorite's combo is there, saying what is picked; taking the heart off hides it again.
-        assert!(window.query(egui_kittest::kittest::By::new().value("Cmd/Ctrl + 3")).is_some());
-        assert_eq!(window.state().hotkey_of(&id), Some(3));
-        window.get_by_label("Favorite filter").click();
+        // Second of the favorites, so the key under the row reads 2.
+        let key_line = egui_kittest::kittest::By::new().role(egui::accesskit::Role::Label).value("Cmd/Ctrl + 2");
+        assert_eq!(window.query_all(key_line.clone()).count(), 1);
+        assert_eq!(window.state().hotkey_of(&id), Some('2'));
+        let name = window.state().filters[1].name.clone();
+        window.get_by_label(&format!("Remove {name} from Favorites")).click();
         window.step();
-        assert!(window.query(egui_kittest::kittest::By::new().value("Cmd/Ctrl + 3")).is_none());
+        assert_eq!(window.query_all(key_line).count(), 0);
         assert!(!window.state().is_favorite(&id));
     }
 

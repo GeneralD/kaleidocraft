@@ -9,7 +9,7 @@ use super::{App, Page, Tab};
 use crate::filters;
 use crate::icons;
 use crate::theme::{self, display, pal};
-use eframe::egui::{self, Color32, RichText, Vec2};
+use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use std::time::Duration;
 
 /// Room the window buttons need at the top left when the app bar runs under the title bar.
@@ -212,6 +212,34 @@ impl App {
         }
     }
 
+    /// The favorites in their order: a card dragged onto another takes its place, and the
+    /// order is the keys — the first ten answer to Cmd/Ctrl + 1…0.
+    fn favorite_grid(&mut self, ui: &mut egui::Ui, listed: &[usize]) {
+        let (cols, size) = grid(ui);
+        gap(ui);
+        let mut dropped = None;
+        for row in listed.chunks(cols) {
+            ui.horizontal(|ui| {
+                for i in row {
+                    let Some(resp) = self.filter_card(ui, "favorites", *i, size) else { continue };
+                    if resp.dnd_hover_payload::<usize>().is_some() {
+                        ui.painter().rect_stroke(resp.rect, CORNER, Stroke::new(1.5, pal().accent), egui::StrokeKind::Outside);
+                    }
+                    if let Some(from) = resp.dnd_release_payload::<usize>() {
+                        dropped = Some((*from, *i));
+                    }
+                }
+            });
+        }
+        let Some((from, to)) = dropped else { return };
+        let (from_id, to_id) = (self.filters[from].id.clone(), self.filters[to].id.clone());
+        let list = &mut self.settings.favorite_filters;
+        let (Some(from), Some(to)) = (list.iter().position(|x| *x == from_id), list.iter().position(|x| *x == to_id)) else { return };
+        let id = list.remove(from);
+        list.insert(to, id);
+        self.save_settings();
+    }
+
     /// What the list under the favorites holds.
     fn section_title(&self) -> String {
         if !self.search_text.trim().is_empty() {
@@ -253,7 +281,8 @@ impl App {
         list(Tab::Filters, &mut self.to_top).show(ui, |ui| {
             if !favorites.is_empty() {
                 heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites.len()));
-                self.filter_grid(ui, "favorites", &favorites);
+                ui.label(RichText::new("Drag to order — the first ten answer to Cmd/Ctrl + 1…0.").size(12.0).color(pal().muted));
+                self.favorite_grid(ui, &favorites);
                 ui.add_space(8.0);
             } else if invite {
                 heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", None);
@@ -269,18 +298,24 @@ impl App {
         }
     }
 
-    fn filter_card(&mut self, ui: &mut egui::Ui, section: &'static str, index: usize, size: f32) {
-        let Some(f) = self.filters.get(index).cloned() else { return };
+    /// The response of the card, so a grid can ask it about a drop; `None` only when `index` is
+    /// past the filters, which the callers do not do.
+    fn filter_card(&mut self, ui: &mut egui::Ui, section: &'static str, index: usize, size: f32) -> Option<egui::Response> {
+        let Some(f) = self.filters.get(index).cloned() else { return None };
         let p = pal();
         // Nearly square picture, like the face cards, with a strip below for the name.
         let pic_h = size * 0.9;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(size, pic_h + 56.0), egui::Sense::hover());
         // Named by the filter, so the keyboard focus stays put when the favorites appear above.
-        let resp = ui.interact(rect, egui::Id::unique(("filter", section, &f.id)), egui::Sense::click());
+        let resp = ui.interact(rect, egui::Id::unique(("filter", section, &f.id)), if section == "favorites" { egui::Sense::click_and_drag() } else { egui::Sense::click() });
+        // A favorite card carries its place while dragged, to be ordered by drops.
+        if section == "favorites" {
+            resp.dnd_set_drag_payload(index);
+        }
         // Before the early return: a card out of view is scrolled to, not left unseen.
         follow_focus(&resp);
         if !drawn(ui, rect, resp.id) {
-            return;
+            return Some(resp);
         }
         self.wanted.push(index);
         let selected = self.filter_idx == index;
@@ -326,16 +361,17 @@ impl App {
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, usable, selected, format!("{}: {}", f.name, f.description)));
         focus_ring(ui, &resp, 4.0);
         let id = resp.id;
-        resp.on_hover_text(problem.unwrap_or_else(|| format!("{} — {}\nClick to use", f.name, f.description)));
+        resp.clone().on_hover_text(problem.unwrap_or_else(|| format!("{} — {}\nClick to use", f.name, f.description)));
         // The heart sits on the picture's corner, like the face and background cards. "None"
         // cannot be a favorite.
         if index == 0 {
-            return;
+            return Some(resp);
         }
         let heart = heart_button(ui, id, img_rect.right_bottom() - Vec2::splat(14.0), self.is_favorite(&f.id), true, &f.name);
         if heart_pressed(ui, id, &heart) {
             self.toggle_favorite(&f.id);
         }
+        Some(resp)
     }
 }
 
