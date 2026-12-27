@@ -22,9 +22,6 @@ const FLASH: Duration = Duration::from_millis(250);
 const RECORDING: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
 /// The amber of "a clip is being sent": white text on it is easy to read.
 const DECOY: Color32 = super::cards::ON_AIR;
-/// What the hotkey choices are called, digits 1 to 9.
-const HOTKEY_LABELS: [&str; 9] = ["Cmd/Ctrl + 1", "Cmd/Ctrl + 2", "Cmd/Ctrl + 3", "Cmd/Ctrl + 4", "Cmd/Ctrl + 5", "Cmd/Ctrl + 6", "Cmd/Ctrl + 7", "Cmd/Ctrl + 8", "Cmd/Ctrl + 9"];
-
 /// The row under a layer row, indented to line up with the row's name: it holds the favorite
 /// hearts of the choice shown there, and stays away while the choice cannot be kept.
 fn extras_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
@@ -337,29 +334,16 @@ impl App {
         });
     }
 
-    /// The favorite heart and the hotkey of the filter in use, under its row.
+    /// The favorite heart of the filter in use, under its row, and the key the favorite took:
+    /// its place in the favorites, moved by dragging the cards of the gallery.
     fn filter_extras(&mut self, ui: &mut egui::Ui, id: &str) {
         extras_row(ui, |ui| {
-            let favorite = self.is_favorite(id);
-            let heart = if favorite { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
+            let heart = if self.is_favorite(id) { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
             if icon_button(ui, heart, "Favorite filter").clicked() {
                 self.toggle_favorite(id);
             }
-            if !favorite {
-                return;
-            }
-            let current = self.hotkey_of(id);
-            let mut pick = current;
-            theme::field(ui, |ui| {
-                egui::ComboBox::from_id_salt("hotkey").selected_text(current.map_or_else(|| "No hotkey".to_string(), |k| format!("Cmd/Ctrl + {k}"))).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut pick, None, "No hotkey");
-                    HOTKEY_LABELS.iter().enumerate().for_each(|(i, label)| {
-                        ui.selectable_value(&mut pick, Some(i as u8 + 1), *label);
-                    });
-                });
-            });
-            if pick != current {
-                self.set_hotkey(id, pick);
+            if let Some(key) = self.hotkey_of(id) {
+                ui.label(RichText::new(format!("Cmd/Ctrl + {key}")).size(12.0).color(pal().muted));
             }
         });
     }
@@ -752,23 +736,23 @@ mod tests {
     }
 
     #[test]
-    fn the_hotkey_combo_shows_the_pick_of_the_favorite() {
+    fn the_key_under_the_filter_row_is_the_place_of_the_favorite() {
         let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
         let id = {
             let app = window.state_mut();
             app.filter_idx = 1;
             let id = app.filters.get(1).map(|f| f.id.clone()).unwrap_or_default();
-            app.settings.favorite_filters = vec![id.clone()];
-            app.set_hotkey(&id, Some(3));
+            app.settings.favorite_filters = vec!["other".to_string(), id.clone()];
             id
         };
         window.step();
-        // The favorite's combo is there, saying what is picked; taking the heart off hides it again.
-        assert!(window.query(egui_kittest::kittest::By::new().value("Cmd/Ctrl + 3")).is_some());
-        assert_eq!(window.state().hotkey_of(&id), Some(3));
+        // Second of the favorites, so the key under the row reads 2.
+        let key_line = egui_kittest::kittest::By::new().role(egui::accesskit::Role::Label).value("Cmd/Ctrl + 2");
+        assert_eq!(window.query_all(key_line.clone()).count(), 1);
+        assert_eq!(window.state().hotkey_of(&id), Some('2'));
         window.get_by_label("Favorite filter").click();
         window.step();
-        assert!(window.query(egui_kittest::kittest::By::new().value("Cmd/Ctrl + 3")).is_none());
+        assert_eq!(window.query_all(key_line).count(), 0);
         assert!(!window.state().is_favorite(&id));
     }
 

@@ -151,12 +151,12 @@ impl App {
             self.toggle_decoy(ctx);
         }
         self.fx_keys(ctx);
-        for (digit, key) in (1u8..).zip([Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9]) {
+        // A favorite takes the key of its place: the first ten answer to Cmd/Ctrl + 1…0.
+        for (slot, key) in [Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0].into_iter().enumerate() {
             if !ctx.input(|i| i.modifiers.command && i.key_pressed(key)) {
                 continue;
             }
-            let id = self.settings.hotkeys.iter().find(|(_, d)| *d == digit).map(|(l, _)| l.clone());
-            if let Some(i) = id.and_then(|id| self.filters.iter().position(|f| f.id == id)) {
+            if let Some(i) = self.settings.favorite_filters.get(slot).and_then(|id| self.filters.iter().position(|f| f.id == *id)) {
                 self.select_filter(i);
             }
         }
@@ -414,15 +414,15 @@ mod tests {
     }
 
     #[test]
-    fn a_hotkey_digit_picks_its_filter() {
+    fn a_digit_picks_the_favorite_in_its_place() {
         let mut app = crate::app::test_window(|_, _| {}).into_state();
         app.page = Page::Main;
         let id = app.filters.get(2).map(|f| f.id.clone()).unwrap_or_default();
-        app.set_hotkey(&id, Some(5));
-        with_input(pressing(egui::Key::Num5), |ctx| app.hotkeys(ctx));
+        app.settings.favorite_filters = vec![id];
+        with_input(pressing(egui::Key::Num1), |ctx| app.hotkeys(ctx));
         assert_eq!(app.filter_idx, 2);
         with_input(pressing(egui::Key::Num9), |ctx| app.hotkeys(ctx));
-        assert_eq!(app.filter_idx, 2, "an unassigned digit changes nothing");
+        assert_eq!(app.filter_idx, 2, "a place without a favorite changes nothing");
     }
 
     #[test]

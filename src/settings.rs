@@ -13,9 +13,12 @@ pub struct Settings {
     pub show_onboarding: bool,
     pub camera_index: usize,
     pub auto_start_camera: bool,
-    /// Filter id -> digit (1-9): Cmd/Ctrl + digit picks that filter.
+    /// Filter id -> digit of the hand-picked keys versions before the favorites were ordered:
+    /// read once to sort the favorites, never written again.
+    #[serde(skip_serializing)]
     pub hotkeys: Vec<(String, u8)>,
-    /// Ids (file names) of the favorite filters, newest first.
+    /// Ids (file names) of the favorite filters, in the order they were kept or dragged into;
+    /// the first ten answer to Cmd/Ctrl + 1…0.
     pub favorite_filters: Vec<String>,
     /// Ids of the filters used lately, newest first.
     pub recent_filters: Vec<String>,
@@ -133,6 +136,9 @@ fn read(file: &Path) -> Settings {
     serde_json::from_str(&text)
         .map(|mut st: Settings| {
             crate::burst::normalize_favorites(&mut st.favorite_fx, &mut st.fx_keys);
+            // Keys picked by hand keep their places: they are the order the favorites now take.
+            st.favorite_filters.sort_by_key(|id| st.hotkeys.iter().find(|(x, _)| x == id).map_or(u8::MAX, |(_, k)| *k));
+            st.hotkeys.clear();
             st
         })
         .unwrap_or_else(|e| {
@@ -233,6 +239,19 @@ mod tests {
         assert_eq!(st.favorite_fx, ["fx-flash", "fx-moire"]);
         assert_eq!(crate::burst::key_of(&st.fx_keys, "fx-flash"), Some('1'));
         assert_eq!(crate::burst::key_of(&st.fx_keys, "fx-moire"), Some('3'));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn keys_picked_by_hand_before_ordering_became_the_order_of_the_favorites() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kaleido-settings-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("settings.json");
+        std::fs::write(&file, r#"{"hotkeys":[["mono",2],["sepia",1]],"favorite_filters":["mono","vhs","sepia"]}"#)?;
+        let st = read(&file);
+        // sepia was on 1, mono on 2, vhs had no key: sepia, mono, then the rest as it was.
+        assert_eq!(st.favorite_filters, ["sepia", "mono", "vhs"]);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

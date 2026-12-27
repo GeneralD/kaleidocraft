@@ -13,7 +13,7 @@ pub(super) enum Ask {
     Reset,
 }
 
-/// "3 favorites, 1 recent filter and 2 hotkeys": each thing there is at least one of, or `None`
+/// "3 favorites and 1 recent filter": each thing there is at least one of, or `None`
 /// when there is nothing at all.
 fn counted(things: &[(usize, &str)]) -> Option<String> {
     let mut named: Vec<String> = things.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}{}", if *n == 1 { "" } else { "s" })).collect();
@@ -22,11 +22,11 @@ fn counted(things: &[(usize, &str)]) -> Option<String> {
 }
 
 impl App {
-    /// The favorites, recents and hotkeys kept at the moment.
-    fn picks(&self) -> [(usize, &'static str); 3] {
+    /// The favorites and recents kept at the moment.
+    fn picks(&self) -> [(usize, &'static str); 2] {
         let s = &self.settings;
         let favorites = s.favorite_filters.len() + s.favorite_looks.len() + s.favorite_backgrounds.len() + s.saved_looks.iter().filter(|l| l.favorite).count() + s.favorite_fx.len() + s.favorite_telops.len();
-        [(favorites, "favorite"), (s.recent_filters.len(), "recent filter"), (s.hotkeys.len(), "hotkey")]
+        [(favorites, "favorite"), (s.recent_filters.len(), "recent filter")]
     }
 
     pub(super) fn has_picks(&self) -> bool {
@@ -39,7 +39,6 @@ impl App {
         self.settings.saved_looks.iter_mut().for_each(|l| l.favorite = false);
         self.settings.favorite_filters.clear();
         self.settings.recent_filters.clear();
-        self.settings.hotkeys.clear();
         self.settings.favorite_fx.clear();
         self.settings.fx_keys.clear();
         self.settings.favorite_telops.clear();
