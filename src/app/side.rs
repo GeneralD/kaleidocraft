@@ -276,15 +276,10 @@ impl App {
         extras_row(ui, |ui| {
             let liked = self.settings.favorite_backgrounds.contains(&choice);
             let heart = if liked { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
-            if icon_button(ui, heart, "Favorite background").clicked() {
-                let list = &mut self.settings.favorite_backgrounds;
-                match list.iter().position(|x| *x == choice) {
-                    Some(i) => {
-                        list.remove(i);
-                    }
-                    None => list.push(choice.clone()),
-                }
-                self.unsaved = true;
+            let name = background_name(&choice);
+            let said = if liked { format!("Remove {name} from Favorites") } else { format!("Add {name} to Favorites") };
+            if icon_button(ui, heart, &said).clicked() {
+                self.toggle_favorite_background(&choice);
             }
         });
     }
@@ -298,13 +293,15 @@ impl App {
         if name == "None" || name == "Custom" && saved.is_none() {
             return;
         }
+        let shown = self.face_label(&fx);
         extras_row(ui, |ui| {
             let liked = match saved {
                 Some(i) if name == "Custom" => self.settings.saved_looks[i].favorite,
                 _ => self.settings.favorite_looks.iter().any(|x| x == name),
             };
             let heart = if liked { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
-            if !icon_button(ui, heart, "Favorite face").clicked() {
+            let said = if liked { format!("Remove {shown} from Favorites") } else { format!("Add {shown} to Favorites") };
+            if !icon_button(ui, heart, &said).clicked() {
                 return;
             }
             match saved {
@@ -339,7 +336,9 @@ impl App {
     fn filter_extras(&mut self, ui: &mut egui::Ui, id: &str) {
         extras_row(ui, |ui| {
             let heart = if self.is_favorite(id) { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
-            if icon_button(ui, heart, "Favorite filter").clicked() {
+            let name = self.filters.iter().find(|f| f.id.as_str() == id).map_or(id, |f| f.name.as_str());
+            let said = if self.is_favorite(id) { format!("Remove {name} from Favorites") } else { format!("Add {name} to Favorites") };
+            if icon_button(ui, heart, &said).clicked() {
                 self.toggle_favorite(id);
             }
             if let Some(key) = self.hotkey_of(id) {
@@ -477,10 +476,11 @@ mod tests {
         let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
         window.state_mut().settings.effects.background = Background::Blur;
         window.step();
-        window.get_by_label("Favorite background").click();
+        window.get_by_label("Add Blur to Favorites").click();
         window.step();
         assert_eq!(window.state().settings.favorite_backgrounds, [Background::Blur]);
-        window.get_by_label("Favorite background").click();
+        window.step();
+        window.get_by_label("Remove Blur from Favorites").click();
         window.step();
         assert!(window.state().settings.favorite_backgrounds.is_empty());
     }
@@ -489,12 +489,12 @@ mod tests {
     fn a_choice_that_cannot_be_kept_has_no_heart() {
         let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
         window.step();
-        assert!(window.query_by_label("Favorite background").is_none());
-        assert!(window.query_by_label("Favorite face").is_none());
+        let hearts = egui_kittest::kittest::By::new().label_contains("Favorites");
+        assert_eq!(window.query_all(hearts.clone()).count(), 0);
         // Face settings made by hand and never saved have nothing to keep either.
         window.state_mut().settings.effects.smooth = 0.5;
         window.step();
-        assert!(window.query_by_label("Favorite face").is_none());
+        assert_eq!(window.query_all(hearts).count(), 0);
     }
 
     #[test]
@@ -503,7 +503,7 @@ mod tests {
         let (name, look) = crate::effects::looks::ready_made(&Background::Keep).next().map(|(n, f)| (n.to_string(), f)).unwrap_or_else(|| ("?".into(), Effects::default()));
         window.state_mut().wear(look);
         window.step();
-        window.get_by_label("Favorite face").click();
+        window.get_by_label(&format!("Add {name} to Favorites")).click();
         window.step();
         assert_eq!(window.state().settings.favorite_looks, [name]);
     }
@@ -515,7 +515,7 @@ mod tests {
         window.state_mut().settings.saved_looks = vec![crate::effects::looks::SavedLook { name: "mine".into(), effects: custom.clone(), favorite: false }];
         window.state_mut().settings.effects = custom;
         window.step();
-        window.get_by_label("Favorite face").click();
+        window.get_by_label("Add mine to Favorites").click();
         window.step();
         assert!(window.state().settings.saved_looks[0].favorite);
     }
@@ -750,7 +750,8 @@ mod tests {
         let key_line = egui_kittest::kittest::By::new().role(egui::accesskit::Role::Label).value("Cmd/Ctrl + 2");
         assert_eq!(window.query_all(key_line.clone()).count(), 1);
         assert_eq!(window.state().hotkey_of(&id), Some('2'));
-        window.get_by_label("Favorite filter").click();
+        let name = window.state().filters[1].name.clone();
+        window.get_by_label(&format!("Remove {name} from Favorites")).click();
         window.step();
         assert_eq!(window.query_all(key_line).count(), 0);
         assert!(!window.state().is_favorite(&id));

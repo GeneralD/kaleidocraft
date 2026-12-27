@@ -52,6 +52,19 @@ pub(super) fn background_name(choice: &Background) -> String {
 }
 
 impl App {
+    /// Keep the choice in the favorite backgrounds, or take it off again: the list the tab
+    /// and the side panel both edit.
+    pub(super) fn toggle_favorite_background(&mut self, choice: &Background) {
+        let list = &mut self.settings.favorite_backgrounds;
+        match list.iter().position(|x| x == choice) {
+            Some(i) => {
+                list.remove(i);
+            }
+            None => list.push(choice.clone()),
+        }
+        self.unsaved = true;
+    }
+
     /// The sample picture as the room looks (`blur` false) or blurred, so the two room cards show
     /// what they do; loaded once.
     fn room_thumb(&mut self, ctx: &egui::Context, key: &'static str, blur: bool) -> Result<egui::TextureHandle, &'static str> {
@@ -140,16 +153,7 @@ impl App {
                         let off = self.settings.effects.background == *choice;
                         self.choose_background(if off { Background::Keep } else { choice.clone() });
                     }
-                    Some(Picked::Heart) => {
-                        let list = &mut self.settings.favorite_backgrounds;
-                        match list.iter().position(|x| x == choice) {
-                            Some(i) => {
-                                list.remove(i);
-                            }
-                            None => list.push(choice.clone()),
-                        }
-                        self.unsaved = true;
-                    }
+                    Some(Picked::Heart) => self.toggle_favorite_background(choice),
                     Some(Picked::Delete) => {
                         if let Some(file) = own {
                             self.delete_picture(file);
