@@ -47,7 +47,7 @@ impl App {
         }
     }
 
-    fn toggle_favorite_look(&mut self, name: &str) {
+    pub(super) fn toggle_favorite_look(&mut self, name: &str) {
         let list = &mut self.settings.favorite_looks;
         match list.iter().position(|x| x == name) {
             Some(i) => {

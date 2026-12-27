@@ -22,6 +22,17 @@ const FLASH: Duration = Duration::from_millis(250);
 const RECORDING: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
 /// The amber of "a clip is being sent": white text on it is easy to read.
 const DECOY: Color32 = super::cards::ON_AIR;
+/// What the hotkey choices are called, digits 1 to 9.
+const HOTKEY_LABELS: [&str; 9] = ["Cmd/Ctrl + 1", "Cmd/Ctrl + 2", "Cmd/Ctrl + 3", "Cmd/Ctrl + 4", "Cmd/Ctrl + 5", "Cmd/Ctrl + 6", "Cmd/Ctrl + 7", "Cmd/Ctrl + 8", "Cmd/Ctrl + 9"];
+
+/// The row under a layer row, indented to line up with the row's name: it holds the favorite
+/// hearts of the choice shown there, and stays away while the choice cannot be kept.
+fn extras_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
+        add(ui);
+    });
+}
 
 /// A dark pill with white text in a corner of the preview.
 fn badge(painter: &egui::Painter, corner: egui::Rect, fill: Color32, text: &str) {
@@ -245,9 +256,11 @@ impl App {
         if self.layer_row(ui, icons::MOUNTAINS, "Background", &background_name(&fx.background), fx.background != Background::Keep, Tab::Background) {
             self.choose_background(Background::Keep);
         }
+        self.background_extras(ui);
         if self.layer_row(ui, icons::SMILEY, "Face", &self.face_label(&fx), fx.touches_face(), Tab::Face) {
             self.wear(Effects::default());
         }
+        self.face_extras(ui);
         if self.captions.available() {
             if self.layer_row(ui, icons::SUBTITLES, "Telop", &self.telop_name(), self.telop_look().is_some(), Tab::Telop) {
                 self.choose_telop(None);
@@ -256,14 +269,65 @@ impl App {
         }
     }
 
+    /// The favorite heart of the background in use, under its row: a choice that cannot be kept
+    /// (the room as it is) gets none, one rule for every row.
+    fn background_extras(&mut self, ui: &mut egui::Ui) {
+        let choice = self.settings.effects.background.clone();
+        if choice == Background::Keep {
+            return;
+        }
+        extras_row(ui, |ui| {
+            let liked = self.settings.favorite_backgrounds.contains(&choice);
+            let heart = if liked { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
+            if icon_button(ui, heart, "Favorite background").clicked() {
+                let list = &mut self.settings.favorite_backgrounds;
+                match list.iter().position(|x| *x == choice) {
+                    Some(i) => {
+                        list.remove(i);
+                    }
+                    None => list.push(choice.clone()),
+                }
+                self.unsaved = true;
+            }
+        });
+    }
+
+    /// The favorite heart of the look worn, under its row: a ready-made look is kept by name, a
+    /// saved one in place. A face left alone or made by hand and never saved has nothing to keep.
+    fn face_extras(&mut self, ui: &mut egui::Ui) {
+        let fx = self.settings.effects.clone();
+        let name = face_name(&fx);
+        let saved = self.settings.saved_looks.iter().position(|look| fx.same_face(&look.effects));
+        if name == "None" || name == "Custom" && saved.is_none() {
+            return;
+        }
+        extras_row(ui, |ui| {
+            let liked = match saved {
+                Some(i) if name == "Custom" => self.settings.saved_looks[i].favorite,
+                _ => self.settings.favorite_looks.iter().any(|x| x == name),
+            };
+            let heart = if liked { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
+            if !icon_button(ui, heart, "Favorite face").clicked() {
+                return;
+            }
+            match saved {
+                Some(i) if name == "Custom" => {
+                    let look = &mut self.settings.saved_looks[i];
+                    look.favorite = !look.favorite;
+                    self.unsaved = true;
+                }
+                _ => self.toggle_favorite_look(name),
+            }
+        });
+    }
+
     /// The favorite hearts of the telop in use, under its row: one for each look on the picture.
     fn telop_extras(&mut self, ui: &mut egui::Ui) {
         let hearts = self.telop_hearts();
         if hearts.is_empty() {
             return;
         }
-        ui.horizontal(|ui| {
-            ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
+        extras_row(ui, |ui| {
             hearts.into_iter().for_each(|(id, label)| {
                 let heart = if self.is_telop_favorite(id) { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
                 if icon_button(ui, heart, label).clicked() {
@@ -275,8 +339,7 @@ impl App {
 
     /// The favorite heart and the hotkey of the filter in use, under its row.
     fn filter_extras(&mut self, ui: &mut egui::Ui, id: &str) {
-        ui.horizontal(|ui| {
-            ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
+        extras_row(ui, |ui| {
             let favorite = self.is_favorite(id);
             let heart = if favorite { icons::filled(icons::HEART) } else { icons::regular(icons::HEART) };
             if icon_button(ui, heart, "Favorite filter").clicked() {
@@ -290,9 +353,9 @@ impl App {
             theme::field(ui, |ui| {
                 egui::ComboBox::from_id_salt("hotkey").selected_text(current.map_or_else(|| "No hotkey".to_string(), |k| format!("Cmd/Ctrl + {k}"))).show_ui(ui, |ui| {
                     ui.selectable_value(&mut pick, None, "No hotkey");
-                    for k in 1..=9u8 {
-                        ui.selectable_value(&mut pick, Some(k), format!("Cmd/Ctrl + {k}"));
-                    }
+                    HOTKEY_LABELS.iter().enumerate().for_each(|(i, label)| {
+                        ui.selectable_value(&mut pick, Some(i as u8 + 1), *label);
+                    });
                 });
             });
             if pick != current {
@@ -423,6 +486,54 @@ mod tests {
         window.get_by_label("Favorite telop").click();
         window.step();
         assert_eq!(window.state().settings.favorite_telops, [crate::captions::styles::STYLES[2].id]);
+    }
+
+    #[test]
+    fn the_heart_under_the_background_row_keeps_the_choice_in_use() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        window.state_mut().settings.effects.background = Background::Blur;
+        window.step();
+        window.get_by_label("Favorite background").click();
+        window.step();
+        assert_eq!(window.state().settings.favorite_backgrounds, [Background::Blur]);
+        window.get_by_label("Favorite background").click();
+        window.step();
+        assert!(window.state().settings.favorite_backgrounds.is_empty());
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_kept_has_no_heart() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        window.step();
+        assert!(window.query_by_label("Favorite background").is_none());
+        assert!(window.query_by_label("Favorite face").is_none());
+        // Face settings made by hand and never saved have nothing to keep either.
+        window.state_mut().settings.effects.smooth = 0.5;
+        window.step();
+        assert!(window.query_by_label("Favorite face").is_none());
+    }
+
+    #[test]
+    fn the_heart_under_the_face_row_keeps_the_ready_made_look_in_use() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        let (name, look) = crate::effects::looks::ready_made(&Background::Keep).next().map(|(n, f)| (n.to_string(), f)).unwrap_or_else(|| ("?".into(), Effects::default()));
+        window.state_mut().wear(look);
+        window.step();
+        window.get_by_label("Favorite face").click();
+        window.step();
+        assert_eq!(window.state().settings.favorite_looks, [name]);
+    }
+
+    #[test]
+    fn the_heart_under_the_face_row_keeps_a_saved_look_in_place() {
+        let mut window = crate::app::test_window(|ui, app| app.chosen_rows(ui));
+        let custom = Effects { liner: 0.77, ..Effects::default() };
+        window.state_mut().settings.saved_looks = vec![crate::effects::looks::SavedLook { name: "mine".into(), effects: custom.clone(), favorite: false }];
+        window.state_mut().settings.effects = custom;
+        window.step();
+        window.get_by_label("Favorite face").click();
+        window.step();
+        assert!(window.state().settings.saved_looks[0].favorite);
     }
 
     #[test]
