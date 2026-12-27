@@ -12,6 +12,12 @@ use crate::theme::{self, display, pal};
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use std::time::Duration;
 
+/// Move `list[from]` to sit at `to` — drop-reorder and the arrow-key nudge share this.
+fn move_to<T>(list: &mut Vec<T>, from: usize, to: usize) {
+    let x = list.remove(from);
+    list.insert(to, x);
+}
+
 /// Room the window buttons need at the top left when the app bar runs under the title bar.
 const WINDOW_BUTTONS_PAD: f32 = if cfg!(target_os = "macos") { 78.0 } else { 0.0 };
 
@@ -218,6 +224,9 @@ impl App {
         let (cols, size) = grid(ui);
         gap(ui);
         let mut dropped = None;
+        // The card asking to move with the arrow keys: keyboard and assistive tech get the
+        // same reorder as the drop, one place at a time.
+        let mut nudged = None;
         for row in listed.chunks(cols) {
             ui.horizontal(|ui| {
                 for i in row {
@@ -228,15 +237,35 @@ impl App {
                     if let Some(from) = resp.dnd_release_payload::<usize>() {
                         dropped = Some((*from, *i));
                     }
+                    // Bare arrows move egui focus itself, so only a modified arrow reorders.
+                    if resp.has_focus() && ui.input(|i| i.modifiers.any()) {
+                        if ui.input(|i| i.key_pressed(egui::Key::ArrowLeft)) {
+                            nudged = Some((self.filters[*i].id.clone(), -1i64));
+                        }
+                        if ui.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
+                            nudged = Some((self.filters[*i].id.clone(), 1i64));
+                        }
+                    }
                 }
             });
         }
-        let Some((from, to)) = dropped else { return };
-        let (from_id, to_id) = (self.filters[from].id.clone(), self.filters[to].id.clone());
-        let list = &mut self.settings.favorite_filters;
-        let (Some(from), Some(to)) = (list.iter().position(|x| *x == from_id), list.iter().position(|x| *x == to_id)) else { return };
-        let id = list.remove(from);
-        list.insert(to, id);
+        let moved: Option<(usize, usize)> = if let Some((from, to)) = dropped {
+            let (from_id, to_id) = (self.filters[from].id.clone(), self.filters[to].id.clone());
+            let list = &self.settings.favorite_filters;
+            match (list.iter().position(|x| *x == from_id), list.iter().position(|x| *x == to_id)) {
+                (Some(f), Some(t)) => Some((f, t)),
+                _ => None,
+            }
+        } else {
+            nudged.and_then(|(id, dir)| {
+                self.settings.favorite_filters.iter().position(|x| *x == id).and_then(|pos| {
+                    let target = pos.checked_add_signed(dir as isize).filter(|t| *t < self.settings.favorite_filters.len())?;
+                    Some((pos, target))
+                })
+            })
+        };
+        let Some((from, to)) = moved else { return };
+        move_to(&mut self.settings.favorite_filters, from, to);
         self.save_settings();
     }
 
@@ -281,7 +310,7 @@ impl App {
         list(Tab::Filters, &mut self.to_top).show(ui, |ui| {
             if !favorites.is_empty() {
                 heading(ui, Some(icons::filled(icons::HEART)), "FAVORITES", Some(favorites.len()));
-                ui.label(RichText::new("Drag to order — the first ten answer to Cmd/Ctrl + 1…0.").size(12.0).color(pal().muted));
+                ui.label(RichText::new("Drag to order (or Ctrl/Shift + ←/→ on a focused card) — the first ten answer to Cmd/Ctrl + 1…0.").size(12.0).color(pal().muted));
                 self.favorite_grid(ui, &favorites);
                 ui.add_space(8.0);
             } else if invite {
@@ -570,5 +599,48 @@ mod tests {
         window.state_mut().gpu_error = Some("no GL".into());
         window.step();
         assert!(window.query_by_label_contains("Filters are off").is_some());
+    }
+
+    #[test]
+    fn arrow_keys_reorder_the_focused_favorite_card() {
+        use egui_kittest::kittest::{by, Queryable};
+        let mut window = filters_window();
+        let ids: Vec<String> = window.state().filters[1..4].iter().map(|f| f.id.clone()).collect();
+        window.state_mut().settings.favorite_filters = ids.clone();
+        window.step();
+        let name = window.state().filters[2].name.clone();
+        let label = format!("{name}: ");
+        let card = window.get_all(by().label_contains(&label)).next().expect("favorite card");
+        card.focus();
+        window.step();
+        let card = window.get_all(by().label_contains(&label)).next().expect("favorite card");
+        assert!(card.is_focused(), "card did not take focus");
+        window.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::ArrowLeft);
+        window.step();
+        window.step();
+        assert_eq!(window.state().settings.favorite_filters, [ids[1].clone(), ids[0].clone(), ids[2].clone()]);
+        window.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::ArrowRight);
+        window.step();
+        window.step();
+        assert_eq!(window.state().settings.favorite_filters, ids);
+    }
+
+    #[test]
+    fn move_to_carries_the_card_forward_backward_and_onto_itself() {
+        let l = || vec!["a", "b", "c", "d"];
+        let mut v = l();
+        move_to(&mut v, 0, 2);
+        assert_eq!(v, ["b", "c", "a", "d"]);
+        let mut v = l();
+        move_to(&mut v, 3, 0);
+        assert_eq!(v, ["d", "a", "b", "c"]);
+        // A drop onto itself, and a nudge past the ends, leave the order alone.
+        let mut v = l();
+        move_to(&mut v, 1, 1);
+        assert_eq!(v, l());
+        let mut v = l();
+        move_to(&mut v, 0, 0);
+        move_to(&mut v, 3, 3);
+        assert_eq!(v, l());
     }
 }
