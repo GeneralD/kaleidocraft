@@ -234,7 +234,8 @@ impl App {
                     // Bring back a card the keys moved out of sight.
                     let scroll_key = egui::Id::unique("favorites_scroll_to");
                     if ui.ctx().data_mut(|d| d.get_temp::<egui::Id>(scroll_key)) == Some(resp.id) {
-                        resp.scroll_to_me(Some(egui::Align::Center));
+                        // `None`: no scrolling while the card is already in sight.
+                        resp.scroll_to_me(None);
                         ui.ctx().data_mut(|d| d.remove::<egui::Id>(scroll_key));
                     }
                     if resp.dnd_hover_payload::<usize>().is_some() {
@@ -626,11 +627,17 @@ mod tests {
         window.step();
         let card = window.get_all(by().label_contains(&label)).next().expect("favorite card");
         assert!(card.is_focused(), "card did not take focus");
-        window.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::ArrowLeft);
+        window.event_modifiers(
+            egui::Event::Key { key: egui::Key::ArrowLeft, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::CTRL },
+            egui::Modifiers::NONE,
+        );
         window.step();
         window.step();
         assert_eq!(window.state().settings.favorite_filters, [ids[1].clone(), ids[0].clone(), ids[2].clone()]);
-        window.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::ArrowRight);
+        window.event_modifiers(
+            egui::Event::Key { key: egui::Key::ArrowRight, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::CTRL },
+            egui::Modifiers::NONE,
+        );
         window.step();
         window.step();
         assert_eq!(window.state().settings.favorite_filters, ids);
