@@ -231,19 +231,29 @@ impl App {
             ui.horizontal(|ui| {
                 for i in row {
                     let Some(resp) = self.filter_card(ui, "favorites", *i, size) else { continue };
+                    // Bring back a card the keys moved out of sight.
+                    let scroll_key = egui::Id::unique("favorites_scroll_to");
+                    if ui.ctx().data_mut(|d| d.get_temp::<egui::Id>(scroll_key)) == Some(resp.id) {
+                        resp.scroll_to_me(Some(egui::Align::Center));
+                        ui.ctx().data_mut(|d| d.remove::<egui::Id>(scroll_key));
+                    }
                     if resp.dnd_hover_payload::<usize>().is_some() {
                         ui.painter().rect_stroke(resp.rect, CORNER, Stroke::new(1.5, pal().accent), egui::StrokeKind::Outside);
                     }
                     if let Some(from) = resp.dnd_release_payload::<usize>() {
                         dropped = Some((*from, *i));
                     }
-                    // Bare arrows move egui focus itself, so only a modified arrow reorders.
-                    if resp.has_focus() && ui.input(|i| i.modifiers.any()) {
-                        if ui.input(|i| i.key_pressed(egui::Key::ArrowLeft)) {
-                            nudged = Some((self.filters[*i].id.clone(), -1i64));
+                    // Bare arrows move egui focus itself, and the modifier of the key event is
+                    // matched — not the current state, so releasing it in the same frame works.
+                    if resp.has_focus() {
+                        let arrowed = |key: egui::Key| ui.input(|i| i.events.iter().any(|e| {
+                            matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.any())
+                        }));
+                        if arrowed(egui::Key::ArrowLeft) {
+                            nudged = Some((self.filters[*i].id.clone(), -1i64, resp.id));
                         }
-                        if ui.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
-                            nudged = Some((self.filters[*i].id.clone(), 1i64));
+                        if arrowed(egui::Key::ArrowRight) {
+                            nudged = Some((self.filters[*i].id.clone(), 1i64, resp.id));
                         }
                     }
                 }
@@ -257,9 +267,10 @@ impl App {
                 _ => None,
             }
         } else {
-            nudged.and_then(|(id, dir)| {
+            nudged.and_then(|(id, dir, card)| {
                 self.settings.favorite_filters.iter().position(|x| *x == id).and_then(|pos| {
                     let target = pos.checked_add_signed(dir as isize).filter(|t| *t < self.settings.favorite_filters.len())?;
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("favorites_scroll_to"), card));
                     Some((pos, target))
                 })
             })
